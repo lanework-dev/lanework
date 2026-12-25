@@ -98,6 +98,7 @@ import {
   healStuckBackground,
   type IngestSource,
   pullIntoStore,
+  readBehind,
 } from "../sessions";
 import { agentHomeDir } from "../test-seams";
 import { STALE_MS, SUBAGENT_STALE_MS } from "../transcripts/activity";
@@ -397,7 +398,7 @@ export function moveProjectSessions(from: string, to: string): void {
 
 /**
  * Read one conversation's new bytes into the store, and have the rail list
- * it again when that gave it its first title.
+ * it again when that gave it its first title or another count of jobs.
  *
  * @param create Read it in though the store has no row for it.
  */
@@ -414,7 +415,40 @@ async function readInto(
     home: agentHome(),
     create,
   });
-  if (read.appeared) touchRail(project);
+  if (read.appeared || read.counted) touchRail(project);
+}
+
+/** How often {@link checkBehind} looks at one project's rows, at most. */
+const BEHIND_MS = 30_000;
+/** By project: when its rows were last looked at, and the look to come. */
+const behind = new Map<string, { at: number; again: NodeJS.Timeout | null }>();
+
+/**
+ * Read on `project`'s rows that say something runs though their transcript
+ * grew since (`readBehind`), and have the rail list them again.
+ *
+ * NOTE: Asked by a listing and by a write heard in the project, never by a
+ * clock: an app at rest looks at nothing. Asked again within
+ * {@link BEHIND_MS}, it looks once more when that has passed.
+ */
+function checkBehind(project: string): void {
+  const last = behind.get(project);
+  if (last?.again) return;
+  const wait = last ? BEHIND_MS - (Date.now() - last.at) : 0;
+  if (last && wait > 0) {
+    last.again = setTimeout(() => {
+      last.again = null;
+      if (watching.has(project)) checkBehind(project);
+    }, wait);
+    // Never what keeps the process alive.
+    last.again.unref?.();
+    return;
+  }
+  behind.set(project, { at: Date.now(), again: null });
+  void (async () => {
+    if (await readBehind(sessionStore(), project, agentHome()))
+      touchRail(project);
+  })().catch(() => undefined);
 }
 
 /**
@@ -881,6 +915,7 @@ function watchProject(project: string, folder: string): void {
     // the next writes of that turn are no news (FE-31/D5).
     (agent, id) => {
       rebind(project);
+      checkBehind(project);
       // Also for a view showing its numbers, which move on every write of a
       // turn, most of which change no state.
       broadcast(terminalChannels.agentWritten, {
@@ -917,8 +952,8 @@ function watchProject(project: string, folder: string): void {
     {
       store: sessionStore,
       project,
-      onIngested: (_key, appeared) => {
-        if (appeared) touchRail(project);
+      onIngested: (_key, read) => {
+        if (read.appeared || read.counted) touchRail(project);
       },
     },
   );
@@ -1080,7 +1115,8 @@ function storedRail(project: string): AgentSession[] {
  *
  * NOTE: A SELECT, no CLI file read: a conversation started outside Lanework
  * joins through a Pull. Listing starts the project's watcher, which keeps
- * the rows it has up to date.
+ * the rows it has up to date, and has those left behind read on
+ * ({@link checkBehind}), after it answered.
  */
 export async function agentSessionsOf(
   project: string,
@@ -1090,7 +1126,9 @@ export async function agentSessionsOf(
   const folder = await terminalFolder(project);
   if (!folder) return [];
   watchProject(project, folder);
-  return withManaged(railOf(storedRail(project)));
+  const listed = railOf(storedRail(project));
+  checkBehind(project);
+  return withManaged(listed);
 }
 
 /** `project`'s listed conversations as `agent:id`; none when unreadable. */

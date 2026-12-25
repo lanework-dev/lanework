@@ -668,6 +668,39 @@ export class SessionStore extends SqlStore {
   }
 
   /**
+   * The live Claude and Codex rows of `project` that say a turn or a
+   * background task runs, with how much of each transcript was read.
+   */
+  claimingWork(project: string): {
+    key: string;
+    agent: "claude" | "codex";
+    folder: string;
+    file: string;
+    size: number | null;
+  }[] {
+    return this.all<{
+      key: string;
+      agent: "claude" | "codex";
+      folder: string;
+      source_path: string;
+      source_size: number | null;
+    }>(
+      `SELECT key, agent, folder, source_path, source_size FROM agent_session
+        WHERE project = ? AND archived_at IS NULL
+          AND (bg_running > 0 OR working = 1)
+          AND agent IN ('claude', 'codex')
+          AND folder IS NOT NULL AND source_path IS NOT NULL`,
+      project,
+    ).map((row) => ({
+      key: row.key,
+      agent: row.agent,
+      folder: row.folder,
+      file: row.source_path,
+      size: numberOrNull(row.source_size),
+    }));
+  }
+
+  /**
    * Stop counting background tasks on `keys` (their tasks read as lost).
    *
    * @returns How many rows changed.
