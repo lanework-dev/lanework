@@ -37,6 +37,7 @@ import {
 import { insertDictation } from "#/../shared/dictation";
 import type { HarnessAgent } from "#/../shared/harness";
 import type { LeadsList, TeamLead } from "#/../shared/orchestration";
+import { type PickHints, pickBlock, readPickHtml } from "#/../shared/pick";
 import { useInstanceChoice } from "#/components/shared/accounts/instance-picker";
 import { StatusPing } from "#/components/shared/agents/status-ping";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
@@ -65,7 +66,8 @@ import {
   useComposerDraft,
 } from "#/stores/conversation-sends";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
-import { AttachmentTile } from "./composer.attachments";
+import { useDraftPicks } from "#/stores/pick";
+import { AttachmentTile, PickTile } from "./composer.attachments";
 import {
   DictationBar,
   DictationButton,
@@ -813,6 +815,12 @@ export const Composer = forwardRef<
     setSending,
     isSending,
   } = useComposerDraft(project, draftKey);
+  // FE-280: the hints of each picked element pasted here. One goes with its
+  // picture, found by its key; one whose picture was removed stands alone.
+  const [picks, setPicks] = useDraftPicks(project, draftKey);
+  const pickOf = (key: string) =>
+    picks.find((pick) => pick.picture && pick.key === key);
+  const loosePicks = picks.filter((pick) => !pick.picture);
   const [dragging, setDragging] = useState(false);
   /**
    * The harness a send was refused for, drawn as the red ear. It is not the
@@ -1346,6 +1354,8 @@ export const Composer = forwardRef<
     files: File[],
     pasted: boolean,
     folders: ReadonlySet<File> = new Set(),
+    /** The one image pasted is a picked element (FE-280), and its hints. */
+    hints: PickHints | null = null,
   ) => {
     const surface = window.desktop?.conversation;
     if (!surface) return;
@@ -1384,16 +1394,20 @@ export const Composer = forwardRef<
         }
         const data = await readBase64(file);
         const key = `a${++keys}`;
+        // Numbered, so its hints say which picture they are of.
+        const name = hints ? `element-${key.slice(1)}.png` : file.name;
+        if (hints)
+          setPicks((previous) => [...previous, { key, hints, picture: true }]);
         seen[key] = `data:${file.type};base64,${data}`;
         added.push({
           key,
-          name: file.name || "image.png",
+          name: name || "image.png",
           image,
           size: file.size,
           inline: true,
           out: {
             kind: "data",
-            name: file.name || "image.png",
+            name: name || "image.png",
             mediaType: file.type,
             data,
           },
@@ -1414,7 +1428,19 @@ export const Composer = forwardRef<
     if (!dictatingRef.current) placeInline(added.map((file) => file.key));
   };
 
-  const empty = !text.trim() && attachments.length === 0;
+  /** Nothing goes with the words. */
+  const bare = attachments.length === 0 && loosePicks.length === 0;
+  const empty = !text.trim() && bare;
+
+  /** One hint of a pasted element removed; the last one takes the pick. */
+  const removeHint = (key: string, hint: keyof PickHints) =>
+    setPicks((previous) =>
+      previous.flatMap((pick) => {
+        if (pick.key !== key) return [pick];
+        const { [hint]: _gone, ...hints } = pick.hints;
+        return Object.keys(hints).length ? [{ ...pick, hints }] : [];
+      }),
+    );
 
   /**
    * The team lead `/orchestrate` runs under: the one named with `@`, else the
@@ -1467,32 +1493,28 @@ export const Composer = forwardRef<
     if (empty || isSending()) return;
     // `/clear` alone is the page's, and asks first: the words go, nothing is
     // sent. With attachments it is a message, and goes as written.
-    if (onClear && text.trim() === CLEAR.value && attachments.length === 0) {
+    if (onClear && text.trim() === CLEAR.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onClear();
       return;
     }
-    if (onWrap && text.trim() === WRAP.value && attachments.length === 0) {
+    if (onWrap && text.trim() === WRAP.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onWrap();
       return;
     }
-    if (onMcp && text.trim() === MCP.value && attachments.length === 0) {
+    if (onMcp && text.trim() === MCP.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onMcp();
       return;
     }
-    if (
-      onContext &&
-      text.trim() === CONTEXT.value &&
-      attachments.length === 0
-    ) {
+    if (onContext && text.trim() === CONTEXT.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
@@ -1510,7 +1532,21 @@ export const Composer = forwardRef<
     setOffAgent(null);
     // What is sent names each attachment where its chip is; the draft kept
     // to restore on a failure keeps the chips.
-    const plain = withIssues(withoutMarks(text, attachments), issues);
+    const words = withIssues(withoutMarks(text, attachments), issues);
+    // In the order their chips are in the text, then the rest: the chat
+    // matches the n-th image named in the text to the n-th image sent.
+    const files = inTextOrder(text, attachments);
+    // FE-280: after the words, each picked element's hints.
+    const picked = [
+      ...files.flatMap((file) => {
+        const pick = pickOf(file.key);
+        return pick ? [pickBlock(pick.hints, file.name)] : [];
+      }),
+      ...loosePicks.map((pick) => pickBlock(pick.hints, null)),
+    ];
+    const plain = picked.length
+      ? [words.trim(), ...picked].filter(Boolean).join("\n\n")
+      : words;
     // A handoff's message goes as typed: `/orchestrate` plans here, on this
     // chat's CLI, never in the session the handoff starts.
     const handing = handingTo !== null;
@@ -1562,9 +1598,6 @@ export const Composer = forwardRef<
     // The reply goes with a plain message, ahead of it as a quote; an
     // `/orchestrate` plans what was typed, and the reply waits for the next.
     const quoted = request === null ? quoteBlock(quotes) : "";
-    // In the order their chips are in the text, then the rest: the chat
-    // matches the n-th image named in the text to the n-th image sent.
-    const files = inTextOrder(text, attachments);
     rememberSent(
       files.map((file) => ({
         name: file.name,
@@ -1574,6 +1607,7 @@ export const Composer = forwardRef<
     );
     setText("");
     setAttachments([]);
+    setPicks(() => []);
     setSuggest(null);
     let ok = false;
     try {
@@ -1605,6 +1639,7 @@ export const Composer = forwardRef<
       setError("Could not send. Your message has been restored.");
       setText((current) => (current ? `${sent}\n\n${current}` : sent));
       setAttachments((current) => [...files, ...current]);
+      setPicks((current) => [...picks, ...current]);
     }
   };
 
@@ -2018,18 +2053,46 @@ export const Composer = forwardRef<
           )}
 
           <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 px-1.5 pt-1 text-[length:calc(13px*var(--lw-font-scale,1))] empty:hidden">
-            {attachments.length > 0 && (
+            {!bare && (
               <div className="flex min-w-0 flex-wrap items-end gap-2 pt-1.5 pr-1.5">
-                {attachments.map((file) => (
-                  <AttachmentTile
-                    key={file.key}
-                    file={file}
-                    preview={previews[file.key]}
-                    onRemove={() =>
-                      setAttachments((previous) =>
-                        previous.filter((entry) => entry.key !== file.key),
-                      )
-                    }
+                {attachments.map((file) => {
+                  const pick = pickOf(file.key);
+                  const tile = (
+                    <AttachmentTile
+                      key={file.key}
+                      file={file}
+                      preview={previews[file.key]}
+                      onRemove={() => {
+                        // A picked element's hints stay, each with its own ×.
+                        setPicks((previous) =>
+                          previous.map((entry) =>
+                            entry.key === file.key
+                              ? { ...entry, picture: false }
+                              : entry,
+                          ),
+                        );
+                        setAttachments((previous) =>
+                          previous.filter((entry) => entry.key !== file.key),
+                        );
+                      }}
+                    />
+                  );
+                  return pick ? (
+                    <PickTile
+                      key={file.key}
+                      hints={pick.hints}
+                      picture={tile}
+                      onRemove={(hint) => removeHint(pick.key, hint)}
+                    />
+                  ) : (
+                    tile
+                  );
+                })}
+                {loosePicks.map((pick) => (
+                  <PickTile
+                    key={pick.key}
+                    hints={pick.hints}
+                    onRemove={(hint) => removeHint(pick.key, hint)}
                   />
                 ))}
               </div>
@@ -2099,7 +2162,11 @@ export const Composer = forwardRef<
                 const files = [...event.clipboardData.files];
                 if (!files.length) return;
                 event.preventDefault();
-                void addFiles(files, true);
+                const hints =
+                  files.length === 1
+                    ? readPickHtml(event.clipboardData.getData("text/html"))
+                    : null;
+                void addFiles(files, true, undefined, hints);
               }}
               className={cn(
                 "font-content max-h-60 min-h-9 min-w-0 overflow-y-auto py-1.5 text-[length:calc(14px*var(--lw-font-scale,1))] leading-relaxed [grid-area:field]",

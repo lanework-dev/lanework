@@ -134,6 +134,7 @@ import {
   type PermissionsEvent,
   permissionsChannels,
 } from "../../shared/permissions";
+import { type DesktopPickApi, pickChannels } from "../../shared/pick";
 import {
   type DesktopProjectsApi,
   projectChannels,
@@ -1647,6 +1648,11 @@ const broadcast: DesktopBroadcastApi = {
     ),
 };
 
+/** Pick (FE-280): main refuses it in a release. */
+const pick: DesktopPickApi = {
+  copy: (rect, hints) => ipcRenderer.invoke(pickChannels.copy, rect, hints),
+};
+
 const desktop: DesktopApi = {
   getAppInfo: () => ipcRenderer.invoke(channels.appInfo),
   setTheme: (source) => ipcRenderer.invoke(channels.setTheme, source),
@@ -1692,5 +1698,6 @@ const desktop: DesktopApi = {
   autonomy,
   assistant,
   broadcast,
+  pick,
 };
 contextBridge.exposeInMainWorld("desktop", desktop);

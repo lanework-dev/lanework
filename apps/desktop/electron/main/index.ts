@@ -115,6 +115,7 @@ import {
 import { moveLegacyProjectsDir } from "./paths";
 import { registerPermissionPreview } from "./permission-preview";
 import { flushPermissions, registerPermissions } from "./permissions";
+import { registerPick } from "./pick";
 import {
   adoptMovedProjects,
   onProjectMoved,
@@ -853,6 +854,8 @@ app
     registerMobile(devUrl);
     registerStorage(devUrl);
     registerBroadcast(devUrl);
+    // FE-280: copies an element of the window; refused in a release.
+    registerPick(devUrl);
     // INF-11: what a restart to install an update would stop.
     registerUpdater(devUrl, {
       liveWork: async () => ({

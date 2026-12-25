@@ -46,6 +46,14 @@ function RootShell() {
   useEffect(() => {
     void usePreferences.persist.rehydrate();
   }, []);
+  // Pick's shortcut and menu item (FE-280), here since Settings is outside `AppShell`. A
+  // release has no Pick: `__LW_PICK__` is a constant of the build.
+  useEffect(() => {
+    if (__LW_PICK__)
+      void import("#/components/features/pick/pick-session").then((pick) =>
+        pick.listenForPick(),
+      );
+  }, []);
   return (
     <ClientOnly fallback={<StartupLoading />}>
       <AuthGate>

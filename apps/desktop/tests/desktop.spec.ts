@@ -120,6 +120,8 @@ test("production SPA supports native IPC, navigation and persisted preferences",
       // FE-206 (17d131f): the project's Assistant.
       "assistant",
       "broadcast",
+      // FE-280: there in a release too, where main refuses it.
+      "pick",
     ]);
     expect(
       await page.evaluate(

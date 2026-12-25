@@ -180,6 +180,17 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "electron/main/menu.ts",
   },
 
+  // FE-280: dev and the Preview only; a release has no Pick to list.
+  ...(__LW_PICK__
+    ? [
+        {
+          command: "View: Pick an Element",
+          keys: ["⇧⌘C"],
+          when: "Always",
+          where: "pick-session.ts",
+        },
+      ]
+    : []),
   {
     command: "Side Panel: New Tab",
     keys: ["⌘T"],

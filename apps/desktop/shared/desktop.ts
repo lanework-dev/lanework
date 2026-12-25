@@ -25,6 +25,7 @@ import type {
 } from "./orchestration";
 import type { DesktopPermissionPreviewApi } from "./permission-preview";
 import type { DesktopPermissionsApi } from "./permissions";
+import type { DesktopPickApi } from "./pick";
 import type { DesktopProjectsApi } from "./projects";
 import type { DesktopReadinessApi } from "./readiness";
 import type { DesktopReportsApi } from "./reports";
@@ -69,8 +70,11 @@ export const channels = {
   viewCommand: "app:view-command",
 } as const;
 
-/** What the View menu can ask of the window's layout. */
-export type ViewCommand = "toggle-sidebar" | "open-settings";
+/**
+ * What the View menu can ask of the window. `pick-element` (FE-280) is only
+ * in dev's and the Preview's menu.
+ */
+export type ViewCommand = "toggle-sidebar" | "open-settings" | "pick-element";
 
 /**
  * Which appearance the window should follow.
@@ -205,6 +209,8 @@ export interface DesktopApi {
   permissionPreview: DesktopPermissionPreviewApi;
   /** FE-247: Broadcast mode (render-time masking of sensitive info). */
   broadcast: DesktopBroadcastApi;
+  /** Copy an element of the window, in dev and the Preview only (FE-280). */
+  pick: DesktopPickApi;
   /** The MCP servers each agent reaches, per conductor (FE-166). */
   connectors: DesktopConnectorsApi;
 }

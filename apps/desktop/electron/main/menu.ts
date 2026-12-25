@@ -1,6 +1,7 @@
 import { BrowserWindow, Menu, type MenuItemConstructorOptions } from "electron";
 import { channels, type ViewCommand } from "../../shared/desktop";
 import { isBroadcastEnabled, toggleBroadcast } from "./broadcast";
+import { pickAllowed } from "./pick";
 import { sendTerminalCommand } from "./terminal";
 import { checkForUpdatesFromMenu, showReleaseNotes } from "./updater";
 
@@ -38,6 +39,9 @@ function sendViewCommand(command: ViewCommand): void {
  *   handles never reaches the menu anyway.
  * - Settings is ⌘,, the key of every Mac app's Settings…. It sits in the app
  *   menu on macOS, where people look for it, and in File elsewhere.
+ * - Pick an Element (FE-280) sits under Developer Tools, in dev and the
+ *   Preview only. The page takes ⇧⌘C first; the menu's key is for when the
+ *   focus is outside it.
  * - What's New (INF-11/D8) opens this version's release notes again, the
  *   ones shown once after an update. Beside About on macOS, in File
  *   elsewhere.
@@ -161,6 +165,16 @@ export function installMenu(): void {
         { role: "reload" },
         { role: "forceReload" },
         { role: "toggleDevTools" },
+        ...(pickAllowed()
+          ? [
+              {
+                id: "pick-element",
+                label: "Pick an Element",
+                accelerator: "CommandOrControl+Shift+C",
+                click: () => sendViewCommand("pick-element"),
+              },
+            ]
+          : []),
         { type: "separator" },
         { role: "togglefullscreen" },
       ],

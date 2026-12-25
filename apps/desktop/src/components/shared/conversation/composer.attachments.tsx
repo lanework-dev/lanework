@@ -1,8 +1,14 @@
 import { Cancel01Icon, Folder01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+import { PICK_HINTS, type PickHint, type PickHints } from "#/../shared/pick";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { Dialog, DialogContent, DialogTitle } from "#/components/ui/dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import type { PendingAttachment } from "#/stores/conversation-sends";
 
 /**
@@ -115,6 +121,69 @@ export function AttachmentTile({
       )}
       <span className="truncate">{file.name}</span>
       <RemoveCorner name={file.name} onRemove={onRemove} />
+    </span>
+  );
+}
+
+/**
+ * A picked element above the prompt (FE-280): its picture, when it still has
+ * one, and each hint that goes with it, removed one by one.
+ *
+ * NOTE: The hints are text from the clipboard, so from outside: drawn as text
+ * only, never linked or parsed.
+ */
+export function PickTile({
+  hints,
+  picture,
+  onRemove,
+}: {
+  hints: PickHints;
+  picture?: ReactNode;
+  onRemove: (hint: PickHint) => void;
+}) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a group of chips, not a form's fieldset.
+    <span
+      role="group"
+      aria-label="Picked element"
+      className="flex max-w-full min-w-0 items-center gap-2"
+    >
+      {picture}
+      <span className="flex max-w-96 min-w-0 flex-wrap gap-1">
+        {PICK_HINTS.map(({ key, name }) => {
+          const value = hints[key];
+          if (!value) return null;
+          return (
+            <span
+              key={key}
+              className="bg-foreground/[0.06] flex h-6 max-w-44 min-w-0 items-center rounded-md ps-2 text-xs"
+            >
+              <Tooltip>
+                <TooltipTrigger render={<span className="truncate" />}>
+                  {key === "source" ? value.split("/").pop() : value}
+                </TooltipTrigger>
+                <TooltipContent className="flex-col items-start gap-0.5">
+                  <span className="opacity-70">{name}</span>
+                  <span className="wrap-anywhere">{value}</span>
+                </TooltipContent>
+              </Tooltip>
+              <button
+                type="button"
+                aria-label={`Remove ${name.toLowerCase()}`}
+                onClick={() => onRemove(key)}
+                className="text-muted-foreground hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md transition-colors"
+              >
+                <HugeiconsIcon
+                  icon={Cancel01Icon}
+                  className="size-3"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </button>
+            </span>
+          );
+        })}
+      </span>
     </span>
   );
 }
