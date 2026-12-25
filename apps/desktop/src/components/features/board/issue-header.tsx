@@ -1,6 +1,7 @@
 import type { BoardCard, BoardColumn } from "#/../shared/projects";
 import { CategoryDot, StatusIcon } from "#/components/shared/board/glyphs";
 import { personName } from "#/components/shared/board/people.utils";
+import { ShipButton } from "#/components/shared/ship/ship-button";
 import { categoryOf, columnOf } from "#/lib/board-view";
 import { relativeTime } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
@@ -99,6 +100,7 @@ export function IssueHeader({
   stale: boolean;
 }) {
   const view = useBoard((state) => state.view);
+  const slug = useBoard((state) => state.active?.slug ?? null);
   const column = columnOf(view?.columns ?? [], card.columnKey);
   const category = card.categoryKey
     ? categoryOf(view?.categories ?? [], card.categoryKey)
@@ -176,6 +178,17 @@ export function IssueHeader({
             {updated && (
               <span className="min-w-0 truncate">Updated {updated}</span>
             )}
+          </span>
+        )}
+        {slug && (
+          <span className="ml-auto">
+            <ShipButton
+              slug={slug}
+              cardId={card.id}
+              // Nothing is left to ship on a card that is closed. An open
+              // sheet stays, to show the step that closed it.
+              closed={column?.role === "done" || column?.role === "archive"}
+            />
           </span>
         )}
       </div>

@@ -746,6 +746,50 @@ export async function commit(
 }
 
 /**
+ * Make a branch at HEAD and switch to it, changes and all (FE-279).
+ *
+ * `--no-track`: `branch.autoSetupMerge` may otherwise make it follow the
+ * branch it came from, and a later plain push would go there.
+ *
+ * NOTE: The caller has checked the name; see `ship-git.ts`.
+ */
+export async function createBranch(top: string, name: string): Promise<void> {
+  await write(top, ["switch", "--no-track", "-c", name], { timeout: 60_000 });
+}
+
+/**
+ * Push one branch to the branch of the same name on `remote` (FE-279).
+ *
+ * NOTE: Both sides are written out in full, so `push.default`, the upstream
+ * and `remote.<name>.push` have no say in where it lands. The two flags undo
+ * config that would send more than it: tags with `push.followTags`, and
+ * submodules' branches with `push.recurseSubmodules`. Nothing here forces;
+ * git refuses a push that would drop a commit.
+ *
+ * The caller has checked the remote and the branch; see `ship-git.ts`.
+ */
+export async function pushBranch(
+  top: string,
+  remote: string,
+  branch: string,
+): Promise<void> {
+  await gitWriteStream(
+    top,
+    [
+      "push",
+      "--progress",
+      "--no-follow-tags",
+      "--recurse-submodules=no",
+      "--set-upstream",
+      "--",
+      remote,
+      `refs/heads/${branch}:refs/heads/${branch}`,
+    ],
+    { timeout: 180_000, env: networkEnv() },
+  );
+}
+
+/**
  * The environment every call that talks to a remote runs in.
  *
  * NOTE: Never a prompt. No terminal is behind this process, so git asking for
@@ -753,7 +797,7 @@ export async function commit(
  * Failing says what is wrong instead. `GIT_EDITOR` is set for the same reason:
  * a pull that merges must not open an editor nobody sees.
  */
-function networkEnv(): NodeJS.ProcessEnv {
+export function networkEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
@@ -762,7 +806,7 @@ function networkEnv(): NodeJS.ProcessEnv {
   };
 }
 
-async function remotes(top: string): Promise<string[]> {
+export async function remotes(top: string): Promise<string[]> {
   return (await out(top, ["remote"]))
     .split("\n")
     .map((name) => name.trim())

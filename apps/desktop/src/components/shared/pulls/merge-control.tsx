@@ -5,7 +5,7 @@ import {
   Layers01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +25,11 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import { usePulls } from "#/stores/pulls";
 import {
   MERGE_METHODS,
@@ -96,6 +101,132 @@ function mergeDisabledReason(detail: PullDetail): string | null {
   return null;
 }
 
+/** What a method does, as a sentence: "Squash and merge". */
+export function mergeTitle(method: MergeMethod): string {
+  return methods[method].title;
+}
+
+/**
+ * The merge button and the menu beside it that picks the method.
+ *
+ * Shared by the pull request screen, which asks once more after the press,
+ * and Ship, whose step already says what it will do.
+ */
+export function MergeButton({
+  method,
+  available,
+  busy,
+  disabled,
+  choosing = true,
+  compact = false,
+  reason,
+  onMethod,
+  onPress,
+}: {
+  method: MergeMethod;
+  /** The methods the repository allows; the others are listed, disabled. */
+  available: MergeMethod[];
+  busy: boolean;
+  disabled: boolean;
+  /** Whether a method may be picked now. */
+  choosing?: boolean;
+  compact?: boolean;
+  /**
+   * Why it is disabled. The button then still takes the focus, so the
+   * keyboard and a screen reader reach the reason too.
+   */
+  reason?: string;
+  onMethod: (method: MergeMethod) => void;
+  onPress: () => void;
+}) {
+  const reasonId = useId();
+  return (
+    <fieldset aria-label="Merge pull request" className="flex items-center">
+      <Tooltip disabled={!reason}>
+        <TooltipTrigger
+          render={
+            <Button
+              size="sm"
+              className="rounded-e-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              aria-label={busy ? "Merging…" : methods[method].button}
+              aria-describedby={reason ? reasonId : undefined}
+              disabled={busy || disabled}
+              focusableWhenDisabled={!!reason}
+              onClick={onPress}
+            />
+          }
+        >
+          {busy ? (
+            "Merging…"
+          ) : compact ? (
+            <>
+              <span className="@max-[420px]/pull-detail:hidden">
+                {methods[method].header}
+              </span>
+              <span className="hidden @max-[420px]/pull-detail:inline">
+                {methods[method].compact}
+              </span>
+            </>
+          ) : (
+            methods[method].button
+          )}
+        </TooltipTrigger>
+        <TooltipContent>{reason}</TooltipContent>
+      </Tooltip>
+      {reason && (
+        <span id={reasonId} className="sr-only">
+          {reason}
+        </span>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={<Button size="sm" className="rounded-s-none border-s" />}
+          disabled={busy || !choosing || !available.length}
+          aria-label="Choose merge method"
+        >
+          <HugeiconsIcon icon={ArrowDown01Icon} data-icon="inline-end" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-80">
+          <DropdownMenuGroup>
+            <DropdownMenuRadioGroup
+              value={method}
+              onValueChange={(value) => onMethod(value as MergeMethod)}
+            >
+              {MERGE_METHODS.map((value) => (
+                <DropdownMenuRadioItem
+                  key={value}
+                  value={value}
+                  closeOnClick
+                  disabled={!available.includes(value)}
+                  className="items-start gap-2.5"
+                >
+                  <HugeiconsIcon
+                    icon={methods[value].icon}
+                    className="text-muted-foreground mt-0.5 size-4 shrink-0 self-start"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                  <div className="flex flex-col gap-1">
+                    <span className="text-foreground font-medium">
+                      {methods[value].title}
+                    </span>
+                    <span className="text-muted-foreground text-xs">
+                      {methods[value].description}
+                      {!available.includes(value)
+                        ? " Disabled by repository settings."
+                        : ""}
+                    </span>
+                  </div>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </fieldset>
+  );
+}
+
 export function MergeControl({
   detail,
   compact = false,
@@ -140,82 +271,20 @@ export function MergeControl({
           )}
         </div>
       )}
-      <fieldset
-        aria-label="Merge pull request"
-        title={reason ?? undefined}
-        className="flex items-center"
-      >
-        <Button
-          size="sm"
-          className="rounded-e-none"
-          aria-label={busy ? "Merging…" : methods[method].button}
-          disabled={busy || loading || !!reason}
-          onClick={() => {
-            select(method);
-            setConfirming({ pull: detail.pull.number, head: detail.headSha });
-          }}
-        >
-          {busy ? (
-            "Merging…"
-          ) : compact ? (
-            <>
-              <span className="@max-[420px]/pull-detail:hidden">
-                {methods[method].header}
-              </span>
-              <span className="hidden @max-[420px]/pull-detail:inline">
-                {methods[method].compact}
-              </span>
-            </>
-          ) : (
-            methods[method].button
-          )}
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button size="sm" className="rounded-s-none border-s" />}
-            disabled={busy || loading || !available.length}
-            aria-label="Choose merge method"
-          >
-            <HugeiconsIcon icon={ArrowDown01Icon} data-icon="inline-end" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-80">
-            <DropdownMenuGroup>
-              <DropdownMenuRadioGroup
-                value={method}
-                onValueChange={(value) => select(value as MergeMethod)}
-              >
-                {MERGE_METHODS.map((value) => (
-                  <DropdownMenuRadioItem
-                    key={value}
-                    value={value}
-                    closeOnClick
-                    disabled={!available.includes(value)}
-                    className="items-start gap-2.5"
-                  >
-                    <HugeiconsIcon
-                      icon={methods[value].icon}
-                      className="text-muted-foreground mt-0.5 size-4 shrink-0 self-start"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                    <div className="flex flex-col gap-1">
-                      <span className="text-foreground font-medium">
-                        {methods[value].title}
-                      </span>
-                      <span className="text-muted-foreground text-xs">
-                        {methods[value].description}
-                        {!available.includes(value)
-                          ? " Disabled by repository settings."
-                          : ""}
-                      </span>
-                    </div>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </fieldset>
+      <MergeButton
+        method={method}
+        available={available}
+        busy={busy}
+        disabled={loading || !!reason}
+        choosing={!loading}
+        compact={compact}
+        reason={reason ?? undefined}
+        onMethod={select}
+        onPress={() => {
+          select(method);
+          setConfirming({ pull: detail.pull.number, head: detail.headSha });
+        }}
+      />
       {!compact && reason && (
         <Button
           variant="outline"

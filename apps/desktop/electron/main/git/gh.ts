@@ -25,9 +25,12 @@ export type GitHubErrorKind =
 /** A `gh` failure, already turned into a sentence a person can act on. */
 export class GitHubError extends Error {
   readonly kind: GitHubErrorKind;
-  constructor(kind: GitHubErrorKind, message: string) {
+  /** What `gh` itself printed, when `message` says less; else empty. */
+  readonly said: string;
+  constructor(kind: GitHubErrorKind, message: string, said = "") {
     super(message);
     this.kind = kind;
+    this.said = said;
     this.name = "GitHubError";
   }
 }
@@ -314,6 +317,7 @@ function classify(stderr: string): GitHubError {
     return new GitHubError(
       "forbidden",
       "GitHub refused that request. Your login may not have access to this repository.",
+      firstLine(stderr),
     );
   return new GitHubError(
     "failed",

@@ -729,3 +729,200 @@ export interface DesktopGitApi {
   issues: (slug: string, refresh?: boolean) => Promise<GitHubIssuesView>;
   issue: (slug: string, number: number) => Promise<GitHubIssueDetail>;
 }
+
+// ── Ship: one branch, from its changes to the merge (FE-279) ────────────────
+
+/** The remote Ship pushes to, and the one the project's repo is read from. */
+export const SHIP_REMOTE = "origin";
+
+/** The longest branch name {@link shipBranchName} makes. */
+const MAX_BRANCH_NAME = 60;
+
+/**
+ * The branch Ship makes for a card: its id and title, as
+ * `fe-278-element-picker`.
+ *
+ * Accents are dropped, not replaced by a dash, so a Vietnamese title still
+ * reads. Cut at a word, never in the middle of one.
+ *
+ * @returns "" when neither has a letter or a digit to use.
+ */
+export function shipBranchName(taskId: string | null, title: string): string {
+  const slug = `${taskId ?? ""} ${title}`
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (slug.length <= MAX_BRANCH_NAME) return slug;
+  const cut = slug.slice(0, MAX_BRANCH_NAME + 1);
+  const word = cut.lastIndexOf("-");
+  return cut.slice(0, word > 0 ? word : MAX_BRANCH_NAME);
+}
+
+/** The card id a branch is named for (`fe-278-x` is `FE-278`), or null. */
+export function shipTaskId(branch: string | null): string | null {
+  const match = /^(?:.*\/)?([a-z][a-z0-9]*-\d+)(?=$|[-_])/i.exec(branch ?? "");
+  return match ? match[1].toUpperCase() : null;
+}
+
+/** One commit the branch has and the default branch lacks. */
+export interface ShipCommit {
+  sha: string;
+  subject: string;
+  body: string;
+}
+
+/**
+ * The branch as git has it on this machine: the Commit and Push steps.
+ *
+ * Read afresh every time the sheet asks. Nothing about a step is remembered.
+ */
+export interface ShipBranch {
+  /** Null when HEAD is detached. */
+  name: string | null;
+  /** Null in a repository with no commit yet. */
+  head: string | null;
+  /** The default branch as this machine knows it, or null. */
+  defaultBranch: string | null;
+  /** On the default branch: Ship commits to a new branch instead. */
+  onDefault: boolean;
+  /** False without an `origin` to push to. */
+  hasRemote: boolean;
+  /** Commits the default branch lacks, newest first, at most {@link MAX_SHIP_COMMITS}. */
+  commits: ShipCommit[];
+  /** How many of them `origin`'s copy of the branch lacks. */
+  toPush: number;
+  /** Whether `origin` has a copy of the branch, as far as git last saw. */
+  published: boolean;
+}
+
+export const MAX_SHIP_COMMITS = 50;
+
+/** One check on the pull request's head commit, as the Checks step lists it. */
+export interface ShipCheck {
+  name: string;
+  /** Whether the base branch asks for it before a merge. */
+  required: boolean;
+  /**
+   * NOTE: Not {@link CheckState}. A cancelled or stale run is "neutral" to a
+   * reader, and does not satisfy a required check on GitHub. `missing` is a
+   * required check that has not reported at all.
+   */
+  state: "passed" | "failed" | "pending" | "missing";
+  url: string | null;
+}
+
+/** The branch's pull request, as GitHub has it now. */
+export interface ShipPull {
+  number: number;
+  title: string;
+  url: string;
+  state: PullState;
+  draft: boolean;
+  headRef: string;
+  baseRef: string;
+  headSha: string;
+  checks: ShipCheck[];
+  /** False when GitHub did not say what the base branch requires. */
+  rulesRead: boolean;
+  /** The methods both the repository and its branch rules allow. */
+  methods: MergeMethod[];
+  /**
+   * Why main would refuse the merge now, or null when it would not.
+   *
+   * The same sentence main throws: it works it out again before merging.
+   */
+  refusal: string | null;
+}
+
+/**
+ * GitHub's side of Ship: the Open PR, Checks and Merge steps.
+ *
+ * `blocked` says in one sentence why there is no GitHub to ask, for the step
+ * that needs it.
+ */
+export type ShipGitHub =
+  | {
+      kind: "blocked";
+      reason: "missing" | "logged-out" | "offline" | "not-github" | "failed";
+      message: string;
+    }
+  | {
+      kind: "ready";
+      /** Where the pull request goes: the project's repo, or its fork parent. */
+      repo: RepoRef;
+      /** The branch a pull request here merges into. */
+      base: string;
+      /** The branch's commit on GitHub, or null when it is not there. */
+      remoteHead: string | null;
+      pull: ShipPull | null;
+    };
+
+/** What the Commit step showed; main refuses when it no longer holds. */
+export interface ShipCommitRequest {
+  /** The branch shown as checked out. */
+  branch: string;
+  /** The branch to make first, required on the default branch, else null. */
+  newBranch: string | null;
+  message: string;
+  mode: "staged" | "tracked";
+  /** Every path the step listed. */
+  files: string[];
+}
+
+/** What the Push step showed. */
+export interface ShipPushRequest {
+  branch: string;
+  head: string;
+}
+
+/** What the Open PR step showed. */
+export interface ShipPullRequest {
+  branch: string;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+}
+
+/** What the Merge step showed. */
+export interface ShipMergeRequest {
+  number: number;
+  method: MergeMethod;
+  headSha: string;
+}
+
+export const shipChannels = {
+  branch: "ship:branch",
+  github: "ship:github",
+  startBranch: "ship:start-branch",
+  commit: "ship:commit",
+  push: "ship:push",
+  openPull: "ship:open-pull",
+  merge: "ship:merge",
+} as const;
+
+/**
+ * Ship: commit, push, open a pull request and merge it, one call each.
+ *
+ * NOTE: Keyed by the project, like the rest of this file: no call names a
+ * folder, a remote or a repository. Each write carries what the screen showed,
+ * and main refuses it when the repository has moved since.
+ *
+ * Main refuses by itself, whatever the screen offers: a commit on or a push to
+ * the default branch, a push that is forced or carries a tag, a merge whose
+ * required checks have not all passed, and anything that would turn on
+ * auto-merge.
+ */
+export interface DesktopShipApi {
+  branch: (slug: string) => Promise<ShipBranch>;
+  github: (slug: string) => Promise<ShipGitHub>;
+  /** Move commits made on the default branch to a new one; writes no commit. */
+  startBranch: (slug: string, from: string, name: string) => Promise<void>;
+  commit: (slug: string, request: ShipCommitRequest) => Promise<void>;
+  push: (slug: string, request: ShipPushRequest) => Promise<void>;
+  openPull: (slug: string, request: ShipPullRequest) => Promise<void>;
+  merge: (slug: string, request: ShipMergeRequest) => Promise<void>;
+}

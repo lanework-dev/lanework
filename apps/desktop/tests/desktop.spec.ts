@@ -85,6 +85,8 @@ test("production SPA supports native IPC, navigation and persisted preferences",
       "auth",
       "projects",
       "git",
+      // FE-279: a branch, from its changes to the merge.
+      "ship",
       "worktree",
       "terminal",
       "conversation",

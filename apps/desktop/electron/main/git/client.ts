@@ -51,7 +51,7 @@ import { GitHubError, gh, ghJson } from "./gh";
 export { GitHubError } from "./gh";
 
 /** `value` when it is a non-empty string, else null. */
-function str(value: unknown): string | null {
+export function str(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
@@ -61,19 +61,19 @@ function num(value: unknown): number {
 }
 
 /** `value` when it is a plain object, else null. */
-function record(value: unknown): Record<string, unknown> | null {
+export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
 /** `value` when it is an array, else an empty one. */
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
 /** A repo as `gh --repo` takes it: `owner/name`. */
-function repoArg(ref: RepoRef): string {
+export function repoArg(ref: RepoRef): string {
   return formatRepoRef(ref);
 }
 
@@ -97,13 +97,16 @@ function toAuthor(value: unknown): PullAuthor | null {
 }
 
 /** A pull request's state; anything not merged or closed reads as open. */
-function toState(raw: string | null): PullState {
+export function toState(raw: string | null): PullState {
   const value = (raw ?? "").toLowerCase();
   return value === "merged" || value === "closed" ? value : "open";
 }
 
 /** Whether two logins or shas are both set and equal, ignoring case. */
-function same(a: string | null | undefined, b: string | null | undefined) {
+export function same(
+  a: string | null | undefined,
+  b: string | null | undefined,
+) {
   return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 }
 
@@ -308,7 +311,7 @@ export function splitDiff(diff: string): DiffPart[] {
 }
 
 /** What one repo allows, read once per detail and merge. */
-interface RepoPolicy {
+export interface RepoPolicy {
   canMerge: boolean;
   methods: MergeMethod[];
 }
@@ -328,7 +331,11 @@ async function repoPolicy(ref: RepoRef): Promise<RepoPolicy | null> {
       "viewerPermission,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
     ]).catch(() => null),
   );
-  if (!data) return null;
+  return data && toPolicy(data);
+}
+
+/** {@link RepoPolicy} from the fields of `gh repo view` that state it. */
+export function toPolicy(data: Record<string, unknown>): RepoPolicy {
   const permission = str(data.viewerPermission);
   const allowed: Record<MergeMethod, unknown> = {
     merge: data.mergeCommitAllowed,
@@ -345,7 +352,7 @@ async function repoPolicy(ref: RepoRef): Promise<RepoPolicy | null> {
 }
 
 /** `gh`'s `mergeable`; null while GitHub has not worked it out. */
-function toMergeable(raw: string | null): boolean | null {
+export function toMergeable(raw: string | null): boolean | null {
   if (raw === "MERGEABLE") return true;
   if (raw === "CONFLICTING") return false;
   return null;
@@ -1396,7 +1403,7 @@ function toCommentNode(value: unknown): CommentNode | null {
  * @returns `data`, the part a caller reads.
  * @throws {@link GitHubError} when `gh` fails or GraphQL answers errors.
  */
-async function graphql(
+export async function graphql(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {

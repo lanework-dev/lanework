@@ -405,6 +405,13 @@ function versionOf(value: unknown): FileVersion | null {
   throw new Error("Open the file again to get its current version.");
 }
 
+// Ship's channels resolve a project's repository by the same rules (FE-279).
+export {
+  handle as handleRepository,
+  readable as readableRepository,
+  top as repositoryTop,
+};
+
 /** Register the local-repository IPC handlers. */
 export function registerWorktree(devUrl?: string): void {
   const temporaryPreviews = new Set<string>();

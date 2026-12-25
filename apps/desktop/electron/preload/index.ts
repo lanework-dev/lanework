@@ -70,7 +70,12 @@ import {
   type DesktopFsSearchApi,
   fsSearchChannels,
 } from "../../shared/fs-search";
-import { type DesktopGitApi, gitChannels } from "../../shared/git";
+import {
+  type DesktopGitApi,
+  type DesktopShipApi,
+  gitChannels,
+  shipChannels,
+} from "../../shared/git";
 import { type DesktopHandoffApi, handoffChannels } from "../../shared/handoff";
 import {
   type DesktopHarnessApi,
@@ -1008,6 +1013,22 @@ const git: DesktopGitApi = {
 };
 
 /**
+ * Ship (FE-279): a project's branch, from its changes to the merge.
+ *
+ * Every write carries what the screen showed; main checks it again first.
+ */
+const ship: DesktopShipApi = {
+  branch: (slug) => read(shipChannels.branch, slug),
+  github: (slug) => read(shipChannels.github, slug),
+  startBranch: (slug, from, name) =>
+    read(shipChannels.startBranch, slug, from, name),
+  commit: (slug, request) => read(shipChannels.commit, slug, request),
+  push: (slug, request) => read(shipChannels.push, slug, request),
+  openPull: (slug, request) => read(shipChannels.openPull, slug, request),
+  merge: (slug, request) => read(shipChannels.merge, slug, request),
+};
+
+/**
  * The terminal surface.
  *
  * NOTE: The port to the pty host lives HERE and never crosses into the page.
@@ -1631,6 +1652,7 @@ const desktop: DesktopApi = {
   auth,
   projects,
   git,
+  ship,
   worktree,
   terminal: createTerminal(),
   conversation,

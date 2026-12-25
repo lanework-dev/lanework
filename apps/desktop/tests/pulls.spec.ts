@@ -1820,11 +1820,14 @@ test("FE50 merge disables permission, draft, conflicts, unknown and blocked stat
       await page
         .getByText("chore(deps): bump @types/node", { exact: true })
         .click();
-      await expect(
-        page
-          .getByRole("button", { name: "Merge pull request", exact: true })
-          .first(),
-      ).toBeDisabled();
+      const merge = page
+        .getByRole("button", { name: "Merge pull request", exact: true })
+        .first();
+      await expect(merge).toBeDisabled();
+      // The keyboard and a screen reader reach the reason too.
+      await expect(merge).toHaveAccessibleDescription(/\S/);
+      await merge.focus();
+      await expect(merge).toBeFocused();
       await page.reload();
     }
     expect(await prCalls(gh, "merge")).toEqual([]);

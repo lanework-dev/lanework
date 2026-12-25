@@ -11,7 +11,8 @@ import {
   commitPlan,
   commitScopeLabel,
 } from "#/components/shared/repo/commit-plan";
-import { Alert, AlertAction, AlertDescription } from "#/components/ui/alert";
+import { CommitForm } from "#/components/shared/ship/commit-form";
+import { ShipButton } from "#/components/shared/ship/ship-button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,8 +34,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import { Kbd } from "#/components/ui/kbd";
-import { Textarea } from "#/components/ui/textarea";
 import { useWorktree } from "#/stores/worktree";
 import type {
   BranchState,
@@ -251,6 +250,7 @@ export function CommitBox({
   head: CommitSummary | null;
   remotes: string[];
 }) {
+  const slug = useWorktree((state) => state.slug);
   const message = useWorktree((state) => state.message);
   const setMessage = useWorktree((state) => state.setMessage);
   const commitChanges = useWorktree((state) => state.commitChanges);
@@ -288,56 +288,22 @@ export function CommitBox({
           </span>
         )}
         <SyncButton branch={branch} remotes={remotes} />
+        {slug && <ShipButton slug={slug} cardId={null} />}
       </div>
 
-      <div className="flex flex-col gap-2 px-3 pb-2">
-        <Textarea
-          value={message}
-          onChange={(event) => setMessage(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              submit();
-            }
-          }}
-          placeholder={placeholder}
-          aria-label="Commit message"
-          rows={4}
-          className="max-h-60 min-h-20 resize-none font-mono text-xs"
-        />
-        {actionError && (
-          <Alert variant="danger">
-            <AlertDescription className="whitespace-pre-wrap">
-              {actionError}
-            </AlertDescription>
-            <AlertAction>
-              <Button variant="ghost" size="sm" onClick={clearActionError}>
-                Dismiss
-              </Button>
-            </AlertAction>
-          </Alert>
-        )}
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground min-w-0 truncate text-[length:calc(11px*var(--lw-font-scale,1))]">
-            {commitScopeLabel(plan)}
-          </span>
-          <Button
-            size="sm"
-            className="ml-auto"
-            disabled={!canCommit}
-            onClick={submit}
-          >
-            {busy === "commit"
-              ? "Committing…"
-              : mode === "staged"
-                ? "Commit"
-                : "Commit Tracked"}
-            <Kbd className="ml-1 bg-transparent text-current opacity-70">
-              ⌘↩
-            </Kbd>
-          </Button>
-        </div>
-      </div>
+      <CommitForm
+        className="px-3 pb-2"
+        message={message}
+        onMessage={setMessage}
+        placeholder={placeholder}
+        scope={commitScopeLabel(plan)}
+        error={actionError}
+        onDismiss={clearActionError}
+        busy={busy === "commit"}
+        disabled={!canCommit}
+        label={mode === "staged" ? "Commit" : "Commit Tracked"}
+        onSubmit={submit}
+      />
 
       {head && (
         <div

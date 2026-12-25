@@ -9,7 +9,7 @@ import type { DesktopConnectorsApi } from "./connectors";
 import type { DesktopConversationApi } from "./conversation";
 import type { DesktopDictationApi } from "./dictation";
 import type { DesktopFsSearchApi } from "./fs-search";
-import type { DesktopGitApi } from "./git";
+import type { DesktopGitApi, DesktopShipApi } from "./git";
 import type { DesktopHandoffApi } from "./handoff";
 import type { DesktopHarnessApi } from "./harness";
 import type { DesktopInstructionsApi } from "./instructions";
@@ -138,6 +138,8 @@ export interface DesktopApi {
   auth: DesktopAuthApi;
   projects: DesktopProjectsApi;
   git: DesktopGitApi;
+  /** A branch from its changes to the merge, one press a step (FE-279). */
+  ship: DesktopShipApi;
   /** The project's local repository: changes, commits, history. */
   worktree: DesktopWorktreeApi;
   /** Search by content: a project's files (⌘⇧F) and past chats (FE-149). */
