@@ -509,6 +509,37 @@ test("working is a turn left open — not a transcript being written", async () 
       { type: "system", subtype: "informational" },
     ]),
   ).toBe(false);
+  // BE-75: a compaction's summary is no prompt. After a `/compact` the closed
+  // turn before it decides; compacted midway, the turn is still open.
+  const compacted = [
+    { type: "system", subtype: "compact_boundary" },
+    {
+      type: "user",
+      isCompactSummary: true,
+      message: { content: "This session is being continued from…" },
+    },
+  ];
+  expect(
+    claudeWorking([
+      user,
+      answered,
+      closed,
+      ...compacted,
+      {
+        type: "user",
+        message: { content: "<command-name>/compact</command-name>" },
+      },
+      {
+        type: "user",
+        message: {
+          content: "<local-command-stdout>Compacted</local-command-stdout>",
+        },
+      },
+      { type: "attachment" },
+    ]),
+  ).toBe(false);
+  expect(claudeWorking([user, toolCall, toolResult, ...compacted])).toBe(true);
+  expect(claudeWorking([user, ...compacted])).toBe(true);
 
   const event = (type: string) => ({ type: "event_msg", payload: { type } });
   expect(codexWorking([])).toBe(false);

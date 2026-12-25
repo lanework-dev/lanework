@@ -77,6 +77,11 @@ function claudeTurnVerdict(tail: Line[]): boolean | null {
     }
     if (line.type === "user") {
       if (line.isMeta) continue;
+      // NOTE: A compaction's summary is a user line nobody waits on (BE-75).
+      // After a `/compact` nothing follows it, and it read as a prompt until
+      // the file went stale. What came before it decides: a turn compacted
+      // midway is still open.
+      if (line.isCompactSummary === true) continue;
       const content = (line.message as { content?: unknown } | undefined)
         ?.content;
       const text =
