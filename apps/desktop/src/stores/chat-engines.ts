@@ -6,8 +6,8 @@ import { create } from "zustand";
  * Their engine process is alive, like a live agent tab, so the rail lists
  * them under Running, with Stop, as it does a terminal's.
  *
- * Read again on every engine `state` event of that project, never on a timer:
- * a process starts or ends only with one of those.
+ * Read again on every engine `state` event of that project, and when main says
+ * a process ended without one (an idle engine let go), never on a timer.
  */
 
 const NONE: string[] = [];
@@ -74,9 +74,17 @@ export const useChatEngines = create<ChatEnginesState>((set, get) => ({
   watch: () => {
     const surface = window.desktop?.conversation;
     if (!surface) return () => {};
-    return surface.onEvent((event) => {
+    const offEvents = surface.onEvent((event) => {
       if (event.type === "state") void get().refresh(event.project);
     });
+    const offEnded = surface.onRunningChanged(() => {
+      for (const project of Object.keys(get().alive))
+        void get().refresh(project);
+    });
+    return () => {
+      offEvents();
+      offEnded();
+    };
   },
 }));
 

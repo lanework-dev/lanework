@@ -8,7 +8,7 @@
 // Nothing here imports Electron, so a spec can drive it under plain Node
 // against a fake home folder.
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import {
   type AgentCard,
@@ -369,14 +369,33 @@ export function watchAgentActivity(
   };
 
   const claudeDir = join(home, ".claude", "projects", claudeProjectDir(folder));
-  const watchClaude = (): boolean => {
-    const conversations = watchPath(claudeDir, {}, (events) => {
-      for (const { name } of events) {
-        const id = name ? basename(name).replace(/\.jsonl$/, "") : "";
-        if (name?.endsWith(".jsonl") && isAgentSessionId(id))
-          report("claude", id, join(claudeDir, `${id}.jsonl`));
-      }
-    });
+  const claudeWrote = (name: string | null) => {
+    const id = name ? basename(name).replace(/\.jsonl$/, "") : "";
+    if (name?.endsWith(".jsonl") && isAgentSessionId(id))
+      report("claude", id, join(claudeDir, `${id}.jsonl`));
+  };
+  /**
+   * @param late Claude made the folder just now: what it wrote before the
+   *   watch was listening is read once it is, or a short first conversation
+   *   stays untitled until its next write.
+   */
+  const watchClaude = (late = false): boolean => {
+    const onReady = () => {
+      void readdir(claudeDir).then(
+        (names) => {
+          if (!stopped) names.forEach(claudeWrote);
+        },
+        // Gone again: nothing to read.
+        () => {},
+      );
+    };
+    const conversations = watchPath(
+      claudeDir,
+      late ? { onReady } : {},
+      (events) => {
+        for (const { name } of events) claudeWrote(name);
+      },
+    );
     // No Claude conversations for this folder yet.
     if (!conversations) return false;
     watchers.push(conversations);
@@ -428,7 +447,7 @@ export function watchAgentActivity(
         !events.some((event) => event.name === basename(claudeDir))
       )
         return;
-      if (!existsSync(claudeDir) || !watchClaude()) return;
+      if (!existsSync(claudeDir) || !watchClaude(true)) return;
       waiter?.close();
     });
     // Null: Claude has never run here. Nothing to wait for.

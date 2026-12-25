@@ -1970,6 +1970,33 @@ export function isFaviconUrl(value: unknown): value is string {
 
 // ─── IPC ────────────────────────────────────────────────────────────────────
 
+/** A live agent of any project, as the bottom bar counts it (FE-277). */
+export interface RunningChat {
+  project: string;
+  /** Its thread's id, as the page names it. */
+  conversation: string;
+  agent: ConversationAgent;
+  /** A conductor's name, else the conversation's title; null with neither. */
+  title: string | null;
+  /** `needs-you`: its turn waits for the user's answer. */
+  state: "needs-you" | "working" | "idle";
+  /** Epoch ms its running turn started, or its last one ended. */
+  since: number;
+  /** Set to Keep running (FE-126). */
+  kept: boolean;
+  /** A background task it started still runs. */
+  background: boolean;
+  /** Idle, and not a worker, which only its run ends. */
+  stoppable: boolean;
+}
+
+/** What one agent's process tree holds in memory (FE-277). */
+export interface RunningChatMemory {
+  project: string;
+  conversation: string;
+  bytes: number;
+}
+
 /** The idle limits Settings → Power saver offers, in minutes (FE-126). */
 export const POWER_MINUTES = [15, 30, 60, 120] as const;
 export type PowerMinutes = (typeof POWER_MINUTES)[number];
@@ -2590,6 +2617,16 @@ export const conversationChannels = {
   keep: "conversation:keep",
   /** A project's conversations kept running past the idle limit (FE-126). */
   kept: "conversation:kept",
+  /** Every live agent of every project (FE-277). */
+  runningChats: "conversation:running-chats",
+  /** What each of them holds in memory now. */
+  runningMemory: "conversation:running-memory",
+  /** End one agent, only while it is idle. */
+  stopIdle: "conversation:stop-idle",
+  /** End every idle agent that may go. */
+  stopAllIdle: "conversation:stop-all-idle",
+  /** Main → renderer: an agent's process ended with no `state` event. */
+  runningChanged: "conversation:running-changed",
   /** Settings → Power saver (FE-126). */
   powerGet: "conversation:power-get",
   powerSet: "conversation:power-set",
@@ -2789,6 +2826,30 @@ export interface DesktopConversationApi {
   keep: (project: string, conversation: string, on: boolean) => Promise<void>;
   /** A project's conversations exempt from the idle limit (FE-126). */
   kept: (project: string) => Promise<string[]>;
+  /** Every live agent of every project (FE-277). */
+  runningChats: () => Promise<RunningChat[]>;
+  /**
+   * What each agent's processes (the CLI and its MCP helpers) hold in memory,
+   * read once with `ps`; null where there is none (Windows). An OpenCode chat
+   * is left out: its server is shared.
+   */
+  runningMemory: () => Promise<RunningChatMemory[] | null>;
+  /**
+   * End one agent, checked in main to be idle at that moment. The next
+   * message resumes the conversation.
+   *
+   * @returns False when it was not idle any more, and so was left alone.
+   */
+  stopIdle: (project: string, conversation: string) => Promise<boolean>;
+  /**
+   * End every idle agent, conductors too, except a chat set to Keep running,
+   * one waiting for an answer and one with a background task.
+   *
+   * @returns How many ended.
+   */
+  stopAllIdle: () => Promise<number>;
+  /** An agent's process ended with no `state` event: read them again. */
+  onRunningChanged: (listener: () => void) => () => void;
   /** Settings → Power saver (FE-126). */
   power: () => Promise<PowerSettings>;
   setPower: (settings: PowerSettings) => Promise<PowerSettings>;

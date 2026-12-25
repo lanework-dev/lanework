@@ -94,6 +94,8 @@ import {
   type PermissionAnswer,
   type PermissionRequest,
   type PowerSettings,
+  type RunningChat,
+  type RunningChatMemory,
   type SendRequest,
   type SessionTokens,
   type Suggestion,
@@ -337,6 +339,7 @@ import {
   writePowerSettings,
 } from "./power";
 import type { Outgoing } from "./queue";
+import { createRunningChats } from "./running-chats";
 import { createSettingsStore } from "./settings-store";
 import {
   listCommands,
@@ -2603,6 +2606,8 @@ export function registerConversation(
     // FE-126: Settings → Power saver.
     idleLimit: idleLimitMs,
     warmCap,
+    // FE-277: the bottom bar's count follows a process that ended quietly.
+    agentsChanged: () => broadcast(conversationChannels.runningChanged, null),
     terminalOn: bridge.terminalOn,
     killTerminal: bridge.kill,
     remember: (id, settings) => void store.remember(id, settings),
@@ -6414,6 +6419,65 @@ export function registerConversation(
       ),
     ];
   });
+
+  // FE-277: every project's live agents, for the bottom bar.
+  const runningChats = createRunningChats({
+    engines,
+    waiting: () =>
+      awaiting.list().filter((entry) => !managedNow(entry.conversation)),
+    headOf: handoffs.now.headOf,
+    isWorker: isWorkerConversation,
+    titleOf: async (project, conversation, conductor) => {
+      const id = conductor ? await conductorNow(project, conversation) : null;
+      const lead = id ? await teamLeadOf(project, id).catch(() => null) : null;
+      return lead?.name ?? sessionTitleOf(handoffs.now.headOf(conversation));
+    },
+    backgroundSeen: (agent, conversation) =>
+      (sessionStore().getSession(sessionKey(agent, conversation))?.background
+        .running ?? 0) > 0,
+    backgroundRunning: (folder, conversation) =>
+      runningBackgroundCount(agentHome(), folder, conversation),
+  });
+
+  handle(
+    conversationChannels.runningChats,
+    devUrl,
+    async (args): Promise<RunningChat[]> => {
+      if (args.length) throw new Error("No arguments are taken");
+      await handoffs.ready();
+      return runningChats.list();
+    },
+  );
+
+  handle(
+    conversationChannels.runningMemory,
+    devUrl,
+    async (args): Promise<RunningChatMemory[] | null> => {
+      if (args.length) throw new Error("No arguments are taken");
+      await handoffs.ready();
+      return runningChats.memory();
+    },
+  );
+
+  handle(
+    conversationChannels.stopIdle,
+    devUrl,
+    async (args): Promise<boolean> => {
+      if (args.length !== 2)
+        throw new Error("A project and a conversation are required");
+      const { project, conversation } = await nativeOf(args);
+      return runningChats.stop(project, conversation);
+    },
+  );
+
+  handle(
+    conversationChannels.stopAllIdle,
+    devUrl,
+    async (args): Promise<number> => {
+      if (args.length) throw new Error("No arguments are taken");
+      return runningChats.stopAll();
+    },
+  );
 
   handle(
     conversationChannels.powerGet,

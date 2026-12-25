@@ -64,6 +64,7 @@ import { IslandHost } from "./island-host";
 import { McpAuthIsland } from "./mcp-auth-island";
 import { NotifyIsland } from "./notify-island";
 import { ReopenTabsPrompt } from "./reopen-tabs-prompt";
+import { RunningAgentsStrip } from "./running-agents-strip";
 import { openSidePaneTerminal, SidePane } from "./side-pane";
 import { useSidePaneKeys } from "./side-pane.keys";
 import { SidePaneSplit } from "./side-pane.split";
@@ -802,17 +803,18 @@ function focusTerminalIn(selector: string) {
 }
 
 /**
- * The terminal bar's right end: listening ports, then the agent's usage,
- * with a hairline between them.
+ * The terminal bar's right end: listening ports, the agents running in every
+ * project, then the agent's usage, with a hairline between them.
  *
- * The line is drawn by the second item present, not placed between them:
- * either strip draws nothing when it has nothing to say, and a line beside
- * one strip alone would divide nothing.
+ * The line is drawn by each item after the first one present, not placed
+ * between them: a strip draws nothing when it has nothing to say, and a line
+ * beside one strip alone would divide nothing.
  */
 function BarStrips({ project }: { project: string }) {
   return (
     <div className="flex items-center gap-3 [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:top-1/2 [&>*+*]:before:-left-1.5 [&>*+*]:before:h-3.5 [&>*+*]:before:w-px [&>*+*]:before:-translate-y-1/2 [&>*+*]:before:bg-border">
       <PortsStrip project={project} />
+      <RunningAgentsStrip />
       <AgentUsageStrip project={project} />
     </div>
   );

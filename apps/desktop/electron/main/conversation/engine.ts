@@ -226,6 +226,12 @@ interface EngineDeps {
     conversation: string,
   ) => void;
   /**
+   * An engine's process ended or was let go (FE-277). An idle one ends with
+   * no `state` event, as its state does not change, so whoever counts the
+   * live ones hears it here.
+   */
+  agentsChanged?: () => void;
+  /**
    * How each turn ended, for main to read a usage limit from. Not told for a
    * turn the person (or a limit) stopped.
    */
@@ -1793,6 +1799,24 @@ function localStdout(content: unknown): string | null {
 /** The engines {@link createEngines} made last: orchestration's (FE-87). */
 let shared: Engines | null = null;
 
+/** One live engine of any project, as {@link Engines.live} lists it. */
+export interface LiveEngine {
+  project: string;
+  conversation: string;
+  agent: ConversationAgent;
+  folder: string;
+  /** A turn runs (or is starting). */
+  busy: boolean;
+  /** Epoch ms its running turn started, or its last one ended. */
+  since: number;
+  /** Exempt from the idle limit (FE-126). */
+  kept: boolean;
+  /** Runs as a conductor's own conversation. */
+  conductor: boolean;
+  /** Nothing runs, waits or asks: it may be ended now. */
+  idle: boolean;
+}
+
 /** The app's engines, once the conversation view registered them. */
 export function sharedEngines(): Engines | null {
   return shared;
@@ -1814,6 +1838,8 @@ export function createEngines(input: EngineDeps) {
   // The same, but only ever moved by the engine itself, never by the sweep:
   // the order the warm-engine cap evicts in.
   const lastUsed = new Map<string, number>();
+  // When each conversation last started or ended a turn, by key (FE-277).
+  const turned = new Map<string, { busy: boolean; at: number }>();
   // Chats kept running past the idle limit, by key, until stopped (FE-126).
   const kept = new Set<string>();
   // Engines whose idle process is being ended, until it has.
@@ -1825,7 +1851,16 @@ export function createEngines(input: EngineDeps) {
       const key = keyOf(event.project, event.conversation);
       lastActive.set(key, at);
       lastUsed.set(key, at);
+      if (event.type === "state") {
+        const { state } = event.engine;
+        const busy = state === "running" || state === "starting";
+        if (turned.get(key)?.busy !== busy) turned.set(key, { busy, at });
+      }
       input.emit(event);
+    },
+    processEnded: (...ended) => {
+      input.processEnded?.(...ended);
+      input.agentsChanged?.();
     },
     remember: (conversation, settings) => {
       lastSettings.delete(conversation);
@@ -2337,6 +2372,7 @@ export function createEngines(input: EngineDeps) {
       await engine.halt();
       engines.delete(key);
       engine.emitState();
+      deps.agentsChanged?.();
     },
 
     /**
@@ -2481,6 +2517,54 @@ export function createEngines(input: EngineDeps) {
       kept.delete(key);
       engine.busy = false;
       engine.emitState();
+      deps.agentsChanged?.();
+    },
+
+    /** Every live engine of every project (FE-277). */
+    live(): LiveEngine[] {
+      return [...engines].flatMap(([key, engine]) => {
+        if (!engine.conversation || !(engine.alive() || engine.busy)) return [];
+        const turn = turned.get(key);
+        return [
+          {
+            project: engine.project,
+            conversation: engine.conversation,
+            agent: engine.agent,
+            folder: engine.folder,
+            busy: engine.busy,
+            since:
+              turn?.busy === engine.busy
+                ? turn.at
+                : (lastUsed.get(key) ?? Date.now()),
+            kept: kept.has(key),
+            conductor: engine.conductor ?? false,
+            idle: reapable(engine) && !reaping.has(engine),
+          },
+        ];
+      });
+    },
+
+    /**
+     * End one engine only if it is idle at this moment (FE-277), as the idle
+     * sweep ends one: the next message waits for it to go, then resumes the
+     * conversation.
+     *
+     * @param spareKept Leave a chat set to Keep running alone.
+     * @returns Whether it was idle, and so ended.
+     */
+    async closeIdle(
+      project: string,
+      conversation: string,
+      spareKept = false,
+    ): Promise<boolean> {
+      const key = keyOf(project, conversation);
+      const engine = engines.get(key);
+      if (!engine || reaping.has(engine) || !reapable(engine)) return false;
+      if (spareKept && kept.has(key)) return false;
+      kept.delete(key);
+      // NOTE: No await before this: a send in between would be cut off.
+      await end(key, engine);
+      return true;
     },
 
     /**
@@ -2537,7 +2621,7 @@ export function createEngines(input: EngineDeps) {
    * NOTE: Called in the same tick as the `reapable` check, so a send cannot
    * slip in between and find the engine busy halfway through its halt.
    */
-  function end(key: string, engine: ConversationEngine): void {
+  function end(key: string, engine: ConversationEngine): Promise<void> {
     const done = engine
       .halt()
       .catch(() => {})
@@ -2545,10 +2629,13 @@ export function createEngines(input: EngineDeps) {
         reaping.delete(engine);
         lastActive.delete(key);
         lastUsed.delete(key);
+        turned.delete(key);
         if (engines.get(key) === engine) engines.delete(key);
         engine.emitState();
+        deps.agentsChanged?.();
       });
     reaping.set(engine, done);
+    return done;
   }
 
   /**
@@ -2584,7 +2671,7 @@ export function createEngines(input: EngineDeps) {
         if (!engine.conductor) warm.push([key, engine]);
         continue;
       }
-      end(key, engine);
+      void end(key, engine);
     }
     // NOTE: Each idle CLI holds a few hundred MB, so the idle time alone
     // lets a burst of chats pile up: past the cap the least recently used
@@ -2596,12 +2683,13 @@ export function createEngines(input: EngineDeps) {
         ([a], [b]) => (lastUsed.get(a) ?? now) - (lastUsed.get(b) ?? now),
       );
       for (const [key, engine] of warm.slice(0, warm.length - cap))
-        end(key, engine);
+        void end(key, engine);
     }
     for (const key of lastActive.keys())
       if (!engines.has(key)) lastActive.delete(key);
     for (const key of lastUsed.keys())
       if (!engines.has(key)) lastUsed.delete(key);
+    for (const key of turned.keys()) if (!engines.has(key)) turned.delete(key);
   }
   const sweeper = setInterval(sweep, IDLE_SWEEP_MS);
   sweeper.unref?.();

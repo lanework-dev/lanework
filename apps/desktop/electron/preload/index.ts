@@ -525,6 +525,13 @@ const conversation: DesktopConversationApi = {
   keep: (project, id, on) =>
     ipcRenderer.invoke(conversationChannels.keep, project, id, on),
   kept: (project) => ipcRenderer.invoke(conversationChannels.kept, project),
+  runningChats: () => ipcRenderer.invoke(conversationChannels.runningChats),
+  runningMemory: () => ipcRenderer.invoke(conversationChannels.runningMemory),
+  stopIdle: (project, id) =>
+    ipcRenderer.invoke(conversationChannels.stopIdle, project, id),
+  stopAllIdle: () => ipcRenderer.invoke(conversationChannels.stopAllIdle),
+  onRunningChanged: (listener) =>
+    subscribe<null>(conversationChannels.runningChanged, () => listener()),
   power: () => ipcRenderer.invoke(conversationChannels.powerGet),
   setPower: (settings) =>
     ipcRenderer.invoke(conversationChannels.powerSet, settings),
