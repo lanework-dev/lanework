@@ -48,6 +48,7 @@ import { useAgentSessions } from "#/stores/agent-sessions";
 import { useBoard } from "#/stores/board";
 import { ASSISTANT_HANDOFF, useHandoffInto } from "#/stores/composer-handoff";
 import { withLiveContext } from "#/stores/conductor-context";
+import { newChatHandoff } from "#/stores/diff-comments";
 import { useHarness, useHarnessWatch } from "#/stores/harness";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 import { useNewChatDefaults } from "#/stores/new-chat-defaults";
@@ -167,6 +168,12 @@ export function NewConversationPage({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  // FE-259: comments sent here from the Changes diff, once the composer is
+  // drawn.
+  useHandoffInto(
+    offers && project && settings ? newChatHandoff(slug) : null,
+    composer,
+  );
 
   // Keep harness defaults synced into shared/conversation.ts and read live
   // availability for newChatSettings (FE-256).

@@ -1,17 +1,19 @@
 import { GitCompareIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import {
-  type CodeViewItem,
-  type FileContents,
-  type FileDiffLoadedFiles,
-  type FileDiffMetadata,
-  parsePatchFiles,
+import type {
+  CodeViewItem,
+  FileContents,
+  FileDiffLoadedFiles,
+  FileDiffMetadata,
+  SelectedLineRange,
 } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
 import {
+  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -25,15 +27,107 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { useDark } from "#/hooks/use-dark";
+import { LineAction } from "./patch-view.line-action";
+import {
+  type DiffRow,
+  diffRows,
+  parsePatch,
+  pickedRows,
+  rangeOf,
+  rowIndex,
+} from "./patch-view.lines";
 
 interface FileCounts {
   additions: number;
   deletions: number;
 }
 
-interface PreviewAnnotation {
+/** What stands in the diff between its lines. */
+interface Annotation {
+  /** A preview's file, before it was renamed. */
   previousPath?: string;
+  /** The notes under a line, from {@link DiffLines}. */
+  notes?: readonly string[];
 }
+
+/** The notes that stand under one line of a file. */
+export interface LineNotes {
+  side: "additions" | "deletions";
+  /** 0 is above the file's first line. */
+  lineNumber: number;
+  ids: readonly string[];
+}
+
+/** What a screen does with single lines: pick some, draw notes under them. */
+export interface DiffLines {
+  /** What the button on a picked line does: "Comment". */
+  label: string;
+  onPick: (file: FileDiffMetadata, rows: DiffRow[]) => void;
+  notes: ReadonlyMap<string, readonly LineNotes[]>;
+  /**
+   * NOTE: Kept the same between renders, or every file on screen draws its
+   * notes again. `focusLines` gives the keyboard back to the diff.
+   */
+  render: (ids: readonly string[], focusLines: () => void) => ReactNode;
+}
+
+/** Lines a page key moves by. */
+const PAGE = 20;
+/** A file header's height: `h-9` in {@link DiffFileHeader}. */
+const HEADER = 36;
+
+/** The first line on screen, below the header pinned over it. */
+function firstLineShown(
+  view: CodeViewHandle<Annotation, undefined>,
+): { id: string; line: number; side: "additions" | "deletions" } | null {
+  const instance = view.getInstance();
+  const root = instance?.getContainerElement();
+  if (!instance || !root) return null;
+  const top = root.getBoundingClientRect().top + HEADER - 1;
+  for (const { id, type, element } of instance.getRenderedItems()) {
+    if (type !== "diff") continue;
+    const numbers =
+      element.shadowRoot?.querySelectorAll<HTMLElement>(
+        "[data-column-number]",
+      ) ?? [];
+    for (const cell of numbers) {
+      const line = Number(cell.dataset.columnNumber);
+      if (!line || cell.getBoundingClientRect().top < top) continue;
+      return {
+        id,
+        line,
+        side:
+          cell.dataset.lineType === "change-deletion"
+            ? "deletions"
+            : "additions",
+      };
+    }
+  }
+  return null;
+}
+
+const SPOKEN = { "+": "added", "-": "removed", " ": "unchanged" } as const;
+
+/** The line a selection ends on, for a screen reader. */
+function spokenSelection(
+  items: readonly CodeViewItem<Annotation>[],
+  { id, range }: { id: string; range: SelectedLineRange },
+): string | null {
+  const item = items.find((entry) => entry.id === id);
+  if (item?.type !== "diff") return null;
+  const rows = diffRows(item.fileDiff);
+  const row = rows[rowIndex(rows, range.end, range.endSide ?? range.side)];
+  return row
+    ? `${item.fileDiff.name}, line ${row.line} ${SPOKEN[row.kind]}: ${row.text}`
+    : null;
+}
+
+const STEPS: Record<string, number> = {
+  ArrowDown: 1,
+  ArrowUp: -1,
+  PageDown: PAGE,
+  PageUp: -PAGE,
+};
 
 /** Both sides of one file in full, to expand the lines a patch leaves out. */
 export type LoadSides = (
@@ -57,6 +151,7 @@ export type LoadSides = (
  */
 export function PatchView({
   patch,
+  files: parsed,
   counts,
   loadSides,
   diffStyle,
@@ -65,8 +160,11 @@ export function PatchView({
   fileLeading,
   fileActions,
   preview,
+  lines,
 }: {
   patch: string;
+  /** `patch` parsed already ({@link parsePatch}), when the caller needs it too. */
+  files?: FileDiffMetadata[];
   /**
    * Line counts by path, from whoever produced the patch.
    *
@@ -90,6 +188,8 @@ export function PatchView({
     paths: ReadonlySet<string>;
     render: (path: string, previousPath?: string) => ReactNode;
   };
+  /** Lines can be picked, and carry notes. */
+  lines?: DiffLines;
 }) {
   const dark = useDark();
   // Which files are folded shut, by item id. Held HERE, not by the library:
@@ -101,10 +201,12 @@ export function PatchView({
   // file virtualization has not rendered yet. An anchor or `scrollIntoView`
   // on the header works for the files on screen and silently does nothing
   // for the rest.
-  const view = useRef<CodeViewHandle<PreviewAnnotation, undefined>>(null);
+  const view = useRef<CodeViewHandle<Annotation, undefined>>(null);
   // VirtualizedFile's prepared layout and rendered file must share identity,
   // including when a collapsed/offscreen preview is brought back on screen.
   const previewFiles = useRef(new Map<string, FileContents>());
+  const pane = useRef<HTMLDivElement>(null);
+  const hintId = useId();
 
   // Called only when somebody expands something, never to draw the diff. A
   // change touching forty files would otherwise be eighty reads for context
@@ -122,8 +224,11 @@ export function PatchView({
     [loadSides],
   );
 
+  const picking = lines !== undefined;
   const options = useMemo(
     () => ({
+      enableLineSelection: picking,
+      enableGutterUtility: picking,
       theme: { dark: "pierre-dark", light: "pierre-light" },
       themeType: dark ? ("dark" as const) : ("light" as const),
       diffStyle,
@@ -148,15 +253,71 @@ export function PatchView({
       itemMetrics: { diffHeaderHeight: 36 },
       loadDiffFiles,
     }),
-    [dark, diffStyle, loadDiffFiles],
+    [dark, diffStyle, loadDiffFiles, picking],
   );
 
-  const files = useMemo(
-    () =>
-      patch ? parsePatchFiles(patch).flatMap((parsed) => parsed.files) : [],
-    [patch],
+  const files = useMemo(() => parsed ?? parsePatch(patch), [parsed, patch]);
+
+  // The lines picked now. NOTE: Dropped in the render that brings another
+  // patch: the same numbers are other lines there, and the library throws on
+  // a selection in a file that has no hunk left.
+  const [selection, setSelection] = useState<{
+    id: string;
+    range: SelectedLineRange;
+  } | null>(null);
+  const [selectedIn, setSelectedIn] = useState(files);
+  if (selectedIn !== files) {
+    setSelectedIn(files);
+    setSelection(null);
+  }
+
+  // Where the selection was when it was let go, for the arrow keys to go on
+  // from. NOTE: Let go on the way back from a note, since the library keeps
+  // the line's button at a selection's foot: no other line would show one.
+  const left = useRef<typeof selection>(null);
+  const latest = useRef(selection);
+  useEffect(() => {
+    latest.current = selection;
+  });
+  const focusLines = useCallback(() => {
+    left.current = latest.current ?? left.current;
+    setSelection(null);
+    pane.current?.focus({ preventScroll: true });
+  }, []);
+
+  // What each item was last drawn from. NOTE: `version` has to move when the
+  // item's value does. CodeView compares items by it alone, so with the same
+  // version it ignores a fold, a note, and a file whose diff changed.
+  const drawn = useRef(
+    new Map<
+      string,
+      {
+        fileDiff: FileDiffMetadata;
+        shut: boolean;
+        notes: string;
+        version: number;
+      }
+    >(),
   );
-  const items = useMemo<CodeViewItem<PreviewAnnotation>[]>(() => {
+  const notes = lines?.notes;
+  const items = useMemo<CodeViewItem<Annotation>[]>(() => {
+    const versionOf = (
+      id: string,
+      fileDiff: FileDiffMetadata,
+      shut: boolean,
+      notes: string,
+    ) => {
+      const last = drawn.current.get(id);
+      if (
+        last?.fileDiff === fileDiff &&
+        last.shut === shut &&
+        last.notes === notes
+      )
+        return last.version;
+      const version = (last?.version ?? -1) + 1;
+      drawn.current.set(id, { fileDiff, shut, notes, version });
+      return version;
+    };
     const paths = new Set(files.map((file) => file.name));
     for (const path of previewFiles.current.keys())
       if (!paths.has(path)) previewFiles.current.delete(path);
@@ -179,21 +340,24 @@ export function PatchView({
             { lineNumber: 0, metadata: { previousPath: fileDiff.prevName } },
           ],
           collapsed: shut,
-          version: shut ? 1 : 0,
+          version: versionOf(id, fileDiff, shut, ""),
         };
       }
+      const under = notes?.get(fileDiff.name) ?? [];
       return {
         id,
         type: "diff" as const,
         fileDiff,
+        annotations: under.map(({ side, lineNumber, ids }) => ({
+          side,
+          lineNumber,
+          metadata: { notes: ids },
+        })),
         collapsed: shut,
-        // NOTE: `version` has to move when the item's value does. CodeView
-        // diffs items by it, so it ignores a changed `collapsed` with an
-        // unchanged version: the button clicks and nothing folds.
-        version: shut ? 1 : 0,
+        version: versionOf(id, fileDiff, shut, JSON.stringify(under)),
       };
     });
-  }, [files, collapsed, preview?.paths]);
+  }, [files, collapsed, preview?.paths, notes]);
 
   const idByPath = useMemo(
     () =>
@@ -202,7 +366,7 @@ export function PatchView({
   );
 
   const renderCustomHeader = useCallback(
-    (item: CodeViewItem<PreviewAnnotation>) => {
+    (item: CodeViewItem<Annotation>) => {
       const path = item.type === "diff" ? item.fileDiff.name : item.file.name;
       const previousPath =
         item.type === "diff"
@@ -244,10 +408,14 @@ export function PatchView({
       setCollapsed({ ...collapsed, [focusId]: false });
   }
   // The scroll alone stays an effect: it reaches into the virtualized view.
+  // Once per request: a patch read again must not pull the page back to a
+  // file somebody has scrolled away from.
+  const scrolledFor = useRef<typeof focus>(null);
   useEffect(() => {
-    if (!focus) return;
+    if (!focus || scrolledFor.current === focus) return;
     const id = idByPath.get(focus.path);
     if (id === undefined) return;
+    scrolledFor.current = focus;
     view.current?.scrollTo({
       type: "item",
       id,
@@ -255,6 +423,143 @@ export function PatchView({
       behavior: "instant",
     });
   }, [focus, idByPath]);
+
+  const onPick = lines?.onPick;
+  const pick = useCallback(
+    (id: string, range: SelectedLineRange) => {
+      const item = view.current?.getItem(id);
+      if (item?.type !== "diff") return;
+      const rows = pickedRows(item.fileDiff, range);
+      if (rows.length) onPick?.(item.fileDiff, rows);
+    },
+    [onPick],
+  );
+
+  const label = lines?.label ?? "";
+  const renderLineAction = useCallback(
+    (
+      hovered: () =>
+        | { lineNumber: number; side?: SelectedLineRange["side"] }
+        | undefined,
+      item: CodeViewItem<Annotation>,
+    ) => (
+      <LineAction
+        label={label}
+        onClick={() => {
+          const picked = view.current?.getSelectedLines();
+          if (picked?.id === item.id) return pick(item.id, picked.range);
+          const line = hovered();
+          if (!line) return;
+          const range = {
+            start: line.lineNumber,
+            side: line.side,
+            end: line.lineNumber,
+            endSide: line.side,
+          };
+          setSelection({ id: item.id, range });
+          pick(item.id, range);
+        }}
+      />
+    ),
+    [label, pick],
+  );
+
+  const renderNotes = lines?.render;
+  const renderPreview = preview?.render;
+  const renderAnnotation = useCallback(
+    (
+      annotation: { metadata: Annotation },
+      // NOTE: `@pierre/diffs` 1.6 passes the file or diff being drawn second
+      // and the item third. The item is the one this view built, so its name
+      // is the path the preview was asked for.
+      _fileOrDiff: unknown,
+      item: CodeViewItem<Annotation>,
+    ) =>
+      item.type === "file"
+        ? renderPreview?.(item.file.name, annotation.metadata.previousPath)
+        : renderNotes?.(annotation.metadata.notes ?? [], focusLines),
+    [renderPreview, renderNotes, focusLines],
+  );
+
+  const renderHeader = useCallback(() => header, [header]);
+
+  /** Selects from `start` to `row`, and brings `row` on screen. */
+  const goTo = (
+    id: string,
+    row: DiffRow,
+    start: Pick<SelectedLineRange, "start" | "side"> = rangeOf(row, row),
+  ) => {
+    const to = rangeOf(row, row);
+    setSelection({
+      id,
+      range: { ...to, start: start.start, side: start.side },
+    });
+    view.current?.scrollTo({
+      type: "line",
+      id,
+      lineNumber: row.line,
+      side: to.side,
+      align: "nearest",
+      behavior: "instant",
+    });
+  };
+
+  const move = (step: number, extend: boolean) => {
+    const open = items.flatMap((item) =>
+      item.type === "diff" && !item.collapsed && diffRows(item.fileDiff).length
+        ? [{ id: item.id, rows: diffRows(item.fileDiff) }]
+        : [],
+    );
+    const from = selection ?? left.current;
+    const at = open.findIndex((item) => item.id === from?.id);
+    const current = open[at];
+    const { end = 0, side, endSide = side } = from?.range ?? {};
+    const head = current ? rowIndex(current.rows, end, endSide) : -1;
+    if (head === -1) {
+      const shown = view.current && firstLineShown(view.current);
+      const file = open.find((item) => item.id === shown?.id) ?? open[0];
+      const index = shown
+        ? rowIndex(file?.rows ?? [], shown.line, shown.side)
+        : 0;
+      const row = file?.rows[Math.max(index, 0)];
+      if (file && row) goTo(file.id, row);
+      return;
+    }
+    const { id, rows } = current;
+    const next = head + step;
+    // A selection stays in its file; the line alone goes on to the next one.
+    const beyond = next < 0 ? open[at - 1] : open[at + 1];
+    if (!extend && beyond && !rows[next]) {
+      const first = next < 0 ? beyond.rows.at(-1) : beyond.rows[0];
+      if (first) goTo(beyond.id, first);
+      return;
+    }
+    const row = rows[Math.min(Math.max(next, 0), rows.length - 1)];
+    if (row)
+      goTo(
+        id,
+        row,
+        extend
+          ? (selection?.range ?? { start: end, side: endSide })
+          : undefined,
+      );
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Only for the pane itself, never a header's button or a note's field.
+    // NOTE: A click or a drag on the lines leaves the keyboard on the scroller.
+    const scroller = view.current?.getInstance()?.getContainerElement();
+    if (event.target !== event.currentTarget && event.target !== scroller)
+      return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const step = STEPS[event.key];
+    if (step) move(step, event.shiftKey);
+    else if (event.key === "Enter" && selection)
+      pick(selection.id, selection.range);
+    else if (event.key === "Escape" && selection) setSelection(null);
+    else return;
+    event.preventDefault();
+  };
 
   if (!items.length)
     return (
@@ -274,27 +579,47 @@ export function PatchView({
       </div>
     );
 
-  return (
+  const code = (
     <CodeView
       ref={view}
       items={items}
       options={options}
+      selectedLines={picking ? selection : undefined}
+      onSelectedLinesChange={picking ? setSelection : undefined}
+      renderGutterUtility={picking ? renderLineAction : undefined}
       renderCustomHeader={renderCustomHeader}
-      // NOTE: `@pierre/diffs` 1.6 passes the file or diff being drawn second
-      // and the item third. The item is the one this view built, so its name
-      // is the path the preview was asked for.
-      renderAnnotation={(annotation, _fileOrDiff, item) =>
-        item.type === "file"
-          ? preview?.render(item.file.name, annotation.metadata.previousPath)
-          : null
-      }
+      renderAnnotation={renderAnnotation}
       // NOTE: `overflow-y-auto` HERE, on CodeView's own root. It virtualizes
       // against this element, so it must be the scroller, but it does not set
       // `overflow` itself: without this the root computes `visible` and the
       // nearest `overflow-hidden` ancestor clips it. Nor may it sit inside a
       // second scroller, which would leave it no viewport to measure.
       className="min-h-0 min-w-0 flex-1 overflow-y-auto"
-      renderCodeViewHeader={header ? () => header : undefined}
+      renderCodeViewHeader={header ? renderHeader : undefined}
     />
+  );
+  if (!picking) return code;
+
+  const spoken = selection && spokenSelection(items, selection);
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset is a form's; this groups a diff's lines.
+    <div
+      ref={pane}
+      role="group"
+      aria-label="Diff lines"
+      aria-describedby={hintId}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the lines are in a shadow root and only partly drawn, so the pane takes the keys for them.
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      className="focus-visible:after:ring-accent-brand relative flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-10 focus-visible:after:ring-2 focus-visible:after:ring-inset"
+    >
+      <p id={hintId} className="sr-only">
+        Up and Down select a line, with Shift several. Enter: {label}.
+      </p>
+      <p aria-live="polite" className="sr-only">
+        {spoken}
+      </p>
+      {code}
+    </div>
   );
 }

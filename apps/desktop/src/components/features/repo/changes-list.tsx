@@ -62,6 +62,7 @@ import { cn } from "#/lib/utils";
 import { type DiffStyle, useWorktree } from "#/stores/worktree";
 import { isFolderEntry, type WorktreeFile } from "../../../../shared/worktree";
 import { ChangeAgents } from "./change-agents";
+import { DiffCommentsBar } from "./diff-comments/diff-comments.bar";
 
 /** How many files a change list stands for: a folded folder is all of its. */
 function fileCount(files: WorktreeFile[]): number {
@@ -351,13 +352,18 @@ function SectionRow({
  * The Changes tab's controls, at the right end of the diff pane's own header
  * (FE-130/D11): how the diff is drawn.
  *
- * Nothing while there is no diff to draw. Refresh is in the list's header
+ * With no diff to draw, only the comments still waiting to be sent, whose own
+ * bar is under the diff. Refresh is in the list's header
  * row ({@link ChangesHeader}), beside what it reads, as Inbox keeps its
  * Refresh beside the list's search box. Stage All is the select-all box in
  * that row.
  */
 export function ChangesActions({ files }: { files: WorktreeFile[] }) {
-  if (!files.length) return null;
+  const slug = useWorktree((state) => state.slug);
+  if (!files.length)
+    return slug ? (
+      <DiffCommentsBar slug={slug} className="window-no-drag ml-auto" />
+    ) : null;
   return (
     <div className="window-no-drag ml-auto flex min-w-0 items-center gap-2">
       <ChangesDiffControls />

@@ -176,6 +176,7 @@ import {
   turnsSince,
   useConversationSends,
 } from "#/stores/conversation-sends";
+import { chatHandoff } from "#/stores/diff-comments";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 import { islandConsumedEscape } from "#/stores/island";
 import { useLastConversation } from "#/stores/last-conversation";
@@ -818,6 +819,12 @@ function ConversationPage({
   // FE-215: what the Files editor handed this conductor ("Ask Assistant").
   useHandoffInto(
     conductor?.assistant ? ASSISTANT_HANDOFF : conductorId,
+    composer,
+  );
+  // FE-259: comments sent here from the Changes diff. Only once the composer
+  // is drawn: a long conversation takes a while to read.
+  useHandoffInto(
+    project && settings && !readOnly ? chatHandoff(id) : null,
     composer,
   );
   // FE-216: the colour of the user's bubbles, as picked in its settings.
