@@ -91,6 +91,7 @@ import {
 } from "./mcp-args";
 import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
 import {
   maxedWindow,
@@ -110,12 +111,16 @@ interface CodexEngineDeps {
   localMcp?: (project: string) => Promise<string | null>;
   /** See `EngineDeps.board`. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
+  /** See `EngineDeps.rules` (PD-14). */
+  rules?: StandingRules;
   /** Whether Codex's config has its own `lanework` table to switch off. */
   codexLanework?: () => Promise<boolean>;
   /** See `EngineDeps.codexWorkerHeaders` (BE-18). */
   codexWorkerHeaders?: () => Promise<boolean>;
   /** Whether Codex's config has `developer_instructions` of its own (BE-01). */
   codexInstructions?: () => Promise<boolean>;
+  /** See `EngineDeps.codexOwnInstructions` (PD-14). */
+  codexOwnInstructions?: () => Promise<string | null>;
   /** How long a request to the app-server is waited on. */
   requestTimeoutMs?: number;
   /** See `EngineDeps.processEnded`. */
@@ -697,11 +702,31 @@ export class CodexEngine implements ConversationEngine {
       toolPolicyHint(this.denied),
       asRoutine ? null : askToolHint(null),
     );
-    if (
-      hint &&
-      !((await this.deps.codexInstructions?.().catch(() => true)) ?? true)
-    )
-      overrides.push(...codexHintArgs(hint));
+    const configured =
+      (await this.deps.codexInstructions?.().catch(() => true)) ?? true;
+    // PD-14: decided when the conversation started, the same bytes since; a
+    // fork carries on its parent's.
+    const from = this.conversation ?? this.forkFrom;
+    let rules =
+      (await this.deps.rules?.textFor({
+        project: this.project,
+        agent: "codex",
+        conversation: from,
+        fresh: from === null,
+        reads: control !== null && Boolean(env[SESSIONS_ENV.token]),
+      })) ?? null;
+    // The user's own instructions stay, with the rules after them.
+    let written: string | null = null;
+    if (rules && configured)
+      try {
+        written = (await this.deps.codexOwnInstructions?.()) ?? null;
+      } catch (error) {
+        console.error("Could not add the rules to Codex's config", error);
+        rules = null;
+      }
+    const instructions = joinHints(configured ? written : hint, rules);
+    if (instructions && (rules || !configured))
+      overrides.push(...codexHintArgs(instructions));
     const child = spawn(cli.file, [...overrides, "app-server"], {
       cwd: this.folder,
       env,
@@ -815,6 +840,7 @@ export class CodexEngine implements ConversationEngine {
     if (!isAgentSessionId(id) || id === this.forkFrom)
       throw new Error("Codex did not name the conversation.");
     this.conversation = id;
+    if (rules) this.deps.rules?.keep(id, rules);
     this.name(id);
   }
 

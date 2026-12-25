@@ -175,6 +175,12 @@ import { belowMinimumNow } from "../harness/minimums";
 import { broadcast, handle, hearInMain, sendTo, windowContents } from "../ipc";
 import { latestPerWindow } from "../lwk-search";
 import { setLwkMode } from "../lwk-serve";
+import {
+  forkRules,
+  readRules,
+  standingRules,
+  suggestRule,
+} from "../memory/rules";
 import { notify } from "../notifications";
 import {
   controlEndpoint,
@@ -296,6 +302,7 @@ import {
   codexHasDeveloperInstructions,
   codexHasLaneworkTable,
   codexLaneworkTakesHeaders,
+  codexOwnInstructions,
   localMcpFor,
 } from "./mcp-binding";
 import { describeServers, userMcpEntries } from "./mcp-probe";
@@ -2634,6 +2641,9 @@ export function registerConversation(
     board: boardFor,
     codexLanework: codexHasLaneworkTable,
     codexInstructions: codexHasDeveloperInstructions,
+    codexOwnInstructions,
+    // PD-14: the user's rules, as each conversation started with them.
+    rules: standingRules,
     // BE-18: what a worker's process needs to ask for the board's worker
     // role, read at its start only.
     codexWorkerHeaders: codexLaneworkTakesHeaders,
@@ -2832,6 +2842,9 @@ export function registerConversation(
         commits: (limit) => fileCommits(folder, path, limit),
         board: () => historyBoard(project),
       }),
+    // PD-14: a suggestion lands in the pending list; the user's click on the
+    // Memory screen is what makes it a rule.
+    rules: { read: readRules, suggest: suggestRule },
     messaging: {
       list: (project, conversation, input) =>
         messagingList(project, conversation, input),
@@ -5646,6 +5659,7 @@ export function registerConversation(
       const fork = await forkConversation(agentHome(), folder, prior, {
         title: false,
       });
+      forkRules(prior, fork);
       join(fork);
       // FE-197: a fork runs on the instance its parent runs on.
       assignConversation("claude", fork, conversationInstance("claude", prior));
@@ -6358,6 +6372,7 @@ export function registerConversation(
       forkConversation(agentHome(), folder, conversation),
       store.of(conversation),
     ]);
+    forkRules(conversation, fork);
     if (settings) await store.remember(fork, settings);
     // FE-112: the fork is Lanework's own, titled from the start, so it is
     // listed as soon as this answers.

@@ -97,6 +97,7 @@ import {
 import { type McpInit, mcpConfigOf, readInit } from "./mcp-probe";
 import { OpenCodeEngine, type OpenCodeEngineDeps } from "./opencode-engine";
 import { Held, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import {
   buildTurns,
   inputText,
@@ -185,6 +186,8 @@ interface EngineDeps {
    * Asked at every process start; absent, the configured server is used.
    */
   localMcp?: (project: string) => Promise<string | null>;
+  /** The user's standing rules, told to each agent at start (PD-14). */
+  rules?: StandingRules;
   /** The project's board, to tell the agent at start; null when unknown. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
   /** Whether Codex's config has its own `lanework` table (FE-121/D9). */
@@ -204,6 +207,8 @@ interface EngineDeps {
   ) => Promise<Record<string, unknown> | null>;
   /** Whether Codex's config has `developer_instructions` of its own (BE-01). */
   codexInstructions?: () => Promise<boolean>;
+  /** Those instructions, when they are the config's own (PD-14). */
+  codexOwnInstructions?: () => Promise<string | null>;
   /** How long a control request is waited on. */
   controlTimeoutMs?: number;
   /**
@@ -733,6 +738,16 @@ export class Engine implements ConversationEngine {
               null,
           )
         : null;
+    const control = controlMcpFor(env);
+    // PD-14: decided when the conversation started, the same bytes since.
+    const rules =
+      (await this.deps.rules?.textFor({
+        project: this.project,
+        agent: "claude",
+        conversation: this.conversation,
+        fresh: this.fresh,
+        reads: control !== null && Boolean(env[SESSIONS_ENV.token]),
+      })) ?? null;
     const args = engineArgs(
       this.conversation,
       settings,
@@ -745,9 +760,10 @@ export class Engine implements ConversationEngine {
         board && env[SESSIONS_ENV.token] ? boardHint(board) : null,
         toolPolicyHint(denied),
         asRoutine ? null : askToolHint("AskUserQuestion"),
+        rules,
       ),
       guarded,
-      controlMcpFor(env),
+      control,
       kit,
       asConductor,
       connectors,
@@ -1895,9 +1911,11 @@ export function createEngines(input: EngineDeps) {
     spawn: deps.spawn,
     localMcp: deps.localMcp,
     board: deps.board,
+    rules: deps.rules,
     codexLanework: deps.codexLanework,
     codexWorkerHeaders: deps.codexWorkerHeaders,
     codexInstructions: deps.codexInstructions,
+    codexOwnInstructions: deps.codexOwnInstructions,
     processEnded: deps.processEnded,
     outcome: deps.outcome,
     ownConductor: deps.ownConductor,
@@ -1910,6 +1928,7 @@ export function createEngines(input: EngineDeps) {
     remember: deps.remember,
     outcome: deps.outcome,
     board: deps.board,
+    rules: deps.rules,
     ownConductor: deps.ownConductor,
     control: deps.opencodeControl,
   });
@@ -1926,6 +1945,7 @@ export function createEngines(input: EngineDeps) {
     remember: deps.remember,
     localMcp: deps.localMcp,
     board: deps.board,
+    rules: deps.rules,
     outcome: deps.outcome,
     ownConductor: deps.ownConductor,
     models: deps.antigravityModels,

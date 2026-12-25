@@ -59,7 +59,7 @@ import {
   rename,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   defaultInstanceId,
   type HarnessInstance,
@@ -349,6 +349,20 @@ export interface ConductorSessionsDeps {
     folder: string,
     path: string,
   ) => Promise<SessionResults["files.history"]>;
+  /**
+   * `rules.read` and `rules.suggest` (PD-14) for the caller's project. A
+   * suggestion only waits for the user: nothing here makes a rule.
+   */
+  rules?: {
+    read: (
+      project: string,
+      path?: string,
+    ) => Promise<SessionResults["rules.read"]>;
+    suggest: (
+      project: string,
+      suggestion: SessionInputs["rules.suggest"],
+    ) => Promise<SessionResults["rules.suggest"]>;
+  };
   /**
    * `conversations.list` and `conversations.message` (PD-06) for the
    * caller's own conversation: refused with an error whose message is told
@@ -985,6 +999,28 @@ export class ConductorSessions {
           caller.project,
           caller.folder ?? (await this.deps.folderOf(caller.project)),
           call.input.path,
+        );
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    }
+    // PD-14: any conversation may read its project's rules and suggest one.
+    if (call.action === "rules.read" || call.action === "rules.suggest") {
+      const rules = this.deps.rules;
+      if (!rules) refuse("Rules are not available here.");
+      try {
+        if (call.action === "rules.suggest")
+          return await rules.suggest(caller.project, call.input);
+        const { path } = call.input;
+        // An absolute path is read from the folder the process runs in.
+        return await rules.read(
+          caller.project,
+          path && isAbsolute(path)
+            ? relative(
+                caller.folder ?? (await this.deps.folderOf(caller.project)),
+                path,
+              )
+            : path,
         );
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));

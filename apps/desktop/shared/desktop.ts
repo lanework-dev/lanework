@@ -30,6 +30,7 @@ import type { DesktopProjectsApi } from "./projects";
 import type { DesktopReadinessApi } from "./readiness";
 import type { DesktopReportsApi } from "./reports";
 import type { DesktopRoutinesApi } from "./routines";
+import type { DesktopRulesApi } from "./rules";
 import type { DesktopStorageApi } from "./storage";
 import type { DesktopTerminalApi } from "./terminal";
 import type { DesktopUpdaterApi } from "./updater";
@@ -184,6 +185,8 @@ export interface DesktopApi {
   harness: DesktopHarnessApi;
   /** What Claude Code remembers about a project, read-only. */
   memory: DesktopMemoryApi;
+  /** The rules every agent is given, and the suggested ones (PD-14). */
+  rules: DesktopRulesApi;
   /** What a project's agents are told, read-only. */
   instructions: DesktopInstructionsApi;
   /** What Claude Code and Codex load in a project's folder, read-only. */

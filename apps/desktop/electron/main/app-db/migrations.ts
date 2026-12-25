@@ -156,6 +156,36 @@ const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE mobile_devices ADD COLUMN send_needs_approval INTEGER NOT NULL DEFAULT 0;
   `,
+  // 7: the rules agents are given (PD-14; `memory/rules-store.ts`). `project`
+  // is the project's id, '' for a rule of every project; `status` is
+  // pending, active or dismissed; `paths`, `agents` and `conflicts` are JSON
+  // arrays. `rule_deliveries` holds the exact text a conversation was given
+  // when it started, so every later process of it sends the same bytes.
+  // Times are epoch milliseconds, `quoted_on` a YYYY-MM-DD date.
+  `
+  CREATE TABLE rules (
+    id           TEXT PRIMARY KEY,
+    project      TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,
+    rule         TEXT NOT NULL,
+    why          TEXT NOT NULL DEFAULT '',
+    quote        TEXT NOT NULL DEFAULT '',
+    quoted_on    TEXT NOT NULL DEFAULT '',
+    paths        TEXT NOT NULL DEFAULT '[]',
+    agents       TEXT NOT NULL DEFAULT '[]',
+    conflicts    TEXT NOT NULL DEFAULT '[]',
+    check_idea   TEXT NOT NULL DEFAULT '',
+    exported_at  INTEGER,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+  );
+  CREATE INDEX rules_project ON rules(project, status);
+  CREATE TABLE rule_deliveries (
+    conversation  TEXT PRIMARY KEY,
+    text          TEXT NOT NULL,
+    created_at    INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** The schema this build writes. */

@@ -154,6 +154,7 @@ import {
   type RoutinesPauseState,
   routinesChannels,
 } from "../../shared/routines";
+import { type DesktopRulesApi, ruleChannels } from "../../shared/rules";
 import { type DesktopStorageApi, storageChannels } from "../../shared/storage";
 import {
   type DesktopTerminalApi,
@@ -913,6 +914,19 @@ const memory: DesktopMemoryApi = {
   reveal: (project) => ipcRenderer.invoke(memoryChannels.reveal, project),
   onChange: (listener) =>
     subscribe<MemoryChange>(memoryChannels.changed, listener),
+};
+
+/** The rules agents are given (PD-14): main checks each call and saves. */
+const rules: DesktopRulesApi = {
+  list: (project) => ipcRenderer.invoke(ruleChannels.list, project),
+  check: (project, save) =>
+    ipcRenderer.invoke(ruleChannels.check, project, save),
+  save: (project, save) => ipcRenderer.invoke(ruleChannels.save, project, save),
+  dismiss: (project, id) =>
+    ipcRenderer.invoke(ruleChannels.dismiss, project, id),
+  export: (project, id) => ipcRenderer.invoke(ruleChannels.export, project, id),
+  onChange: (listener) =>
+    subscribe<null>(ruleChannels.changed, () => listener()),
 };
 
 /** What a project's agents are told: read-only, by an id main minted. */
@@ -1683,6 +1697,7 @@ const desktop: DesktopApi = {
   readiness,
   harness,
   memory,
+  rules,
   instructions,
   agentSetup,
   agentConfig,

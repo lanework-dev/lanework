@@ -14,6 +14,7 @@ const SINGULAR: Record<string, string> = {
   models: "model",
   chains: "chain",
   runs: "run",
+  rules: "rule",
   reviews: "review",
   boards: "board",
 };

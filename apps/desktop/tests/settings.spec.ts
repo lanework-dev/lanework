@@ -162,6 +162,10 @@ test("search filters both the sidebar and the page", async () => {
     await expect(nav.getByRole("link", { name: "Appearance" })).toBeHidden();
     await expect(page.getByText(/Nothing on this page matches/)).toBeVisible();
 
+    // The user's rules live under Memory, so their name finds it (PD-14).
+    await search.fill("rules");
+    await expect(nav.getByRole("link", { name: "Memory" })).toBeVisible();
+
     // Nonsense narrows the sidebar to an explanation, never to a blank rail.
     await search.fill("zzzznope");
     await expect(page.getByText(/No settings match/)).toBeVisible();

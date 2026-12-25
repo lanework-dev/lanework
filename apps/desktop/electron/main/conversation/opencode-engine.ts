@@ -115,6 +115,7 @@ import {
 } from "./opencode-transcript";
 import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
 import type { TurnFailure, TurnOutcome } from "./usage-limits";
 
@@ -135,6 +136,8 @@ export interface OpenCodeEngineDeps {
   stopTimeoutMs?: number;
   /** See `EngineDeps.board`. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
+  /** See `EngineDeps.rules` (PD-14). */
+  rules?: StandingRules;
   /** See `EngineDeps.ownConductor` (BE-16). */
   ownConductor?: (
     project: string,
@@ -163,6 +166,8 @@ export interface OpenCodeControlLink {
 
 /** The instruction entry a conductor's hints go in (BE-31). */
 const HINT_ENTRY = "lanework.conductor";
+/** The instruction entry the user's rules go in (PD-14), every session's. */
+const RULES_ENTRY = "lanework.rules";
 
 type Json = Record<string, unknown>;
 
@@ -497,6 +502,8 @@ export class OpenCodeEngine implements ConversationEngine {
   /** The hints its session is to have, and those it was last given. */
   private hint: string | null = null;
   private hinted: string | null = null;
+  /** Its rules (PD-14) were given, or found to be none, by this engine. */
+  private ruled = false;
   /** It holds its folder's lanework-control registration. */
   private holdsControl = false;
 
@@ -685,14 +692,47 @@ export class OpenCodeEngine implements ConversationEngine {
     await control.registry.ensure(this, client, this.folder);
     control.bind(session, this.folder, this.sessionsToken);
     if (this.hint === this.hinted) return;
-    // Instruction entries live under the experimental API, not `/api/session/`.
-    const entry = `/api/experimental/session/${segment(session)}/instructions/entries/${segment(HINT_ENTRY)}`;
+    const entry = this.entry(session, HINT_ENTRY);
     try {
       if (this.hint) await this.request("PUT", entry, { value: this.hint });
       else await this.request("DELETE", entry);
       this.hinted = this.hint;
     } catch (error) {
       console.error("Could not give the OpenCode conductor its hints", error);
+    }
+  }
+
+  /** An instruction entry's path: the experimental API, not `/api/session/`. */
+  private entry(session: string, name: string): string {
+    return `/api/experimental/session/${segment(session)}/instructions/entries/${segment(name)}`;
+  }
+
+  /**
+   * Give the session the user's rules (PD-14), before its first prompt and
+   * once per engine after: any session's, not only a conductor's. One that
+   * could not take them when it was new stays without.
+   */
+  private async attachRules(fresh: boolean): Promise<void> {
+    const rules = this.deps.rules;
+    const session = this.conversation;
+    if (!rules || !session || this.ruled) return;
+    const text = await rules.textFor({
+      project: this.project,
+      agent: "opencode",
+      // Kept below, once OpenCode took it.
+      conversation: fresh ? null : session,
+      fresh,
+      reads: this.conductor && this.holdsControl,
+    });
+    this.ruled = true;
+    if (!text) return;
+    try {
+      await this.request("PUT", this.entry(session, RULES_ENTRY), {
+        value: text,
+      });
+      if (fresh) rules.keep(session, text);
+    } catch (error) {
+      console.error("Could not give the OpenCode session its rules", error);
     }
   }
 
@@ -1571,8 +1611,10 @@ export class OpenCodeEngine implements ConversationEngine {
         this.prepare(Boolean(own) || isConductorTurn(out.text), own),
       );
       await this.prepared;
+      const fresh = this.conversation === null;
       await this.open(settings);
       await this.attachControl();
+      await this.attachRules(fresh);
       const model = JSON.stringify(modelOf(settings));
       if (this.model !== model) {
         await this.request("POST", this.path("/model"), {

@@ -829,6 +829,10 @@ export const HANDOFF_MAX = 1500;
 const HANDOFF_OPEN = "<lanework_handoff>";
 const HANDOFF_CLOSE = "</lanework_handoff>";
 
+/** What a wrap-up asks about rules (PD-14): suggestions, never rules. */
+const WRAP_UP_RULES =
+  "Then look for corrections the user made here that should hold for every agent in later conversations. If there are any, call rules_read without a path, and rules_suggest once for each one it does not already list, waiting and turned-down ones included: at most 3, each with the user's own words. They only wait for the user's approval in Settings, Memory. Suggest none when there are none.";
+
 /**
  * The wrap-up turn (FE-178/D1): the conductor saves what lasts to memory and
  * replies with only a handoff, which the next conversation starts from.
@@ -845,7 +849,7 @@ export function wrapUpPrompt(
   const context = conductorContext(lead, cwd, others, policy);
   const body = [
     reminderBlock(lead),
-    `<wrap_up>\nThe user is wrapping up this conversation to start a fresh one. First append to your memory with memory_append the durable lessons, decisions, conventions and open threads from this conversation: at most 8 short lines, nothing your memory already has.${lead.assistant ? ' Then, unless the user turned it off, fold what you learned about them into your profile of them: rewrite it whole with memory_write and about "you" (memory_read first: pass its profile.profileUpdatedAt as notesUpdatedAt), in short ## sections, keeping every fact that still holds.' : ""} Then reply with only ${HANDOFF_OPEN}...${HANDOFF_CLOSE}, holding at most ${HANDOFF_MAX} characters of plain text (no Markdown): the goal, where it stands, open threads, the next step, and the key files. Nothing before or after it.\n</wrap_up>`,
+    `<wrap_up>\nThe user is wrapping up this conversation to start a fresh one. First append to your memory with memory_append the durable lessons, decisions, conventions and open threads from this conversation: at most 8 short lines, nothing your memory already has.${lead.assistant ? ' Then, unless the user turned it off, fold what you learned about them into your profile of them: rewrite it whole with memory_write and about "you" (memory_read first: pass its profile.profileUpdatedAt as notesUpdatedAt), in short ## sections, keeping every fact that still holds.' : ""} ${WRAP_UP_RULES} Then reply with only ${HANDOFF_OPEN}...${HANDOFF_CLOSE}, holding at most ${HANDOFF_MAX} characters of plain text (no Markdown): the goal, where it stands, open threads, the next step, and the key files. Nothing before or after it.\n</wrap_up>`,
     requestBlock("Wrap up this conversation."),
   ];
   return `${CONDUCTOR_OPEN} id="${proposalId()}" lead="${lead.id}" context="${context}">\n${body.join("\n\n")}\n${CONDUCTOR_CLOSE}`;

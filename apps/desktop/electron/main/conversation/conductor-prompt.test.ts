@@ -9,6 +9,7 @@ import {
   conductorContext,
   conductorTurn,
   pendingConductorContext,
+  wrapUpPrompt,
 } from "../../../shared/conductor-prompt";
 import type { Turn } from "../../../shared/conversation";
 import type { TeamLead } from "../../../shared/orchestration";
@@ -98,5 +99,19 @@ describe("compactedSinceRules", () => {
   test("a window that settles nothing answers as main did", () => {
     assert.equal(compactedSinceRules([reminder], true), true);
     assert.equal(compactedSinceRules([reminder], false), false);
+  });
+});
+
+describe("the wrap-up turn", () => {
+  test("PD-14: it suggests rules after the memory and before the handoff", () => {
+    const text = wrapUpPrompt(lead, "/repo");
+    const at = ["memory_append", "rules_suggest", "Then reply with only"].map(
+      (part) => text.indexOf(part),
+    );
+    assert.ok(at.every((index) => index !== -1));
+    assert.deepEqual(
+      [...at].sort((a, b) => a - b),
+      at,
+    );
   });
 });

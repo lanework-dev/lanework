@@ -104,6 +104,8 @@ test("production SPA supports native IPC, navigation and persisted preferences",
       "readiness",
       "harness",
       "memory",
+      // PD-14: the rules agents are given.
+      "rules",
       "instructions",
       "agentSetup",
       "agentConfig",

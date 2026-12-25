@@ -92,6 +92,9 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
   "models_list",
   "thread_read",
   "file_history",
+  // PD-14: a suggestion only waits for the user's approval in the app.
+  "rules_read",
+  "rules_suggest",
   "conversations_list",
   "conversation_message",
   // FE-180: a chain only starts the conductor's own sessions, as
@@ -114,6 +117,9 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
 export const ANY_ALLOWED_TOOLS = [
   "thread_read",
   "file_history",
+  // PD-14: a suggestion only waits for the user's approval in the app.
+  "rules_read",
+  "rules_suggest",
   // PD-06: the app decides who may message whom, and asks the user on a
   // pair's first message, so the tool itself needs no prompt.
   "conversations_list",

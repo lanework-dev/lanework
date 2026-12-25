@@ -142,6 +142,7 @@ import {
 } from "./mcp-args";
 import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
 import type { TurnFailure, TurnOutcome } from "./usage-limits";
 
@@ -167,6 +168,8 @@ export interface AntigravityEngineDeps {
   localMcp?: (project: string) => Promise<string | null>;
   /** See `EngineDeps.board`. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
+  /** See `EngineDeps.rules` (PD-14). */
+  rules?: StandingRules;
   /** See `EngineDeps.outcome`. */
   outcome?: (outcome: TurnOutcome) => void;
   /** See `EngineDeps.ownConductor` (BE-16). */
@@ -717,11 +720,21 @@ export class AntigravityEngine implements ConversationEngine {
     });
     const board =
       (await this.deps.board?.(this.project).catch(() => null)) ?? null;
+    // PD-14: decided when the conversation started, the same bytes since.
+    const rules =
+      (await this.deps.rules?.textFor({
+        project: this.project,
+        agent: "antigravity",
+        conversation: this.conversation,
+        fresh: this.conversation === null,
+        reads: control !== null && Boolean(env[SESSIONS_ENV.token]),
+      })) ?? null;
     const hint = joinHints(
       asConductor ? CREATE_CONDUCTOR_HINT : null,
       board && env[SESSIONS_ENV.token] ? boardHint(board) : null,
       toolPolicyHint(this.denied),
       asRoutine ? null : askToolHint("ask_question"),
+      rules,
     );
     // An agy that ends while it starts fails the start instead: its exit
     // is only this engine's once it has started.
@@ -784,6 +797,8 @@ export class AntigravityEngine implements ConversationEngine {
           this.deps.home,
         );
         this.conversation = setup.sessionId;
+        // Only what it was really given.
+        if (rules && meta) this.deps.rules?.keep(setup.sessionId, rules);
         this.takeOptions(setup.configOptions);
         this.name(setup.sessionId);
       }

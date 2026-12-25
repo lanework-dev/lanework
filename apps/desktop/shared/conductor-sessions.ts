@@ -79,6 +79,13 @@ import {
 } from "./orchestration";
 import { LOOP_MINUTES_MAX, LOOP_MINUTES_MIN } from "./routines";
 import {
+  parseRuleSuggestion,
+  RULE_LIST_MAX,
+  type RuleSuggested,
+  type RuleSuggestion,
+  type RulesReading,
+} from "./rules";
+import {
   AGENT_NAME_MAX,
   isAgentSessionId,
   isAgentSessionIdOf,
@@ -90,8 +97,8 @@ import {
  * Every action a conversation's sessions token carries, in the order
  * `--help` lists them. `sessions.*` and `memory.*` (FE-128) are a
  * conductor's own; `conductors.create` (BE-01, PD-04) and `thread.read`
- * (BE-03) and `files.history` (BE-66) any conversation the app started may
- * call; `conductors.stop`,
+ * (BE-03), `files.history` (BE-66) and `rules.*` (PD-14) any conversation the
+ * app started may call; `conductors.stop`,
  * `conductors.reset` and `conductors.update` (BE-21) and `routines.*`
  * (FE-234) only the project's Assistant; `loop.*` (FE-172) only
  * a self-paced routine's run; `chain.*` (FE-180) a conductor's own.
@@ -117,6 +124,8 @@ export const SESSION_ACTIONS = [
   "routines.set_enabled",
   "thread.read",
   "files.history",
+  "rules.read",
+  "rules.suggest",
   "conversations.list",
   "conversations.message",
   "loop.next",
@@ -347,6 +356,10 @@ export interface SessionInputs {
   "thread.read": ThreadReadInput;
   /** A file's newest commits (BE-66); `path` relative to the project's folder. */
   "files.history": { path: string };
+  /** The rules for a file, or the whole list (PD-14). */
+  "rules.read": { path?: string };
+  /** A rule for the user to approve (PD-14); never one by itself. */
+  "rules.suggest": RuleSuggestion;
   /**
    * Whom the caller may message (PD-06). `project` (BE-73), a conductor's
    * only: another project's id for its conductors, or {@link ALL_PROJECTS}
@@ -751,6 +764,8 @@ export interface SessionResults {
    * follows a bar.
    */
   "files.history": { commits: string[]; note?: string };
+  "rules.read": RulesReading;
+  "rules.suggest": RuleSuggested;
   "conversations.list": {
     /** Who the caller is to the others. */
     you: { name: string; conductor: string | null };
@@ -1261,6 +1276,33 @@ const SCHEMAS: {
       // biome-ignore lint/suspicious/noControlCharactersInRegex: refused here.
       if (/[\u0000-\u001f]/.test(path)) fail("path must be one line");
       return { path };
+    },
+  },
+  "rules.read": {
+    fields: ["path"],
+    parse: (input) =>
+      input.path === undefined
+        ? {}
+        : { path: controlText(input.path, "path", HISTORY_PATH_MAX) },
+  },
+  "rules.suggest": {
+    fields: [
+      "rule",
+      "why",
+      "quote",
+      "quotedOn",
+      "everywhere",
+      "paths",
+      "agents",
+      "conflicts",
+      "check",
+    ],
+    parse: (input) => {
+      try {
+        return parseRuleSuggestion(input);
+      } catch (error) {
+        return fail((error as Error).message);
+      }
     },
   },
   "conversations.list": {
@@ -1968,6 +2010,18 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             title, and the decisions the commit names. "(old)" marks an id
             whose card on the board may be another one now. A folder works
             too. Read only.`,
+  "rules.read": `  rules.read {"path":"src/app.ts"}
+            Any conversation Lanework started (PD-14). The user's standing
+            rules that apply to that file. {} gives the whole list, the
+            suggestions still waiting and the ones the user turned down.`,
+  "rules.suggest": `  rules.suggest {"rule":"...","why":"...","quote":"...","quotedOn":"YYYY-MM-DD",
+                 "everywhere":false,"paths":["src/ui/**"],"agents":["claude"],
+                 "conflicts":["..."],"check":"..."}
+            Any conversation Lanework started, only when the user asks for
+            rule suggestions or a wrap-up tells you to. It waits in
+            Settings, Memory until the user approves it. "quote" is the
+            user's own words; the lists take at most ${RULE_LIST_MAX}. Call
+            rules.read {} first.`,
   "conversations.list": `  conversations.list {"project":"<project id>|${ALL_PROJECTS}"}
             Whom you may message (PD-06): a conductor, the other
             conductors of this project; a session a conductor started,

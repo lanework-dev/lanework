@@ -26,6 +26,8 @@ const SAFE = [
   "models_list",
   "thread_read",
   "file_history",
+  "rules_read",
+  "rules_suggest",
   "conversations_list",
   "conversation_message",
   "chain_start",
@@ -88,6 +90,8 @@ describe("the control tools a conductor runs without asking", () => {
       [
         "thread_read",
         "file_history",
+        "rules_read",
+        "rules_suggest",
         "conversations_list",
         "conversation_message",
         "run_get",

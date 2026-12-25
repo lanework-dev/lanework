@@ -23,6 +23,8 @@
 //   (FE-234) are the desktop's own, served to the project's Assistant only.
 // - file_history (BE-66) is the desktop's own, served to every conversation the
 //   app starts: a file's commits, with their cards from the project's board.
+// - rules_read and rules_suggest (PD-14) are the desktop's own, served to every
+//   conversation the app starts: the user's rules, and one for them to approve.
 // - memory_append and memory_write take an optional `about: "you"`: the
 //   project's Assistant keeps its profile of the user with them (FE-218).
 // - memory_write's `notesUpdatedAt` (BE-62) is the contract's since
@@ -378,6 +380,81 @@ const FILE_HISTORY: ControlToolContract = {
   required: ["path"],
 };
 
+// PD-14: every conversation's too. A suggestion waits for the user in the app;
+// no tool makes, changes or removes a rule. The limits are the app's own
+// (`shared/rules.ts`), written as literals because this file imports nothing
+// but the contract.
+const RULE_TOOLS: ControlToolContract[] = [
+  {
+    name: "rules_read" as ControlToolContract["name"],
+    action: "rules.read" as ControlToolContract["action"],
+    role: "any",
+    description:
+      "The user's standing rules for one file, by its path. Without path: every rule, the suggestions still waiting and the ones the user turned down.",
+    readOnly: true,
+    properties: {
+      path: {
+        type: "string",
+        maxLength: 1024,
+        description: "Relative to the project's folder",
+      },
+    },
+  },
+  {
+    name: "rules_suggest" as ControlToolContract["name"],
+    action: "rules.suggest" as ControlToolContract["action"],
+    role: "any",
+    description:
+      "Suggest one standing rule from something the user corrected. Only when the user asks for rule suggestions, or a wrap-up tells you to. Call rules_read without path first and skip what it lists, the turned-down ones too. It waits for the user's approval in Settings, Memory; never say it was added.",
+    readOnly: false,
+    properties: {
+      rule: {
+        type: "string",
+        maxLength: 300,
+        description: "One line, as an instruction",
+      },
+      why: { type: "string", maxLength: 200, description: "One line" },
+      quote: {
+        type: "string",
+        maxLength: 500,
+        description: "The user's own words, unchanged",
+      },
+      quotedOn: {
+        type: "string",
+        maxLength: 10,
+        description: "When they said it, YYYY-MM-DD; left out, today",
+      },
+      everywhere: {
+        type: "boolean",
+        description:
+          "true only when it holds in every project; left out, this one",
+      },
+      paths: {
+        type: "string[]",
+        description:
+          "At most 5 patterns such as src/ui/**, when it holds only there",
+      },
+      agents: {
+        type: "string[]",
+        description:
+          "claude, codex, opencode or antigravity, when it is only for some",
+      },
+      conflicts: {
+        type: "string[]",
+        description:
+          "What it overlaps or contradicts in the rules, AGENTS.md or your memory: at most 5, each the file and its words",
+      },
+      check: {
+        type: "string",
+        maxLength: 300,
+        description:
+          "When a test or a lint rule could hold it instead: which one, and what it would check",
+      },
+    },
+    required: ["rule", "why", "quote"],
+  },
+];
+
 function withOverlay(tool: ControlToolContract): ControlToolContract {
   const change = OVERLAY[tool.name];
   if (!change) return tool;
@@ -418,6 +495,7 @@ export function desktopControlToolsFor(
   return [
     ...controlToolsFor(roles).map(served),
     FILE_HISTORY,
+    ...RULE_TOOLS,
     ...(roles.assistant === true ? ROUTINE_TOOLS : []),
   ];
 }
