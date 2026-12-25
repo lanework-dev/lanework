@@ -65,9 +65,13 @@ const BAR: Record<IslandTone, string> = {
  * - NOTE: Only the capsule is `no-drag`: the strip across the window has no
  *   region, so the title bar either side still drags. Mount it last in the
  *   shell, because a later region wins over the title bar's drag strip.
+ *
+ * @param only Show this content alone, for a window without the app shell
+ *   (Settings); it is hidden while another one outranks it.
  */
-export function IslandHost() {
-  const top = useTopIsland();
+export function IslandHost({ only }: { only?: string } = {}) {
+  const winner = useTopIsland();
+  const top = only && winner?.id !== only ? null : winner;
   const id = top?.id ?? null;
   const open = useIsland((state) => (id ? (state.open[id] ?? false) : false));
   const pinned = useIsland((state) =>

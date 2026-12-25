@@ -3,7 +3,7 @@ import { HeldSendBody } from "#/components/shared/mobile/held-send";
 
 /**
  * "Waiting for approval": every prompt a phone sent that is held for Allow or
- * Deny (FE-239), the same fields as the in-app card.
+ * Deny (FE-239), the same fields as the island.
  *
  * The page adds this section only while something waits: an empty "nothing
  * waiting" box on a page about pairing would be noise.

@@ -315,9 +315,9 @@ function AllProjectsNotifications({ scope }: { scope: React.ReactNode }) {
             {
               label: "Needs your input",
               description:
-                "Get notified when Claude, Codex or OpenCode asks a question or needs permission.",
+                "Get notified when Claude, Codex or OpenCode asks a question or needs permission, or a prompt from a paired phone waits for approval.",
               keywords:
-                "input waiting question ask permission approve allow agent claude codex blocked",
+                "input waiting question ask permission approve allow agent claude codex blocked phone mobile prompt",
               control: (
                 <DeliverySelect
                   kind="input"

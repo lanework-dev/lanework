@@ -14,6 +14,7 @@ import {
  * | Content          | Priority | Why it ranks there                          |
  * | ---------------- | -------- | ------------------------------------------- |
  * | `dictation`      | 500      | An open microphone nobody noticed.          |
+ * | `heldSends`      | 450      | A phone's prompt, dropped after 2 minutes.  |
  * | `boardNotice`    | 400      | A write the user just made did not save.    |
  * | `awaiting`       | 300      | An agent stopped and waits on the person.   |
  * | `claudeAuth`     | 250      | Claude refused a turn: sign in again.       |
@@ -27,6 +28,7 @@ import {
  */
 export const ISLAND_PRIORITY = {
   dictation: 500,
+  heldSends: 450,
   boardNotice: 400,
   awaiting: 300,
   claudeAuth: 250,
@@ -121,9 +123,9 @@ export interface IslandContent {
   /**
    * What the Inbox keeps of it. Recorded when it first registers and each
    * time its `swapKey` changes; false (or absent) records nothing, for a
-   * content that is not news (dictation, an agent waiting, a Lanework or
-   * harness update, an agent's Lanework sign-in, a quota forecast) or records
-   * itself (notify).
+   * content that is not news (dictation, a phone's prompt or an agent waiting,
+   * a Lanework or harness update, an agent's Lanework sign-in, a quota
+   * forecast) or records itself (notify).
    */
   history?: IslandHistory | false;
 }

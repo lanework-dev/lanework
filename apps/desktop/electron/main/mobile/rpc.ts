@@ -29,6 +29,11 @@
 // gets the first answer and sends nothing again. A retry must be a new
 // frame with its own proof: the same proof twice is a replayed `jti`.
 //
+// NOTE: A phone that named `sessions.send_state` gets a `sendId` with
+// `held: true`, and one `send_state` event when that prompt ends (BE-74). It
+// goes to the device that sent it only, and again after every `hello` for 24
+// hours (`send-states.ts`), but never for a project it no longer has.
+//
 // NOTE: A method whose capability this desktop does not offer answers
 // `unsupported_capability` (`capabilities.ts`).
 //
@@ -90,6 +95,8 @@ import {
   paramsProblems,
   type RequestFrame,
   type ResponseFrame,
+  type SendState,
+  type SendStateEvent,
   type SequencedEvent,
   type SessionsEarlierParams,
   type SessionsEarlierResult,
@@ -136,6 +143,7 @@ import {
   parseCommandProof,
   verifyCommandProof,
 } from "./proof";
+import { createSendStates } from "./send-states";
 import {
   cardViewOf,
   decodeCursor,
@@ -311,8 +319,13 @@ export interface Rpc {
   heldSends(): HeldView[];
   /** Allow or deny a held prompt; false when it is not waiting. */
   answerHeldSend: HeldSends["answer"];
-  /** Drop one device's held prompts, or all of them (null). */
+  /** Drop one device's held prompts, or all of them (null): `failed`. */
   dropHeld(deviceId: string | null): void;
+  /**
+   * A device, or every device (null), was revoked: its held prompts and what
+   * is kept of the ended ones go, and it is told nothing.
+   */
+  forgetHeld(deviceId: string | null): void;
 }
 
 interface Sub {
@@ -348,6 +361,8 @@ interface Conn {
   lastNeeds: number | null;
   /** The phone named `assistant.wrapup`: it hears `assistant_wrapped`. */
   wrapped: boolean;
+  /** The phone named `sessions.send_state`: it hears `send_state`. */
+  sendState: boolean;
 }
 
 /** Where a phone's wrap-up stands (BE-55), for a retry of its `clientId`. */
@@ -752,6 +767,9 @@ export function createRpc(deps: RpcDeps): Rpc {
     conn.wrapped =
       Array.isArray(params.capabilities) &&
       params.capabilities.includes("assistant.wrapup");
+    conn.sendState =
+      Array.isArray(params.capabilities) &&
+      params.capabilities.includes("sessions.send_state");
     conn.needs =
       Array.isArray(params.capabilities) &&
       params.capabilities.includes("needs") &&
@@ -1043,10 +1061,10 @@ export function createRpc(deps: RpcDeps): Rpc {
 
   // ── Card events ─────────────────────────────────────────────────────────
 
-  /** A card event, checked against the contract, to one socket. */
+  /** An event of no subscription, checked against the contract, to one socket. */
   function notify(
     conn: Conn,
-    event: "permission" | "permission_done" | "needs",
+    event: "permission" | "permission_done" | "needs" | "send_state",
     data: Record<string, unknown>,
   ): void {
     if (mobileShapeProblems(MOBILE_EVENTS[event].data, data).length > 0) {
@@ -1128,6 +1146,55 @@ export function createRpc(deps: RpcDeps): Rpc {
 
   // ── Commands: send and stop ─────────────────────────────────────────────
 
+  const sendStates = createSendStates(now);
+
+  /**
+   * Keep how a held prompt ended and tell the phone that sent it.
+   *
+   * NOTE: Never throws: the kill switch runs through here before it closes
+   * the sockets.
+   */
+  function sendEnded(sendId: string, input: HeldInput, state: SendState): void {
+    try {
+      // NOTE: Read again: the device may have been revoked while an allowed
+      // prompt was on its way to the engine.
+      const record = deps.device(input.deviceId);
+      if (!record || record.revokedAt !== null) return;
+      const event: SendStateEvent = {
+        sendId,
+        project: input.project,
+        conversation: input.conversation,
+        state,
+      };
+      sendStates.add(record.id, event);
+      for (const conn of conns)
+        if (conn.deviceId === record.id) tellSendState(conn, record, event);
+    } catch {
+      console.error("[mobile] a held prompt's end was not told");
+    }
+  }
+
+  function tellSendState(
+    conn: Conn,
+    record: DeviceRecord,
+    event: SendStateEvent,
+  ): void {
+    if (!conn.sendState || !record.projects.includes(event.project)) return;
+    notify(conn, "send_state", { ...event });
+  }
+
+  /** After a `hello`'s answer: the device's ended prompts, oldest first. */
+  function replaySendStates(conn: Conn, record: DeviceRecord): void {
+    if (!conn.sendState) return;
+    for (const event of sendStates.list(record.id))
+      tellSendState(conn, record, event);
+  }
+
+  function forgetHeld(deviceId: string | null): void {
+    held.forget(deviceId);
+    sendStates.forget(deviceId);
+  }
+
   const held = createHeldSends({
     deliver: async (input) => {
       // NOTE: The device is read again: it may have been revoked, lost its
@@ -1142,8 +1209,12 @@ export function createRpc(deps: RpcDeps): Rpc {
       const key = await engineKey(record, input.project);
       const out = await bridgeOf().send(key, input.conversation, input.text);
       if (!out.ok) throw new RpcError(out.refused);
+      // NOTE: A terminal that took the session in the meantime is answered as
+      // the engine's state, and the prompt went nowhere: not `sent`.
+      if (out.engine.state === "terminal") throw new RpcError("terminal");
     },
     audit: deps.audit,
+    ended: sendEnded,
     changed: (list) => deps.heldChanged?.(list),
     preview: (text) => lineOf(text, 200),
     newId: deps.newId,
@@ -1280,7 +1351,7 @@ export function createRpc(deps: RpcDeps): Rpc {
     frame: RequestFrame,
     params: SessionsSendParams,
   ): Promise<Done> {
-    const { result, replayed } = await once(conn, frame, params, async () => {
+    const kept = await once(conn, frame, params, async () => {
       if (isEnvelope(params.text)) throw new EnvelopeRefused();
       const project = await driven(record, params);
       const bridge = bridgeOf();
@@ -1290,7 +1361,8 @@ export function createRpc(deps: RpcDeps): Rpc {
         if (!held.room(record.id)) throw new RpcError("rate_limited", true);
         const engine = await bridge.state(project, params.conversation);
         const names = await known();
-        held.hold({
+        const tell = conn.sendState;
+        const sendId = held.hold({
           deviceId: record.id,
           deviceName: record.name,
           project: params.project,
@@ -1298,17 +1370,25 @@ export function createRpc(deps: RpcDeps): Rpc {
           conversation: params.conversation,
           text: params.text,
           clientId: params.clientId,
+          tell,
         } satisfies HeldInput);
-        return { engine: engineViewOf(engine), held: true };
+        return {
+          engine: engineViewOf(engine),
+          held: true,
+          ...(tell ? { sendId } : {}),
+        };
       }
       const out = outcomeOf(
         await bridge.send(project, params.conversation, params.text),
       );
       return { engine: engineViewOf(out.engine), held: false };
     });
-    const answer = result as unknown as SessionsSendResult;
-    commandRow(conn, frame, params, answer.held ? "held" : "sent", replayed);
-    return { result };
+    const { engine, held: waits } =
+      kept.result as unknown as SessionsSendResult;
+    commandRow(conn, frame, params, waits ? "held" : "sent", kept.replayed);
+    // NOTE: A retry may come on a socket that did not name the capability:
+    // the first answer's `sendId` is not for it.
+    return { result: conn.sendState ? kept.result : { engine, held: waits } };
   }
 
   async function stop(
@@ -1710,7 +1790,7 @@ export function createRpc(deps: RpcDeps): Rpc {
     return {
       result: {},
       afterSend: () => {
-        held.drop(conn.deviceId);
+        forgetHeld(conn.deviceId);
         deps.revoke(conn.deviceId);
       },
     };
@@ -1746,7 +1826,10 @@ export function createRpc(deps: RpcDeps): Rpc {
     // 5. The method.
     switch (method) {
       case "hello":
-        return { result: { ...hello(conn, record, params) } };
+        return {
+          result: { ...hello(conn, record, params) },
+          afterSend: () => replaySendStates(conn, record),
+        };
       case "ping":
         return { result: { serverTime: new Date(now()).toISOString() } };
       case "projects.list":
@@ -1929,6 +2012,7 @@ export function createRpc(deps: RpcDeps): Rpc {
     heldSends: () => held.list(),
     answerHeldSend: (id, decision) => held.answer(id, decision),
     dropHeld: (deviceId) => held.drop(deviceId),
+    forgetHeld,
     attach(socket, deviceId) {
       const conn: Conn = {
         socket,
@@ -1941,6 +2025,7 @@ export function createRpc(deps: RpcDeps): Rpc {
         needs: false,
         lastNeeds: null,
         wrapped: false,
+        sendState: false,
       };
       conns.add(conn);
       socket.onClose(() => {

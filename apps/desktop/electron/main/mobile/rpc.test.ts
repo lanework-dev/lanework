@@ -12,11 +12,12 @@ import {
   isBoardView,
   isCardDetailView,
   isHelloResult,
+  isSendStateEvent,
   MOBILE_LIMITS,
   MOBILE_METHOD_NAMES,
   type SessionsSubscribeResult,
 } from "@lanework/contracts";
-import type { Turn } from "../../../shared/conversation";
+import type { EngineState, Turn } from "../../../shared/conversation";
 import type { PermissionPreview } from "../../../shared/permission-preview";
 import type {
   RemoteAnswer,
@@ -172,6 +173,10 @@ function setup(
     projects?: { id: string; name: string; key: string }[];
     /** Conversations a phone may not drive, and why. */
     refusals?: Record<string, RemoteRefusal>;
+    /** What the engine answers a send; idle when absent. */
+    sendEngine?: EngineState;
+    /** Other paired devices, by id; they sign with the same key. */
+    others?: Record<string, Partial<DeviceRecord>>;
     /** Milliseconds a send takes in the engine. */
     sendMs?: number;
     heldMs?: number;
@@ -292,7 +297,7 @@ function setup(
       if (opts.engineFails) throw new Error("engine down");
       if (opts.sendMs) await wait(opts.sendMs);
       sends.push({ project, conversation, text });
-      return { ok: true, engine: { state: "idle" } };
+      return { ok: true, engine: opts.sendEngine ?? { state: "idle" } };
     },
     stop: async (project, conversation) => {
       if (opts.engineFails) throw new Error("engine down");
@@ -357,7 +362,10 @@ function setup(
       card: async (key, card) => opts.boardCards?.[`${key}/${card}`] ?? null,
     },
     bridge: () => bridge,
-    device: () => record,
+    device: (id) => {
+      const other = opts.others?.[id];
+      return other && record ? { ...record, id, ...other } : record;
+    },
     projects: async () =>
       opts.projects ?? [
         { id: SHARED, name: "Shared", key: SHARED },
@@ -439,6 +447,10 @@ function setup(
     revoke: () => {
       record = record && { ...record, revokedAt: 1 };
     },
+    /** Change the device's row, as Settings does. */
+    update: (over: Partial<DeviceRecord>) => {
+      record = record && { ...record, ...over };
+    },
     emit(event: Partial<RemoteEvent> & { type: RemoteEvent["type"] }) {
       seq += 1;
       const full = {
@@ -496,6 +508,7 @@ test("hello answers a result that fits the contract and names only what works", 
     "assistant.wrapup",
     "board.read",
     "device.revoke",
+    "sessions.send_state",
   ]);
   assert.equal(result.epoch, "epoch-0001");
 });
@@ -1092,7 +1105,7 @@ test("approval off sends at once; approval on holds and sends nothing", async ()
   assert.equal(detailOf(rowsOf(t.audit, "session_send")[0]).result, "held");
 });
 
-test("Allow sends the held prompt; Deny drops it without a word to the phone", async () => {
+test("Allow sends the held prompt; Deny drops it; a phone without send_state hears neither", async () => {
   const t = setup({ device: { sendNeedsApproval: true }, heldMs: 1_000 });
   await hello(t.phone);
   t.command("sessions.send", sendParams(1), "c1");
@@ -1139,6 +1152,234 @@ test("dropping a device's held prompts sends nothing", async () => {
     detailOf(rowsOf(t.audit, "held_send_outcome")[0]).result,
     "dropped",
   );
+});
+
+// ── BE-74: how a held prompt ended ────────────────────────────────────────
+
+const SEND_STATE = ["sessions.send_state"];
+const OTHER = "C".repeat(22);
+const statesOf = (phone: { frames: () => Frame[] }) =>
+  phone.frames().filter((frame) => frame.event === "send_state");
+const endsOf = (phone: { frames: () => Frame[] }) =>
+  statesOf(phone).map((frame) => [frame.data?.sendId, frame.data?.state]);
+
+/** A phone that named `send_state`, with one prompt held; answers its id. */
+async function heldOne(opts: Parameters<typeof setup>[0] = {}) {
+  const t = setup({
+    heldMs: 1_000,
+    ...opts,
+    device: { sendNeedsApproval: true, ...opts.device },
+  });
+  await hello(t.phone, SEND_STATE);
+  t.command("sessions.send", sendParams(), "c1");
+  await wait(10);
+  const result = last(t.phone).result as { held: boolean; sendId: string };
+  assert.equal(result.held, true);
+  assert.equal(typeof result.sendId, "string");
+  return { t, sendId: result.sendId };
+}
+
+/** A new socket of the device, greeted; the old one stays as it is. */
+async function reconnect(
+  t: ReturnType<typeof setup>,
+  capabilities = SEND_STATE,
+  deviceId = DEVICE,
+) {
+  const phone = fakeSocket();
+  t.rpc.attach(phone.socket, deviceId);
+  await hello(phone, capabilities);
+  return phone;
+}
+
+test("a held prompt that is allowed ends as sent, once the engine took it", async () => {
+  const { t, sendId } = await heldOne({ sendMs: 30 });
+  const answered = t.rpc.answerHeldSend(sendId, "allow");
+  await wait(5);
+  assert.deepEqual(endsOf(t.phone), []);
+  await answered;
+  assert.equal(t.sends.length, 1);
+  const [frame] = statesOf(t.phone);
+  assert.ok(isSendStateEvent(frame?.data));
+  assert.deepEqual(frame.data, {
+    sendId,
+    project: SHARED,
+    conversation: "conv-a",
+    state: "sent",
+  });
+  assert.equal(frame.sub, undefined);
+  assert.equal(frame.seq, undefined);
+  assert.equal(statesOf(t.phone).length, 1);
+});
+
+test("a held prompt that is denied ends as denied and is not sent", async () => {
+  const { t, sendId } = await heldOne();
+  await t.rpc.answerHeldSend(sendId, "deny");
+  assert.deepEqual(endsOf(t.phone), [[sendId, "denied"]]);
+  assert.equal(t.sends.length, 0);
+});
+
+test("a held prompt nobody answers ends as expired", async () => {
+  const { t, sendId } = await heldOne({ heldMs: 40 });
+  await wait(80);
+  assert.deepEqual(endsOf(t.phone), [[sendId, "expired"]]);
+  assert.equal(t.sends.length, 0);
+});
+
+test("a held prompt that may no longer be sent after Allow ends as failed", async () => {
+  const { t, sendId } = await heldOne();
+  t.update({ scopes: ["sessions:read"] });
+  await t.rpc.answerHeldSend(sendId, "allow");
+  assert.deepEqual(endsOf(t.phone), [[sendId, "failed"]]);
+  assert.equal(t.sends.length, 0);
+});
+
+test("an engine that throws, or a terminal that took the session, ends as failed", async () => {
+  for (const opts of [
+    { engineFails: true },
+    { sendEngine: { state: "terminal", terminalId: "t1" } as EngineState },
+  ]) {
+    const { t, sendId } = await heldOne(opts);
+    await t.rpc.answerHeldSend(sendId, "allow");
+    assert.deepEqual(endsOf(t.phone), [[sendId, "failed"]]);
+    assert.equal(
+      detailOf(rowsOf(t.audit, "held_send_outcome")[0]).result,
+      "failed",
+    );
+  }
+});
+
+test("a held prompt the Mac dropped (gateway off) ends as failed", async () => {
+  const { t, sendId } = await heldOne();
+  t.rpc.dropHeld(null);
+  assert.deepEqual(endsOf(t.phone), [[sendId, "failed"]]);
+  assert.equal(
+    detailOf(rowsOf(t.audit, "held_send_outcome")[0]).result,
+    "dropped",
+  );
+});
+
+test("how a prompt ended reaches the device that sent it and no other", async () => {
+  const { t, sendId } = await heldOne({ others: { [OTHER]: {} } });
+  const other = await reconnect(t, SEND_STATE, OTHER);
+  await t.rpc.answerHeldSend(sendId, "deny");
+  assert.deepEqual(endsOf(t.phone), [[sendId, "denied"]]);
+  assert.deepEqual(endsOf(other), []);
+  const again = await reconnect(t, SEND_STATE, OTHER);
+  assert.deepEqual(endsOf(again), []);
+});
+
+test("every hello that names the capability replays the ends, oldest first, after its answer", async () => {
+  const { t, sendId } = await heldOne();
+  t.command("sessions.send", sendParams(2, { text: "second" }), "c2");
+  await wait(10);
+  const second = last(t.phone).result?.sendId;
+  t.phone.socket.close(1001, "away");
+  await t.rpc.answerHeldSend(sendId, "deny");
+  await t.rpc.answerHeldSend(String(second), "allow");
+  for (let round = 0; round < 2; round++) {
+    const phone = await reconnect(t);
+    assert.equal(phone.frames()[0]?.id, "hello");
+    assert.deepEqual(endsOf(phone), [
+      [sendId, "denied"],
+      [second, "sent"],
+    ]);
+    assert.ok(phone.sent.every((text) => !text.includes("run the build")));
+  }
+  assert.deepEqual(endsOf(await reconnect(t, [])), []);
+});
+
+test("a phone without the capability gets engine and held only, and no event ever", async () => {
+  const t = setup({ device: { sendNeedsApproval: true }, heldMs: 1_000 });
+  await hello(t.phone);
+  t.command("sessions.send", sendParams());
+  await wait(10);
+  assert.deepEqual(last(t.phone).result, {
+    engine: { state: "idle", queued: 0, paused: false },
+    held: true,
+  });
+  await t.rpc.answerHeldSend(t.rpc.heldSends()[0]?.id ?? "", "deny");
+  assert.deepEqual(endsOf(t.phone), []);
+  assert.deepEqual(endsOf(await reconnect(t)), []);
+});
+
+test("a prompt that is not held has no sendId and no event", async () => {
+  const t = setup();
+  await hello(t.phone, SEND_STATE);
+  t.command("sessions.send", sendParams());
+  await wait(10);
+  assert.equal(last(t.phone).result?.held, false);
+  assert.equal("sendId" in (last(t.phone).result ?? {}), false);
+  assert.deepEqual(endsOf(t.phone), []);
+});
+
+test("a retry answers the same sendId, also after the prompt ended", async () => {
+  const { t, sendId } = await heldOne();
+  t.command("sessions.send", sendParams(), "c2");
+  await wait(10);
+  assert.equal(last(t.phone).result?.sendId, sendId);
+  assert.equal(t.rpc.heldSends().length, 1);
+  await t.rpc.answerHeldSend(sendId, "deny");
+  t.command("sessions.send", sendParams(), "c3");
+  await wait(10);
+  assert.equal(last(t.phone).id, "c3");
+  assert.equal(last(t.phone).result?.sendId, sendId);
+  assert.equal(t.rpc.heldSends().length, 0);
+  // The same retry on a socket that did not name the capability.
+  const older = await reconnect(t, []);
+  const params = sendParams();
+  older.call(
+    "sessions.send",
+    params,
+    "c4",
+    t.proofFor("sessions.send", params),
+  );
+  await wait(10);
+  assert.equal(last(older).result?.held, true);
+  assert.equal("sendId" in (last(older).result ?? {}), false);
+});
+
+test("a revoked device hears nothing, and what was kept for it is forgotten", async () => {
+  const { t, sendId } = await heldOne();
+  t.command("sessions.send", sendParams(2), "c2");
+  await wait(10);
+  await t.rpc.answerHeldSend(sendId, "deny");
+  // As Settings' Revoke does: the row first, then what was held.
+  t.revoke();
+  t.rpc.forgetHeld(DEVICE);
+  assert.equal(t.rpc.heldSends().length, 0);
+  assert.deepEqual(endsOf(t.phone), [[sendId, "denied"]]);
+  // Even a row that came back would find nothing kept.
+  t.update({ revokedAt: null });
+  assert.deepEqual(endsOf(await reconnect(t)), []);
+});
+
+test("device.revoke from the phone drops its held prompt without an event", async () => {
+  const { t } = await heldOne();
+  t.command("device.revoke", { clientId: CLIENT }, "r1");
+  await wait(10);
+  assert.equal(t.rpc.heldSends().length, 0);
+  assert.deepEqual(endsOf(t.phone), []);
+  assert.deepEqual(t.revokes[0]?.lastFrame?.result, {});
+});
+
+test("a device revoked while an allowed prompt is on its way hears nothing", async () => {
+  const { t, sendId } = await heldOne({ sendMs: 30 });
+  const answered = t.rpc.answerHeldSend(sendId, "allow");
+  await wait(5);
+  t.revoke();
+  t.rpc.forgetHeld(DEVICE);
+  await answered;
+  assert.deepEqual(endsOf(t.phone), []);
+  t.update({ revokedAt: null });
+  assert.deepEqual(endsOf(await reconnect(t)), []);
+});
+
+test("a project taken from the device sends it nothing, live or replayed", async () => {
+  const { t, sendId } = await heldOne();
+  t.update({ projects: [] });
+  await t.rpc.answerHeldSend(sendId, "deny");
+  assert.deepEqual(endsOf(t.phone), []);
+  assert.deepEqual(endsOf(await reconnect(t)), []);
 });
 
 test("a terminal session refuses send and stop", async () => {

@@ -3,7 +3,7 @@
 The wire protocol the Lanework desktop serves to a paired phone. It is written
 for the phone team and for future relay work. The desktop code is
 `apps/desktop/electron/main/mobile/`. The frames, shapes and fixtures are in
-[`@lanework/contracts`](https://github.com/lanework-dev/contracts) 0.10.0
+[`@lanework/contracts`](https://github.com/lanework-dev/contracts) 0.15.0
 (`src/mobile/`). When this page and the code disagree, the code wins. For the
 risks behind each rule, read the [threat model](mobile-threat-model.md).
 
@@ -261,7 +261,7 @@ have named in `hello`. Proof says the frame must carry a command proof.
 | `sessions.subscribe` | `sessions:read` | `sessions.read` | no | `{ subscription, epoch, seq }` with `events` or a `snapshot` |
 | `sessions.unsubscribe` | `sessions:read` | `sessions.read` | no | `{}` |
 | `sessions.earlier` | `sessions:read` | `sessions.read` | no | `{ turns, earlier }` |
-| `sessions.send` | `sessions:write` | `sessions.send` | **yes** | `{ engine, held }` |
+| `sessions.send` | `sessions:write` | `sessions.send` | **yes** | `{ engine, held, sendId? }` |
 | `sessions.stop` | `sessions:write` | `sessions.stop` | **yes** | `{}` |
 | `permission.answer` | `permissions:answer` | `permissions.answer` | **yes** | `{}` |
 | `needs.list` | `sessions:read` | `needs` | no | `{ items }` |
@@ -279,9 +279,26 @@ Notes:
 - `sessions.send` text is 1 to 16 000 characters. If the device's "Sending
   requires approval on the Mac" switch is on, the prompt is **held** in memory
   for 120 s (at most 5 per device, 20 in all) and the result says `held: true`.
-  Allow on the Mac sends it. Deny or a timeout sends the phone no signal: it
-  learns from the transcript. Text that is already a Lanework envelope is
+  Allow on the Mac sends it. Text that is already a Lanework envelope is
   refused as `invalid`.
+- A phone that named the capability `sessions.send_state` also gets a `sendId`
+  with `held: true`, and one `send_state` event when that prompt ends:
+
+  | `state` | When |
+  | --- | --- |
+  | `sent` | Allowed, and the session took it. |
+  | `denied` | Denied on the Mac. |
+  | `expired` | Nobody answered in 120 s. |
+  | `failed` | The session refused it after Allow, or the Mac dropped it (gateway off, app quit, device paired again). |
+
+  The event goes to the device that sent the prompt and to no other, and never
+  holds the text. The desktop keeps the last 200 ended prompts of each device
+  for 24 hours, in memory, and sends them again, oldest first, right after the
+  answer to every `hello` that names the capability: match by `sendId` and
+  ignore repeats. A project taken from the device sends it nothing, and a revoke
+  forgets them all. A retry with the same `clientId` answers the same `sendId`.
+  A phone that did not name the capability gets no `sendId` and no event: it
+  learns from the transcript.
 - `permission.answer` carries a decision (allow once or deny) and, for a question
   card, its answers. No mode, rule, tool input, path or "always allow" is
   accepted.
@@ -313,6 +330,7 @@ Settings can still revoke the row.
 | `permission` | `needs` | no | `{ card }`: a card appeared. |
 | `permission_done` | `needs` | no | `{ project, conversation, requestId }`: answered here or on the Mac. |
 | `needs` | `needs` | no | `{ count }`: how many things wait on the user. |
+| `send_state` | `sessions.send_state` | no | `{ sendId, project, conversation, state }`: a held prompt ended. |
 | `endpoint_changed` | `core` | no | `{ port }`: the port moved, the host did not. Reconnect there. |
 | `closing` | `core` | no | `{ reason }`: the socket is about to close. |
 
@@ -392,6 +410,7 @@ error (it may carry a path).
 | Pairing code | 15 minutes, 3 bad tries burn it |
 | Pairing request waits for Allow | 120 s |
 | Held prompt waits for Allow | 120 s |
+| Ended held prompts kept per device | 200, for 24 hours |
 
 `HelloResult.limits` reports the live frame, subscription, snapshot and board
 caps. Read them there rather than hard coding them.

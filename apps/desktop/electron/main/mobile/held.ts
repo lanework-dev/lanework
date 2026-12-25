@@ -3,9 +3,11 @@
 // in main until the person clicks Allow or Deny, as a pairing request is
 // (`pairing.ts`).
 //
-// NOTE: The phone is told `held: true` at once and nothing more: Deny and a
-// timeout send it no signal in v1 (it learns from the transcript). The text
+// NOTE: The phone is told `held: true` at once. One that named
+// `sessions.send_state` also gets the prompt's id and hears how it ended
+// (BE-74, `HeldDeps.ended`); an older one learns from the transcript. The text
 // lives only in memory here, for at most `ttlMs`; it is never audited.
+import type { SendState } from "@lanework/contracts";
 import type { AuditEntry } from "./audit";
 import type { HeldResult } from "./audit-detail";
 
@@ -26,6 +28,8 @@ export interface HeldInput {
   text: string;
   /** The command's idempotency key, for the audit row only. */
   clientId: string;
+  /** The phone was given the prompt's id, so it hears how it ended. */
+  tell: boolean;
 }
 
 /** What the Mac's window sees of a held prompt. */
@@ -44,6 +48,8 @@ export interface HeldDeps {
   /** Send an allowed prompt; throws when it can no longer go. */
   deliver: (input: HeldInput) => Promise<void>;
   audit: (entry: AuditEntry) => void;
+  /** Held prompt `id` ended, for an input with `tell`; not for `forget`. */
+  ended: (id: string, input: HeldInput, state: SendState) => void;
   /** Tell the windows the list changed. */
   changed: (list: HeldView[]) => void;
   /** A one-line preview of `text`. */
@@ -56,15 +62,30 @@ export interface HeldDeps {
 /** How a held send ended: the audit row's `result` (`HELD_RESULTS`). */
 export type HeldEnd = HeldResult;
 
+/** What the phone is told for each end. */
+const STATES: Record<HeldEnd, SendState> = {
+  allowed: "sent",
+  denied: "denied",
+  expired: "expired",
+  dropped: "failed",
+  failed: "failed",
+};
+
 export interface HeldSends {
   /** Whether `deviceId` may hold one more. */
   room(deviceId: string): boolean;
-  hold(input: HeldInput): void;
+  /** @returns the held prompt's id, the contract's `sendId`. */
+  hold(input: HeldInput): string;
   list(): HeldView[];
   /** @returns false when `id` is not waiting (answered, expired, dropped). */
   answer(id: string, decision: "allow" | "deny"): Promise<boolean>;
-  /** Drop one device's prompts, or every prompt when `deviceId` is null. */
+  /**
+   * Drop one device's prompts, or every prompt when `deviceId` is null. The
+   * phone is told `failed`.
+   */
   drop(deviceId: string | null): void;
+  /** As `drop`, for a revoked device: it is told nothing. */
+  forget(deviceId: string | null): void;
 }
 
 interface Entry {
@@ -81,9 +102,8 @@ export function createHeldSends(deps: HeldDeps): HeldSends {
   const list = (): HeldView[] => [...held.values()].map((entry) => entry.view);
   const changed = (): void => deps.changed(list());
 
-  function close(entry: Entry, end: HeldEnd): void {
-    clearTimeout(entry.timer);
-    held.delete(entry.view.id);
+  /** Audit how `entry` ended and, unless `quiet`, tell its phone. */
+  function finish(entry: Entry, end: HeldEnd, quiet = false): void {
     deps.audit({
       kind: "held_send_outcome",
       deviceId: entry.input.deviceId,
@@ -94,6 +114,24 @@ export function createHeldSends(deps: HeldDeps): HeldSends {
         clientId: entry.input.clientId,
       }),
     });
+    if (entry.input.tell && !quiet)
+      deps.ended(entry.view.id, entry.input, STATES[end]);
+  }
+
+  function close(entry: Entry, end: HeldEnd, quiet = false): void {
+    clearTimeout(entry.timer);
+    held.delete(entry.view.id);
+    finish(entry, end, quiet);
+  }
+
+  function closeAll(deviceId: string | null, quiet: boolean): void {
+    let any = false;
+    for (const entry of [...held.values()]) {
+      if (deviceId !== null && entry.input.deviceId !== deviceId) continue;
+      close(entry, "dropped", quiet);
+      any = true;
+    }
+    if (any) changed();
   }
 
   return {
@@ -128,6 +166,7 @@ export function createHeldSends(deps: HeldDeps): HeldSends {
         },
       });
       changed();
+      return id;
     },
     list,
     async answer(id, decision) {
@@ -149,26 +188,10 @@ export function createHeldSends(deps: HeldDeps): HeldSends {
       } catch {
         end = "failed";
       }
-      deps.audit({
-        kind: "held_send_outcome",
-        deviceId: entry.input.deviceId,
-        project: entry.input.project,
-        conversation: entry.input.conversation,
-        detail: JSON.stringify({
-          result: end,
-          clientId: entry.input.clientId,
-        }),
-      });
+      finish(entry, end);
       return true;
     },
-    drop(deviceId) {
-      let any = false;
-      for (const entry of [...held.values()]) {
-        if (deviceId !== null && entry.input.deviceId !== deviceId) continue;
-        close(entry, "dropped");
-        any = true;
-      }
-      if (any) changed();
-    },
+    drop: (deviceId) => closeAll(deviceId, false),
+    forget: (deviceId) => closeAll(deviceId, true),
   };
 }

@@ -3,7 +3,7 @@
 // `allowsBanner` says so (FE-201), skips what a focused window already shows
 // (FE-70/D2a), and on a click brings the window back at the notification's
 // target (FE-70/D5).
-import { BrowserWindow, Notification } from "electron";
+import { app, BrowserWindow, Notification } from "electron";
 import {
   bannerAllowed,
   checkNotificationSettings,
@@ -127,6 +127,16 @@ interface NotifyOptions {
    * question card included.
    */
   respond?: (allow: boolean) => Promise<void>;
+  /**
+   * Only while no window is focused (FE-281/D3a): a focused one asks by
+   * itself, whatever page it shows. The banner closes once a window is.
+   */
+  awayOnly?: boolean;
+  /**
+   * Aborted when what this is about is over: the banner closes, or is never
+   * shown.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -136,6 +146,7 @@ interface NotifyOptions {
  */
 export async function notify(options: NotifyOptions): Promise<void> {
   if (!(await notificationsOn(options.kind))) return;
+  if (options.signal?.aborted) return;
   const route = targetPath(options.target);
   // NOTE: Recorded before the banner, support and focus checks (FE-200,
   // FE-201/D2): the Inbox keeps what a muted project or an `inbox` kind
@@ -154,13 +165,14 @@ export async function notify(options: NotifyOptions): Promise<void> {
   const shown = [route, ...(options.onScreen ?? [])];
   if (
     BrowserWindow.getFocusedWindow() &&
-    location !== null &&
-    shown.includes(location)
+    (options.awayOnly || (location !== null && shown.includes(location)))
   )
     return;
   deliver(options.title, options.body, options.target, {
     kind: options.kind,
     respond: options.respond,
+    awayOnly: options.awayOnly,
+    signal: options.signal,
   });
 }
 
@@ -205,10 +217,10 @@ function deliver(
   title: string,
   body: string,
   target: NotificationTarget | null,
-  extra: {
-    kind: NotificationKind;
-    respond?: (allow: boolean) => Promise<void>;
-  } | null = null,
+  extra: Pick<
+    NotifyOptions,
+    "kind" | "respond" | "awayOnly" | "signal"
+  > | null = null,
 ): boolean {
   try {
     const actions = target && extra ? actionsOf(target, extra) : [];
@@ -236,6 +248,15 @@ function deliver(
       }
     }
     const release = () => active.delete(notification);
+    // NOTE: Also after the OS's `close`: a banner that left the screen still
+    // waits in Notification Center.
+    const dismiss = () => {
+      app.off("browser-window-focus", dismiss);
+      release();
+      notification.close();
+    };
+    extra?.signal?.addEventListener("abort", dismiss, { once: true });
+    if (extra?.awayOnly) app.once("browser-window-focus", dismiss);
     notification.once("close", release);
     // What the OS did with it is what Settings knows of its permission.
     notification.once("show", () => notePermission(true));

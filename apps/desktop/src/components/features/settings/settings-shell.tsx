@@ -2,6 +2,11 @@ import { ArrowLeft02Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { CSSProperties, ReactNode } from "react";
+import { IslandHost } from "#/components/shared/common/island-host";
+import {
+  HELD_SENDS_ISLAND_ID,
+  HeldSendsIsland,
+} from "#/components/shared/mobile/held-sends-island";
 import {
   BroadcastBadge,
   WindowTitlebarHost,
@@ -113,6 +118,10 @@ export function SettingsShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </div>
+      {/* FE-281: a phone's prompt waits 2 minutes only, so it asks here too.
+          The other islands stay with the app shell. */}
+      <HeldSendsIsland />
+      <IslandHost only={HELD_SENDS_ISLAND_ID} />
     </div>
   );
 }

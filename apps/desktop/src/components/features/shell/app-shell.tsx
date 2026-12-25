@@ -24,6 +24,8 @@ import { UpdateIsland } from "#/components/features/updater/update-island";
 import { HarnessIsland } from "#/components/shared/agents/harness-island";
 import { useSessionCycleKeys } from "#/components/shared/agents/session-nav";
 import { LocalIndicator } from "#/components/shared/auth/local-mode";
+import { IslandHost } from "#/components/shared/common/island-host";
+import { HeldSendsIsland } from "#/components/shared/mobile/held-sends-island";
 import {
   BroadcastBadge,
   WindowTitlebarHost,
@@ -58,9 +60,7 @@ import { BoardNoticeIsland } from "./board-notice-island";
 import { ClaudeAuthIsland } from "./claude-auth-island";
 import { CommandPalette } from "./command-palette";
 import { DictationIsland } from "./dictation-island";
-import { HeldSendsPrompt } from "./held-sends-prompt";
 import { HistoryButtons } from "./history-nav";
-import { IslandHost } from "./island-host";
 import { McpAuthIsland } from "./mcp-auth-island";
 import { NotifyIsland } from "./notify-island";
 import { ReopenTabsPrompt } from "./reopen-tabs-prompt";
@@ -754,8 +754,8 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
   return (
     <>
       {/* The island, fixed at the top centre over the title bar's edge and
-          the page, and what it may say: dictation, board notices, an agent
-          waiting on the person (FE-97), the Lanework MCP sign-in, `notify()`
+          the page, and what it may say: dictation, a paired phone's prompt
+          to allow (FE-281), board notices, an agent waiting on the person (FE-97), the Lanework MCP sign-in, `notify()`
           toasts, a usage forecast, a Lanework update and harness updates. Each content registers with a priority
           (`ISLAND_PRIORITY`, in that order) and the host shows the highest in
           one capsule that morphs between them. The contents draw nothing.
@@ -764,6 +764,7 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
           `no-drag` must be laid down after the title bar's drag strip, or the
           strip eats its clicks. */}
       <DictationIsland />
+      <HeldSendsIsland />
       <BoardNoticeIsland />
       <AwaitingIsland />
       <ClaudeAuthIsland />
@@ -775,8 +776,6 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
       <QuickOpen slug={slug} />
       <NotifyIsland />
       <IslandHost />
-      {/* FE-239: a prompt held from a paired phone, on every page. */}
-      <HeldSendsPrompt />
       {/* FE-183: asks once at launch to reopen the agent tabs open at quit. */}
       <ReopenTabsPrompt />
     </>

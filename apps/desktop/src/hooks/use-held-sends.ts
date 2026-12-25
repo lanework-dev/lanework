@@ -13,11 +13,13 @@ const GONE = "not waiting";
  * expiry, a revoke, the kill switch, the gateway off), so the list is read
  * once and then followed; an answer's own reply is only a faster copy of the
  * next push. `answering` is the id with a call in flight, so a row's buttons
- * stay off until main has replied.
+ * stay off until main has replied. `failed` is the id whose last answer did
+ * not reach main: the island says so on the prompt, since it covers the toast.
  */
 export function useHeldSends() {
   const [held, setHeld] = useState<MobileHeldSend[]>([]);
   const [answering, setAnswering] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     void window.desktop?.mobile
@@ -34,11 +36,13 @@ export function useHeldSends() {
   const answer = useCallback(
     (id: string, decision: "allow" | "deny") => {
       setAnswering(id);
+      setFailed(null);
       void window.desktop?.mobile
         .answerHeldSend(id, decision)
         .then(setHeld)
         .catch((error: unknown) => {
           const gone = error instanceof Error && error.message.includes(GONE);
+          if (!gone) setFailed(id);
           notify(
             "error",
             gone
@@ -52,5 +56,5 @@ export function useHeldSends() {
     [refresh],
   );
 
-  return { held, answering, answer };
+  return { held, answering, failed, answer };
 }
