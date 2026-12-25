@@ -35,6 +35,7 @@ import {
   wrapUpPrompt,
 } from "../../../shared/conductor-prompt";
 import {
+  ALL_PROJECTS,
   type PaidStartAnswer,
   type PaidStartInfo,
   paidStartChannels,
@@ -197,6 +198,7 @@ import { addsOfCard } from "../permission-preview";
 import { setPermissionConductors } from "../permissions/gate";
 import { knownProject, projectFolders, terminalFolder } from "../projects";
 import { watchProjectTurns } from "../projects/move-turns";
+import { menuBarProjects } from "../projects/session";
 import { accountDir, isSlug } from "../projects/store";
 import { onQuit } from "../quit";
 import { routineFolderOf, routineLoop, routines } from "../routines";
@@ -293,6 +295,12 @@ import {
 } from "./mcp-binding";
 import { describeServers, userMcpEntries } from "./mcp-probe";
 import {
+  assertMayCross,
+  elsewhereRow,
+  namedProject,
+  projectsAround,
+} from "./messaging/across";
+import {
   claudePeerAdapter,
   type Endpoint,
   laneworkAdapter,
@@ -303,6 +311,7 @@ import {
   allowedPairsOf,
   type Consent,
   conductorPairOf,
+  consentQuestion,
   createMessagingPolicy,
 } from "./messaging/policy";
 import { unopenedConductors } from "./messaging/unopened";
@@ -2790,7 +2799,7 @@ export function registerConversation(
         if (!target)
           throw new Error(
             assistant
-              ? `"${other}" is no conductor conversation of this project. Call conversations.list for their ids.`
+              ? `"${other}" is no conductor conversation of this project. Call conversations.list for their ids. One of another project cannot be read: ask it with conversations.message.`
               : "Only the project's Assistant may read another conversation.",
           );
         conversation = handoffs.now.newestOf(target.head);
@@ -2810,7 +2819,8 @@ export function registerConversation(
       );
     },
     messaging: {
-      list: (project, conversation) => messagingList(project, conversation),
+      list: (project, conversation, input) =>
+        messagingList(project, conversation, input),
       send: (project, conversation, input) =>
         messagingSend(project, conversation, input),
     },
@@ -3544,13 +3554,7 @@ export function registerConversation(
         BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
       const options = {
         type: "question" as const,
-        message: `${from.name} wants to message ${to.name}`,
-        // BE-17: a conductor with no conversation yet is started by it.
-        detail: `${preview.slice(0, 400)}${preview.length > 400 ? "..." : ""}\n\n${
-          to.conversation
-            ? `The message reaches ${to.name} as one from another conversation, and shows in both chats.`
-            : `${to.name} has no conversation yet: allowing starts one on its own model, with this message as its first turn. Nothing starts if you don't allow it.`
-        }`,
+        ...consentQuestion(from, to, preview),
         buttons: ["Allow once", "Always allow", "Don't allow"],
         defaultId: 0,
         cancelId: 2,
@@ -3600,10 +3604,127 @@ export function registerConversation(
     }),
     lanework,
   ]);
+  // ─── Between projects (BE-73) ─────────────────────────────────────────────
+  /**
+   * The conductor whose conversation `native` is, with the projects around
+   * it on this machine.
+   *
+   * @throws {MessagingError} When it is no conductor's conversation.
+   */
+  const aroundOf = async (project: string, native: string) => {
+    const { conductor } = await roleOf(project, native);
+    assertMayCross(conductor);
+    // On this machine: it has a folder here and a conductor's conversation.
+    const { own, others } = await projectsAround(
+      await menuBarProjects(),
+      project,
+      async (id) =>
+        conductorConversationsIn(id).length > 0 &&
+        (await terminalFolder(id).catch(() => null)) !== null,
+    );
+    return { conductor, own, others };
+  };
+  /**
+   * The conductor conversations of project `id`, for a sender elsewhere. One
+   * whose conductor cannot be read is left out: its row has only the chat's
+   * title, which is not the sender's to see.
+   */
+  const conductorsElsewhere = async (id: string) => {
+    const rows = await Promise.all(
+      conductorConversationsIn(id).map(async (entry) => {
+        const lead = await teamLeadOf(id, entry.conductor).catch(() => null);
+        if (!lead) return [];
+        const native = handoffs.now.newestOf(entry.id);
+        return [elsewhereRow(entry.id, lead, statusOf(id, native))];
+      }),
+    );
+    return rows.flat();
+  };
+  const listElsewhere = async (
+    project: string,
+    native: string,
+    named: string,
+  ): Promise<SessionResults["conversations.list"]> => {
+    const { conductor, own, others } = await aroundOf(project, native);
+    if (named === own.id) return messagingList(project, native, {});
+    const you = { name: await conductorName(project, conductor), conductor };
+    if (named === ALL_PROJECTS) return { you, projects: others };
+    const target = namedProject(others, named);
+    return {
+      you,
+      project: target,
+      reachable: await conductorsElsewhere(target.id),
+    };
+  };
+  /**
+   * A message to a conductor conversation of another project. Always through
+   * Lanework's own channel, and only once the user allowed this pair.
+   *
+   * NOTE: Not a report to the receiver's Assistant (BE-38): that setting is
+   * about the conductor's own project, so no reply is granted or spent.
+   */
+  const sendElsewhere = async (
+    project: string,
+    native: string,
+    input: SessionInputs["conversations.message"] & { project: string },
+  ): Promise<SessionResults["conversations.message"]> => {
+    const { conductor, own, others } = await aroundOf(project, native);
+    if (input.project === own.id) {
+      const { project: _own, ...rest } = input;
+      return messagingSend(project, native, rest);
+    }
+    const target = namedProject(others, input.project);
+    const row = (await conductorsElsewhere(target.id)).find(
+      (entry) => entry.to === input.to,
+    );
+    if (!row)
+      throw new MessagingError(
+        `"${input.to}" is no conductor conversation of ${target.name}. Call conversations.list with "project":"${target.id}" for their ids.`,
+      );
+    const [from, to] = await Promise.all([
+      endpointOf(project, native, await conductorName(project, conductor)),
+      endpointOf(target.id, handoffs.now.newestOf(row.to), row.name),
+    ]);
+    // Named by the id the receiver answers with.
+    const sender = { ...from, project: own.id, projectName: own.name };
+    const receiver = { ...to, projectName: target.name };
+    await messagingPolicy.admit(
+      sender,
+      receiver,
+      input.summary ? `${input.summary}\n\n${input.text}` : input.text,
+    );
+    const delivery = await messagingGateway
+      .send({
+        from: sender,
+        to: receiver,
+        text: input.text,
+        ...(input.summary ? { summary: input.summary } : {}),
+      })
+      .catch((error: unknown) => {
+        // Why is the other project's: it may name a folder or an account.
+        console.error("A message to another project was not delivered", error);
+        return null;
+      });
+    if (delivery?.status !== "delivered")
+      throw new MessagingError(
+        `The message to ${row.name} in ${target.name} could not be delivered. Tell the user.`,
+      );
+    return {
+      to: input.to,
+      name: row.name,
+      channel: delivery.channel,
+      status: "delivered",
+      queued: delivery.queued,
+      project: target,
+    };
+  };
   const messagingList = async (
     project: string,
     native: string,
+    input: SessionInputs["conversations.list"],
   ): Promise<SessionResults["conversations.list"]> => {
+    if (input.project !== undefined)
+      return listElsewhere(project, native, input.project);
     const { conductor, out, assistant } = await reachableFrom(project, native);
     const roles = new Map<string, string>();
     if (assistant)
@@ -3927,6 +4048,11 @@ export function registerConversation(
     native: string,
     input: SessionInputs["conversations.message"],
   ): Promise<SessionResults["conversations.message"]> => {
+    if (input.project !== undefined)
+      return sendElsewhere(project, native, {
+        ...input,
+        project: input.project,
+      });
     const { conductor, out, assistant } = await reachableFrom(project, native);
     // BE-17/D19: only the project's Assistant starts a conductor's
     // conversation; a conductor or a session is refused, whatever it names.

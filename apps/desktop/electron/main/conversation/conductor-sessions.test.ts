@@ -146,6 +146,52 @@ describe("the parser mirrors the contract", () => {
   });
 });
 
+describe("project on conversations.list and conversations.message (BE-73)", () => {
+  const list = (input: Record<string, unknown>) =>
+    parseSessionInput("conversations.list", input).input;
+  const message = (input: Record<string, unknown>) =>
+    parseSessionInput("conversations.message", { text: "Hi", ...input }).input;
+
+  test("left out, nothing changes", () => {
+    assert.deepEqual(list({}), {});
+    assert.deepEqual(message({ to: "captain" }), { to: "captain", text: "Hi" });
+  });
+
+  test("takes a listed id, never a path", () => {
+    assert.deepEqual(list({ project: "all" }), { project: "all" });
+    assert.deepEqual(message({ to: id(1), project: "p-billing" }), {
+      to: id(1),
+      text: "Hi",
+      project: "p-billing",
+    });
+    for (const project of ["/Users/me/app", "~/app", "../app", "", 3]) {
+      assert.match(
+        refusal(() => list({ project })),
+        /project must be/,
+      );
+      assert.match(
+        refusal(() => message({ to: id(1), project })),
+        /project must be/,
+      );
+    }
+  });
+
+  test("a message names one project, a listed conversation, and no start", () => {
+    assert.match(
+      refusal(() => message({ to: id(1), project: "all" })),
+      /one project's id/,
+    );
+    assert.match(
+      refusal(() => message({ to: "conductor", project: "p-billing" })),
+      /to must be a to id/,
+    );
+    assert.match(
+      refusal(() => message({ to: id(1), project: "p-billing", start: true })),
+      /start works only in your own project/,
+    );
+  });
+});
+
 describe("sessions.answer's parser", () => {
   const parse = (input: Record<string, unknown>) =>
     parseSessionInput("sessions.answer", input) as Extract<

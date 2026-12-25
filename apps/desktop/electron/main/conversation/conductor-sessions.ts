@@ -349,6 +349,7 @@ export interface ConductorSessionsDeps {
     list: (
       project: string,
       conversation: string,
+      input: SessionInputs["conversations.list"],
     ) => Promise<SessionResults["conversations.list"]>;
     send: (
       project: string,
@@ -940,7 +941,7 @@ export class ConductorSessions {
       if (!messaging) refuse("Messaging is not available here.");
       try {
         return call.action === "conversations.list"
-          ? await messaging.list(caller.project, conversation)
+          ? await messaging.list(caller.project, conversation, call.input)
           : await messaging.send(caller.project, conversation, call.input);
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));

@@ -341,16 +341,23 @@ export interface SessionInputs {
   "models.list": { agent?: HarnessAgent; query?: string };
   /** Turns of the caller's own thread (BE-03); see {@link ThreadReadInput}. */
   "thread.read": ThreadReadInput;
-  /** Whom the caller may message (PD-06). */
-  "conversations.list": Record<string, never>;
+  /**
+   * Whom the caller may message (PD-06). `project` (BE-73), a conductor's
+   * only: another project's id for its conductors, or {@link ALL_PROJECTS}
+   * for the projects themselves. Left out, the caller's own project.
+   */
+  "conversations.list": { project?: string };
   /**
    * A message to another conversation (PD-06): `to` a conductor's id, or
-   * `"conductor"` for a session's own conductor.
+   * `"conductor"` for a session's own conductor. With `project` (BE-73), `to`
+   * is a conductor conversation of that other project, by the id
+   * `conversations.list` gives with the same `project`.
    */
   "conversations.message": {
     to: string;
     text: string;
     summary?: string;
+    project?: string;
     /**
      * The project's Assistant only (BE-17): `to` names a conductor with no
      * conversation yet, so main starts one with this message first.
@@ -635,6 +642,49 @@ export interface SessionAwaitingUser extends PaidSpecialist {
   message: string;
 }
 
+/** The `project` of `conversations.list` that names no project: list them. */
+export const ALL_PROJECTS = "all";
+
+/** Another project, as an agent sees it (BE-73): never its folder. */
+export interface ProjectRef {
+  id: string;
+  name: string;
+}
+
+/** A conversation of its own project a caller may message (PD-06). */
+export interface ReachableConversation {
+  to: string;
+  name: string;
+  agent: HarnessAgent;
+  /** Its conversation runs a turn now: a message waits for its end. */
+  busy: boolean;
+  /** The conductor whose conversation it is (FE-206). */
+  conductor?: string;
+  /** What that conductor does, in one line; empty when unsaid. */
+  role?: string;
+  /**
+   * Where it stands: running a turn, waiting on the user for a
+   * permission or a question, or idle. "unopened" (BE-19): a conductor
+   * with no conversation yet, its `to` its conductor id; only
+   * `conversations.message` with `start: true` reaches it.
+   */
+  status?: "idle" | "running" | "waiting" | "unopened";
+}
+
+/**
+ * A conductor conversation of another project (BE-73).
+ *
+ * NOTE: All a sender learns of that project. A new field here crosses a
+ * project boundary: no title, card, folder, account or text of the chat.
+ */
+export interface ReachableElsewhere {
+  /** Its conversation's id. */
+  to: string;
+  name: string;
+  role: string;
+  status: "idle" | "running" | "waiting";
+}
+
 /** What each action answers with, under `result`. */
 export interface SessionResults {
   "sessions.start": SessionStarted | SessionAwaitingUser;
@@ -691,26 +741,21 @@ export interface SessionResults {
   "conversations.list": {
     /** Who the caller is to the others. */
     you: { name: string; conductor: string | null };
-    /** Whom it may message, by `to`. */
-    reachable: {
-      to: string;
-      name: string;
-      agent: HarnessAgent;
-      /** Its conversation runs a turn now: a message waits for its end. */
-      busy: boolean;
-      /** The conductor whose conversation it is (FE-206). */
-      conductor?: string;
-      /** What that conductor does, in one line; empty when unsaid. */
-      role?: string;
-      /**
-       * Where it stands: running a turn, waiting on the user for a
-       * permission or a question, or idle. "unopened" (BE-19): a conductor
-       * with no conversation yet, its `to` its conductor id; only
-       * `conversations.message` with `start: true` reaches it.
-       */
-      status?: "idle" | "running" | "waiting" | "unopened";
-    }[];
-  };
+  } & (
+    | {
+        /** Whom it may message, by `to`. */
+        reachable: ReachableConversation[];
+      }
+    | {
+        /** The other project that was asked for (BE-73). */
+        project: ProjectRef;
+        reachable: ReachableElsewhere[];
+      }
+    | {
+        /** `project: "all"`: the other projects with a conductor to message. */
+        projects: ProjectRef[];
+      }
+  );
   "conversations.message":
     | {
         to: string;
@@ -719,6 +764,8 @@ export interface SessionResults {
         status: "delivered";
         /** It reads the message once its running turn ends. */
         queued: boolean;
+        /** The other project it went to (BE-73); absent within one. */
+        project?: ProjectRef;
         /**
          * BE-17: the conductor had no conversation, so this started one,
          * the message its first turn.
@@ -1193,10 +1240,38 @@ const SCHEMAS: {
       return out;
     },
   },
-  "conversations.list": { fields: [], parse: () => ({}) },
+  "conversations.list": {
+    fields: ["project"],
+    parse: (input) => projectOf(input.project),
+  },
   "conversations.message": {
-    fields: ["to", "text", "summary", "start"],
+    fields: ["to", "text", "summary", "start", "project"],
     parse: (input) => {
+      const project = projectOf(input.project);
+      if (project.project !== undefined) {
+        if (project.project === ALL_PROJECTS)
+          fail(
+            `project must be one project's id from conversations.list {"project":"${ALL_PROJECTS}"}`,
+          );
+        if (flag(input.start, "start", false))
+          fail(
+            "start works only in your own project, with project left out: another project's conductor must have a conversation already",
+          );
+        if (
+          typeof input.to !== "string" ||
+          input.to === "conductor" ||
+          !CONDUCTOR_TARGET.test(input.to)
+        )
+          fail(
+            "With project, to must be a to id from conversations.list with the same project",
+          );
+        return {
+          to: input.to,
+          text: controlText(input.text, "text", PROMPT_MAX),
+          ...summaryOf(input.summary),
+          ...project,
+        };
+      }
       if (
         typeof input.to !== "string" ||
         (input.to !== "conductor" && !LEAD_REF_PATTERN.test(input.to))
@@ -1534,6 +1609,19 @@ function routineFields(input: Record<string, unknown>): RoutineToolFields {
   return out;
 }
 
+/** A project's id, or its slug when it has none: never a path (BE-73). */
+const PROJECT_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** An optional `project` (BE-73); left out, none: the caller's own. */
+function projectOf(value: unknown): { project?: string } {
+  if (value === undefined) return {};
+  if (typeof value !== "string" || !PROJECT_REF.test(value))
+    fail(
+      `project must be a project id from conversations.list {"project":"${ALL_PROJECTS}"}`,
+    );
+  return { project: value };
+}
+
 /** A conductor's id or a conductor conversation's id (BE-21). */
 const CONDUCTOR_TARGET = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/;
 
@@ -1851,7 +1939,7 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             32 KB a call; follow "next"). Tool calls come as name and
             summary; "includeTools":true adds their outputs. Read a turn
             only when the request needs it.`,
-  "conversations.list": `  conversations.list {}
+  "conversations.list": `  conversations.list {"project":"<project id>|${ALL_PROJECTS}"}
             Whom you may message (PD-06): a conductor, the other
             conductors of this project; a session a conductor started,
             that conductor ("to":"conductor"). Each with its agent and
@@ -1860,7 +1948,11 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             conductor, role and status (idle, running, waiting). It also
             gets each conductor with no conversation yet: status
             "unopened", "to" its conductor id; message it with
-            "start":true (conversations.message) to start one.`,
+            "start":true (conversations.message) to start one.
+            "project" (optional, BE-73; the Assistant and conductors
+            only): "${ALL_PROJECTS}" lists the other projects on this machine, by
+            id and name; one of those ids lists that project's conductor
+            conversations, each with its name, role and status.`,
   "conversations.message": `  conversations.message {"to":"<conductor id>|conductor","text":"...",
                          "summary":"A few words","start":false}
             Message another conversation of this project (PD-06). The
@@ -1871,7 +1963,11 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             it arrived, and delivers it otherwise). The project's Assistant
             only: "start":true with a conductor's id starts that
             conductor's conversation when it has none, this message its
-            first turn (at most 3 you started open at once).`,
+            first turn (at most 3 you started open at once).
+            "project" (optional, BE-73; the Assistant and conductors
+            only): the id of another project, "to" then a conductor
+            conversation of it, both from conversations.list. The user is
+            asked first there too, whatever your permission mode.`,
   "loop.next": `  loop.next {"minutes":30,"reason":"A few words"}
             Self-paced routine runs only (FE-172). When the routine
             runs next: "minutes" (${LOOP_MINUTES_MIN}-${LOOP_MINUTES_MAX}) after

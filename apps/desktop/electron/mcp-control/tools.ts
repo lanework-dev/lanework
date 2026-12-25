@@ -14,6 +14,9 @@
 //   conversation_message say what the project's Assistant reaches (FE-206);
 //   conversation_message takes an optional `start`: the Assistant starts a
 //   conductor's conversation itself (BE-17).
+// - conversations_list and conversation_message take an optional `project`:
+//   the Assistant or a conductor reaches a conductor conversation of another
+//   project on this machine (BE-73).
 // - conductors_stop, conductors_reset and conductors_update (BE-21) are the
 //   contract's, served to the project's Assistant (`assistant` role) as is.
 // - routines_list, routines_create, routines_update and routines_set_enabled
@@ -93,6 +96,20 @@ const ABOUT_YOU: ToolParam = {
   enum: ["you"],
   description:
     'The project\'s Assistant only: "you" for what it remembers about the user (every project), left out for its notes on this project. With "you", notesUpdatedAt is the profile.profileUpdatedAt memory_read gave you',
+};
+
+// BE-73: another project, by an id the tool lists, never a path.
+const LIST_PROJECT: ToolParam = {
+  type: "string",
+  maxLength: 128,
+  description:
+    'The Assistant and conductors only: another project\'s id, to list its conductor conversations, or "all" to list the other projects. Left out: this project',
+};
+const MESSAGE_PROJECT: ToolParam = {
+  type: "string",
+  maxLength: 128,
+  description:
+    "The Assistant and conductors only: another project's id, with to a conductor conversation of it, both from conversations_list. Left out: this project",
 };
 
 /**
@@ -183,6 +200,7 @@ const OVERLAY: Record<
     },
   },
   conversations_list: {
+    properties: { project: LIST_PROJECT },
     describe:
       'The project\'s Assistant gets every conductor conversation of its project, each with its conductor, role and status (idle, running, waiting). It also gets each conductor with no conversation yet, status "unopened" and to its conductor id: message it with conversation_message and start: true to start its conversation.',
   },
@@ -194,9 +212,10 @@ const OVERLAY: Record<
         description:
           "The project's Assistant only: with a conductor's id as to, start that conductor's conversation when it has none, this message its first turn. At most 3 you started run at once. One that has a conversation is only messaged",
       },
+      project: MESSAGE_PROJECT,
     },
     describe:
-      "The project's Assistant may name any conductor conversation by its to id, or a conductor's id for its newest one.",
+      "The project's Assistant may name any conductor conversation by its to id, or a conductor's id for its newest one. A message from another project says so and names the project and to that answer it.",
   },
   // FE-218: the project's Assistant keeps a profile of the user.
   memory_read: {

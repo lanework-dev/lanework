@@ -851,9 +851,16 @@ export interface PeerTurn {
   role: "peer";
   /** The transcript line's uuid. */
   id: string;
-  /** The sender's socket, `uds:/tmp/cc-socks/<pid>.sock`. */
+  /**
+   * The sender's socket, `uds:/tmp/cc-socks/<pid>.sock`; `lanework:<head>`
+   * for a conversation of this project the app delivered for, and
+   * `lanework-project:<project>/<head>` for one of another (BE-73).
+   */
   from: string;
-  /** The name the sender gave itself, when it did. */
+  /**
+   * The name the sender gave itself, when it did; "<name> in <project>" when
+   * it writes from another project (BE-73).
+   */
   name: string | null;
   /** The sender's permission mode (`bypass`, `default`…), when said. */
   mode: string | null;
@@ -938,9 +945,12 @@ export function readCrossSession(
   const attrs = match[1] ?? "";
   const attr = (name: string) =>
     new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1] ?? null;
+  const name = attr("from-name");
+  // BE-73: a sender of another project is always shown with that project.
+  const project = attr("from-project");
   return {
     from: attr("from") ?? "",
-    name: attr("from-name"),
+    name: name && project ? `${name} in ${project}` : name,
     mode: attr("from-mode"),
     text: (match[2] ?? "")
       .replace(/&lt;(?=\/cross-session-message)/gi, "<")

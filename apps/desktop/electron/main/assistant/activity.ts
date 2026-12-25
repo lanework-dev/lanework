@@ -115,16 +115,22 @@ async function onCall(done: ConductorCallDone): Promise<void> {
       const out = result as {
         name: string;
         to: string;
+        project?: { name: string };
         started?: true;
         conversation?: string;
       };
       // BE-17/D9: a conductor the Assistant started itself says so, with
       // the new conversation as its link.
+      // BE-73: a chat of another project does not open from this one, so the
+      // line names that project and links to the Assistant's own chat.
+      const whom = out.project
+        ? `${out.name} in ${out.project.name}`
+        : out.name;
       recordActivity(
         project,
         "delegated",
-        `${out.started ? `Started ${out.name} and messaged it` : `Messaged ${out.name}`}: ${cut(input.summary || input.text, 160)}`,
-        { conversation: out.conversation ?? out.to },
+        `${out.started ? `Started ${whom} and messaged it` : `Messaged ${whom}`}: ${cut(input.summary || input.text, 160)}`,
+        out.project ? ref : { conversation: out.conversation ?? out.to },
       );
       return;
     }
