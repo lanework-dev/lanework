@@ -90,7 +90,8 @@ import {
  * Every action a conversation's sessions token carries, in the order
  * `--help` lists them. `sessions.*` and `memory.*` (FE-128) are a
  * conductor's own; `conductors.create` (BE-01, PD-04) and `thread.read`
- * (BE-03) any conversation the app started may call; `conductors.stop`,
+ * (BE-03) and `files.history` (BE-66) any conversation the app started may
+ * call; `conductors.stop`,
  * `conductors.reset` and `conductors.update` (BE-21) and `routines.*`
  * (FE-234) only the project's Assistant; `loop.*` (FE-172) only
  * a self-paced routine's run; `chain.*` (FE-180) a conductor's own.
@@ -115,6 +116,7 @@ export const SESSION_ACTIONS = [
   "routines.update",
   "routines.set_enabled",
   "thread.read",
+  "files.history",
   "conversations.list",
   "conversations.message",
   "loop.next",
@@ -209,6 +211,8 @@ export const THREAD_READ_LIMIT_MAX = 20;
 export const THREAD_READ_BYTES_MAX = 32 * 1024;
 /** Each turn's text per `thread.read`; `textOffset` reads on. */
 export const THREAD_READ_TURN_CHARS = 4000;
+/** The longest path `files.history` takes (BE-66). */
+export const HISTORY_PATH_MAX = 1024;
 /** A turn reference: `<session>:<index>`. */
 export const THREAD_REF_PATTERN = /^[A-Za-z0-9_-]{4,64}:\d{1,6}$/;
 
@@ -341,6 +345,8 @@ export interface SessionInputs {
   "models.list": { agent?: HarnessAgent; query?: string };
   /** Turns of the caller's own thread (BE-03); see {@link ThreadReadInput}. */
   "thread.read": ThreadReadInput;
+  /** A file's newest commits (BE-66); `path` relative to the project's folder. */
+  "files.history": { path: string };
   /**
    * Whom the caller may message (PD-06). `project` (BE-73), a conductor's
    * only: another project's id for its conductors, or {@link ALL_PROJECTS}
@@ -738,6 +744,13 @@ export interface SessionResults {
   };
   "models.list": ModelsListing;
   "thread.read": ThreadReadResult;
+  /**
+   * Newest first, one line a commit: `2026-12-17 b3d93e72 BE-50: Card title
+   * [D10]`. Without a title for certain, the id stands alone (`(old)` when
+   * the board's card of that id may be another) and the commit's subject
+   * follows a bar.
+   */
+  "files.history": { commits: string[]; note?: string };
   "conversations.list": {
     /** Who the caller is to the others. */
     you: { name: string; conductor: string | null };
@@ -1238,6 +1251,16 @@ const SCHEMAS: {
       if (input.includeTools !== undefined)
         out.includeTools = flag(input.includeTools, "includeTools", false);
       return out;
+    },
+  },
+  "files.history": {
+    fields: ["path"],
+    parse: (input) => {
+      const path = controlText(input.path, "path", HISTORY_PATH_MAX);
+      // NOTE: Its place in the folder is main's to check, on disk.
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: refused here.
+      if (/[\u0000-\u001f]/.test(path)) fail("path must be one line");
+      return { path };
     },
   },
   "conversations.list": {
@@ -1939,6 +1962,12 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             32 KB a call; follow "next"). Tool calls come as name and
             summary; "includeTools":true adds their outputs. Read a turn
             only when the request needs it.`,
+  "files.history": `  files.history {"path":"src/app.ts"}
+            Any conversation Lanework started (BE-66). The file's newest
+            commits, at most 15, across renames: date, commit, card id and
+            title, and the decisions the commit names. "(old)" marks an id
+            whose card on the board may be another one now. A folder works
+            too. Read only.`,
   "conversations.list": `  conversations.list {"project":"<project id>|${ALL_PROJECTS}"}
             Whom you may message (PD-06): a conductor, the other
             conductors of this project; a session a conductor started,

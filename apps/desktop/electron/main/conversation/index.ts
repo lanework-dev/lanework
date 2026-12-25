@@ -168,6 +168,7 @@ import { routineToolCall } from "../assistant/routine-tools";
 import { assistantPolicyOf } from "../autonomy/service";
 import { activeClaude } from "../connectors/active-claude";
 import { connectorInventory } from "../connectors/inventory";
+import { fileCommits } from "../git/file-history";
 import { setAntigravityModelSource } from "../harness/antigravity-ipc";
 import { assertHarnessEnabled, isHarnessEnabled } from "../harness/enabled";
 import { belowMinimumNow } from "../harness/minimums";
@@ -275,6 +276,8 @@ import { ConductorSessions } from "./conductor-sessions";
 import { type ConductorStopDeps, stopConductor } from "./conductor-stop";
 import { createContextUsageStore } from "./context-usage-store";
 import { createEngines } from "./engine";
+import { fileHistory } from "./file-history";
+import { historyBoard } from "./file-history-board";
 import { forkConversation } from "./fork";
 import {
   buildHandoff,
@@ -2823,6 +2826,12 @@ export function registerConversation(
         input,
       );
     },
+    // BE-66: git's side and the board's; neither waits on the other.
+    fileHistory: (project, folder, path) =>
+      fileHistory({
+        commits: (limit) => fileCommits(folder, path, limit),
+        board: () => historyBoard(project),
+      }),
     messaging: {
       list: (project, conversation, input) =>
         messagingList(project, conversation, input),

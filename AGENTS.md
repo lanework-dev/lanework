@@ -64,6 +64,7 @@ unless the user explicitly authorizes it.
 
 With the desktop app, `lanework-kit` (MCP) and `lwk` find files, code shapes
 and past chats fast: [docs/agents/lanework-kit.md](docs/agents/lanework-kit.md).
+Why a file is the way it is: [`file_history`](docs/agents/file-history.md).
 
 ## Reusable scripts
 

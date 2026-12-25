@@ -359,9 +359,11 @@ export async function runControlCli(
       error: sessions
         ? parsed.action === "conductors.create"
           ? "No Lanework control connection. Only a conversation the Lanework app started can create a conductor; ask the user to run this chat from Lanework."
-          : parsed.action.startsWith("memory.")
-            ? "No Lanework control connection. Only a conductor's conversation in the Lanework app has a memory."
-            : "No Lanework control connection. Only a conductor's conversation in the Lanework app can start sessions."
+          : parsed.action === "files.history"
+            ? "No Lanework control connection. Only a conversation the Lanework app started can read a file's cards; use git log here."
+            : parsed.action.startsWith("memory.")
+              ? "No Lanework control connection. Only a conductor's conversation in the Lanework app has a memory."
+              : "No Lanework control connection. Only a conductor's conversation in the Lanework app can start sessions."
         : "No Lanework control connection. Only the lead of an approved orchestration run can use this; approve the plan in Lanework first.",
       retryable: false,
     });

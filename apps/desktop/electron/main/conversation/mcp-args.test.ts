@@ -25,6 +25,7 @@ const SAFE = [
   "memory_write",
   "models_list",
   "thread_read",
+  "file_history",
   "conversations_list",
   "conversation_message",
   "chain_start",
@@ -71,7 +72,7 @@ describe("the control tools a conductor runs without asking", () => {
     );
   });
 
-  test("Claude: thread_read only for a plain session, none without the control server", () => {
+  test("Claude: only the reads and messaging for a plain session, none without the control server", () => {
     const plain = engineArgs(
       session,
       DEFAULT_SETTINGS,
@@ -86,6 +87,7 @@ describe("the control tools a conductor runs without asking", () => {
       flagValue(plain, "--allowedTools"),
       [
         "thread_read",
+        "file_history",
         "conversations_list",
         "conversation_message",
         "run_get",

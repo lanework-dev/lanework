@@ -21,6 +21,8 @@
 //   contract's, served to the project's Assistant (`assistant` role) as is.
 // - routines_list, routines_create, routines_update and routines_set_enabled
 //   (FE-234) are the desktop's own, served to the project's Assistant only.
+// - file_history (BE-66) is the desktop's own, served to every conversation the
+//   app starts: a file's commits, with their cards from the project's board.
 // - memory_append and memory_write take an optional `about: "you"`: the
 //   project's Assistant keeps its profile of the user with them (FE-218).
 // - memory_write's `notesUpdatedAt` (BE-62) is the contract's since
@@ -358,6 +360,24 @@ const ROUTINE_TOOLS: ControlToolContract[] = [
   },
 ];
 
+// BE-66: every conversation's, so its text stays two short sentences.
+const FILE_HISTORY: ControlToolContract = {
+  name: "file_history" as ControlToolContract["name"],
+  action: "files.history" as ControlToolContract["action"],
+  role: "any",
+  description:
+    "Why a file is the way it is: its newest commits (at most 15), each with its card's id and title and the decisions it names. Open a card only if it matters.",
+  readOnly: true,
+  properties: {
+    path: {
+      type: "string",
+      maxLength: 1024,
+      description: "Relative to the project's folder",
+    },
+  },
+  required: ["path"],
+};
+
 function withOverlay(tool: ControlToolContract): ControlToolContract {
   const change = OVERLAY[tool.name];
   if (!change) return tool;
@@ -397,6 +417,7 @@ export function desktopControlToolsFor(
 ): ControlToolContract[] {
   return [
     ...controlToolsFor(roles).map(served),
+    FILE_HISTORY,
     ...(roles.assistant === true ? ROUTINE_TOOLS : []),
   ];
 }

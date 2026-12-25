@@ -341,6 +341,15 @@ export interface ConductorSessionsDeps {
     input: SessionInputs["thread.read"],
   ) => Promise<SessionResults["thread.read"]>;
   /**
+   * `files.history` (BE-66) for a path in `folder`, the caller's own: refused
+   * with an error whose message is told to the caller.
+   */
+  fileHistory?: (
+    project: string,
+    folder: string,
+    path: string,
+  ) => Promise<SessionResults["files.history"]>;
+  /**
    * `conversations.list` and `conversations.message` (PD-06) for the
    * caller's own conversation: refused with an error whose message is told
    * to the caller.
@@ -465,6 +474,8 @@ interface Conductor {
 /** A process's credential: the conversation it runs. */
 interface Caller {
   project: string;
+  /** The folder its process runs in, as main started it. */
+  folder?: string;
   conversation: () => string | null;
 }
 
@@ -815,6 +826,7 @@ export class ConductorSessions {
     const fixed = target.conversation;
     this.callers.set(hash(token), {
       project: target.project,
+      folder: target.folder,
       conversation: () => fixed ?? target.named?.() ?? null,
     });
     if (this.callers.size > TOKENS_MAX)
@@ -958,6 +970,21 @@ export class ConductorSessions {
           caller.project,
           conversation,
           call.input,
+        );
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    }
+    // BE-66: any conversation may ask what its project's commits say of a
+    // file, in the folder main started it in, never one it names.
+    if (call.action === "files.history") {
+      if (!this.deps.fileHistory)
+        refuse("files.history is not available here.");
+      try {
+        return await this.deps.fileHistory(
+          caller.project,
+          caller.folder ?? (await this.deps.folderOf(caller.project)),
+          call.input.path,
         );
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));

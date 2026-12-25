@@ -91,6 +91,7 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
   "memory_write",
   "models_list",
   "thread_read",
+  "file_history",
   "conversations_list",
   "conversation_message",
   // FE-180: a chain only starts the conductor's own sessions, as
@@ -107,10 +108,12 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
 /**
  * The control tools EVERY process with the control server calls without a
  * permission prompt: `thread_read` (BE-03) only reads back the caller's own
- * thread, which its transcript already holds.
+ * thread, which its transcript already holds; `file_history` (BE-66) only
+ * reads the git log of its own project's folder and that project's board.
  */
 export const ANY_ALLOWED_TOOLS = [
   "thread_read",
+  "file_history",
   // PD-06: the app decides who may message whom, and asks the user on a
   // pair's first message, so the tool itself needs no prompt.
   "conversations_list",
