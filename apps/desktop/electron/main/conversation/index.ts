@@ -173,6 +173,7 @@ import {
   agentsAllowed,
   agentTurnEnded,
   browserCall,
+  nameBrowserChats,
   onAgentsAllowed,
 } from "../browser/agent";
 import { activeClaude } from "../connectors/active-claude";
@@ -2673,6 +2674,10 @@ export function registerConversation(
     const lead = id ? await teamLeadOf(project, id).catch(() => null) : null;
     return lead?.name ?? sessionTitleOf(handoffs.now.headOf(conversation));
   };
+  const nameBrowsers = () => void nameBrowserChats(chatName).catch(() => {});
+  onBroadcast((channel) => {
+    if (channel === terminalChannels.railChanged) nameBrowsers();
+  });
   // Usage limits: a turn refused for one stops every running turn of that
   // agent, and an opted-in conversation continues once it resets.
   /**
@@ -2976,16 +2981,21 @@ export function registerConversation(
       offered: agentsAllowed,
       call: ({ project, folder, conversation }, action, input) => {
         const head = handoffs.now.headOf(conversation);
-        return browserCall(
+        // Called at once: a wait here could outlive the turn that calls.
+        const answer = browserCall(
           {
             project,
             folder,
             conversation: head,
             title: sessionTitleOf(head) ?? "",
+            // The one that calls: its engine runs while it does.
+            agent: engines.agentOf(project, conversation) ?? "claude",
           },
           action,
           input,
         );
+        void answer.then(nameBrowsers, nameBrowsers);
+        return answer;
       },
     },
     // PD-14: a suggestion lands in the pending list; the user's click on the

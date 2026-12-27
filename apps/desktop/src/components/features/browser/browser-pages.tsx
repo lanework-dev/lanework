@@ -2,6 +2,7 @@ import { useParams } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { BROWSER_PARTITION } from "#/../shared/browser";
+import { AgentCursor } from "#/components/features/browser/agent-cursor";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
@@ -10,6 +11,7 @@ import {
   openAgentTab,
   reopenPages,
   setAgent,
+  setCursor,
   setPage,
   useBrowser,
 } from "#/stores/browser";
@@ -93,19 +95,22 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
   }, [visible, tab.key]);
 
   return (
-    <webview
-      ref={element as React.RefObject<never>}
-      // Before `src`: a page's profile is fixed once it starts to load.
-      partition={BROWSER_PARTITION}
-      src={tab.url}
-      data-testid="browser-page"
-      data-tab={tab.key}
-      className={cn(
-        "browser-page",
-        !visible && (working ? "browser-page-behind" : "browser-page-away"),
-      )}
-      inert={!visible}
-    />
+    <>
+      <webview
+        ref={element as React.RefObject<never>}
+        // Before `src`: a page's profile is fixed once it starts to load.
+        partition={BROWSER_PARTITION}
+        src={tab.url}
+        data-testid="browser-page"
+        data-tab={tab.key}
+        className={cn(
+          "browser-page",
+          !visible && (working ? "browser-page-behind" : "browser-page-away"),
+        )}
+        inert={!visible}
+      />
+      {visible && <AgentCursor tab={tab.key} />}
+    </>
   );
 }
 
@@ -192,11 +197,27 @@ export function BrowserPages() {
       surface.onCleared(reopenPages),
       surface.onAgent(setAgent),
       surface.onAgentTab(openAgentTab),
+      surface.onAgentCursor(setCursor),
     ];
     return () => {
       for (const stop of stops) stop();
     };
   }, []);
+
+  // Main lets an agent wait for its cursor only on the page that is seen.
+  const watched = useBrowser(({ shown, pages }) =>
+    shown !== null && !pages[shown]?.problem ? shown : null,
+  );
+  useEffect(() => {
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const tell = () =>
+      void findDesktopSurface("browser")
+        ?.watch(watched, still.matches)
+        .catch(() => {});
+    tell();
+    still.addEventListener("change", tell);
+    return () => still.removeEventListener("change", tell);
+  }, [watched]);
 
   // What is known of a page goes with its tab.
   useEffect(() => {

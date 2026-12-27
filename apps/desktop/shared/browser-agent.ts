@@ -2,6 +2,7 @@
 // tab (BE-77): the three actions, how each is read, and what the window is
 // told. Where an agent may be is main's (`electron/main/browser/agent.ts`).
 import { isLocalPage, isPageUrl, parseAddress } from "./browser";
+import type { ConversationAgent } from "./conversation";
 import { ControlInputError } from "./orchestration";
 
 /** Env: `1` on a process whose lanework-control offers the browser tools. */
@@ -161,6 +162,8 @@ export const BROWSER_PARSERS: {
 
 /** The chat that uses a tab, as the tab shows it. */
 export interface BrowserAgent {
+  /** The CLI the chat runs on: whose name its cursor has. */
+  agent: ConversationAgent;
   /** The chat's name: one capped line. */
   title: string;
   /**
@@ -168,6 +171,17 @@ export interface BrowserAgent {
    * `paused`: the user took over, until they hand it back.
    */
   state: "working" | "idle" | "paused";
+}
+
+/**
+ * Where an agent's cursor stands on its page (FE-287), in shares of the
+ * page's width and height: 0 to 1.
+ */
+export interface AgentCursor {
+  x: number;
+  y: number;
+  /** It just pressed there. */
+  pressed: boolean;
 }
 
 /** What the window needs to make an agent's tab. */

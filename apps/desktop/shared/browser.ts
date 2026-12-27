@@ -2,7 +2,7 @@
 // own. Main owns every page (`electron/main/browser/`); the window only says
 // which tab should do what, and draws what main tells it.
 
-import type { AgentTab, BrowserAgent } from "./browser-agent";
+import type { AgentCursor, AgentTab, BrowserAgent } from "./browser-agent";
 import type { PickHints } from "./pick";
 
 /** The pages' one profile, apart from Lanework's own session. */
@@ -16,6 +16,7 @@ export const browserChannels = {
   cancelPick: "browser:cancel-pick",
   clear: "browser:clear",
   setProject: "browser:set-project",
+  watch: "browser:watch",
   control: "browser:control",
   refName: "browser:ref-name",
   agentsAllowed: "browser:agents-allowed",
@@ -29,6 +30,7 @@ export const browserChannels = {
   cleared: "browser:cleared",
   agent: "browser:agent",
   agentTab: "browser:agent-tab",
+  agentCursor: "browser:agent-cursor",
 } as const;
 
 export const BROWSER_ACTIONS = ["back", "forward", "reload", "stop"] as const;
@@ -90,6 +92,11 @@ export interface DesktopBrowserApi {
   clear: () => Promise<void>;
   /** The project on screen, where a link may open a tab; null for none. */
   setProject: (slug: string | null) => Promise<void>;
+  /**
+   * The tab whose page is on screen, or null: only there does an agent wait
+   * for its cursor. `still` is the user's wish for reduced motion.
+   */
+  watch: (tab: string | null, still: boolean) => Promise<void>;
   /** Take the page from the agent that uses the tab, or hand it back. */
   control: (tab: string, taken: boolean) => Promise<void>;
   /** What a chat's page calls the control `ref`, such as `button "Save"`. */
@@ -113,6 +120,13 @@ export interface DesktopBrowserApi {
   ) => () => void;
   /** An agent needs a tab: a blank one, which main then takes. */
   onAgentTab: (listener: (tab: AgentTab) => void) => () => void;
+  /**
+   * Where an agent acts on its page. Null for an act with no place: its cursor
+   * stays where it is, or stands in the middle.
+   */
+  onAgentCursor: (
+    listener: (tab: string, cursor: AgentCursor | null) => void,
+  ) => () => void;
 }
 
 /** An address a tab may show: http(s), with no user or password in it. */

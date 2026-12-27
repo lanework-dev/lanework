@@ -2145,6 +2145,11 @@ export function createEngines(input: EngineDeps) {
       return engine?.alive() ? engine.pid() : null;
     },
 
+    /** The CLI `conversation`'s engine runs, or null when none does. */
+    agentOf(project: string, conversation: string): ConversationAgent | null {
+      return engines.get(keyOf(project, conversation))?.agent ?? null;
+    },
+
     byPid(pid: number): { project: string; conversation: string } | null {
       for (const engine of engines.values())
         if (engine.pid() === pid && engine.conversation)

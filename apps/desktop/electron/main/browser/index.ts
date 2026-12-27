@@ -22,6 +22,7 @@ import {
 import { pickOn } from "./pick";
 import { clearProfile } from "./profile";
 import { setShown } from "./shown";
+import { setWatched } from "./watched";
 
 /** Longer than any tab's key, which holds a project's slug. */
 const NAME_MAX = 300;
@@ -111,6 +112,11 @@ export function registerBrowser(devUrl?: string): void {
     const [on] = arity(args, 1);
     if (typeof on !== "boolean") throw new Error("On or off");
     allowAgents(on);
+  });
+  handle(browserChannels.watch, devUrl, (args, sender) => {
+    const [tab, still] = arity(args, 2);
+    if (typeof still !== "boolean") throw new Error("Still or not");
+    setWatched(sender, tab === null ? null : name(tab), still);
   });
   handle(browserChannels.setProject, devUrl, (args, sender) => {
     const [slug] = arity(args, 1);

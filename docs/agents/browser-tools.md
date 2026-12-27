@@ -49,6 +49,23 @@ An agent acts through a fixed script (`agent-script.ts`) in an isolated world of
 the page, so no input event main hears is ever the agent's. The check and the
 act are one task of the page, with nothing between them.
 
+## The cursor (FE-287)
+
+While an agent uses a page, the window draws a cursor with the agent's name over
+it (`agent-cursor.tsx`). It is never in the page: the page cannot read it, it is
+not in the agent's picture, and a press goes through it.
+
+- Before an act with a `ref`, main asks the page's script where the act would
+  land (`point`), checks the numbers (`cursor.ts`), and waits 250 ms for the
+  cursor to glide there. Then every limit is asked again, and the act finds and
+  checks its control anew in one task: it never uses that point.
+- An act answers where it landed, so the cursor also ends up right when the
+  control moved meanwhile. A scroll or a key without a `ref` leaves it where it
+  is, or puts it in the middle.
+- Nobody looking (`watched.ts`: another tab, project or screen, a hidden or
+  minimised window): no question and no wait. Reduced motion: no wait.
+- It leaves as soon as the chat's hold is not `working`, or its page crashed.
+
 ## What this cannot do
 
 - Its events are not trusted ones: no CSS `:hover`, and of a key's own effects

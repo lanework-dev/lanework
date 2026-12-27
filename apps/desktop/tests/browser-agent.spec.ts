@@ -403,6 +403,8 @@ test("the user's press takes the page from a waiting call, and a button hands it
       .click();
     const waiting = await begin(["browser_look", { waitFor: "never" }]);
     await expect(page.getByTestId("browser-agent")).toContainText("Used by");
+    // By its name, though it had none when it opened the page.
+    await expect(page.getByTestId("browser-agent")).not.toContainText("A chat");
     await page.waitForTimeout(1_000);
     await userPress(app);
     const [stopped] = await waiting();
@@ -410,6 +412,47 @@ test("the user's press takes the page from a waiting call, and a button hands it
     expect((await run(["browser_look", {}]))[0]?.error).toBe(true);
     await page.getByRole("button", { name: "Hand back" }).click();
     expect((await run(["browser_look", {}]))[0]?.error).toBe(false);
+  });
+});
+
+test("FE-287: the agent's cursor stands on what it pressed, over the page alone, and leaves with it", async () => {
+  test.setTimeout(90_000);
+  await withAgent(async ({ app, page, base, run, begin }) => {
+    const [opened] = await run(["browser_open", { url: base }]);
+    const cursor = page.getByTestId("agent-cursor");
+    const press: Call = [
+      "browser_act",
+      { do: "press", ref: refOf(opened, "Buy") },
+    ];
+    // Its tab is not on screen: there is nothing to draw it over.
+    await run(press);
+    await expect(cursor).toHaveCount(0);
+    await page.locator("body").press("ControlOrMeta+t");
+    await page
+      .getByTestId("side-pane-tabs")
+      .getByRole("tab", { name: /Shop/ })
+      .click();
+    await expect(cursor).toHaveCount(0);
+    const waiting = await begin(press, ["browser_look", { waitFor: "never" }]);
+    await expect(cursor).toHaveText("Claude");
+    // In the window, not in the page, and nothing to a press.
+    const inPage = await app.evaluate(({ webContents }) =>
+      webContents
+        .getAllWebContents()
+        .find((contents) => contents.getType() === "webview")
+        ?.executeJavaScript(
+          "document.documentElement.outerHTML.includes('agent-cursor')",
+        ),
+    );
+    expect(inPage).toBe(false);
+    await expect(cursor.locator("..")).toHaveCSS("pointer-events", "none");
+    await page.waitForTimeout(1_000);
+    await userPress(app);
+    await waiting();
+    await expect(cursor).toHaveCount(0);
+    // Handed back, it returns with the next act and not before.
+    await page.getByRole("button", { name: "Hand back" }).click();
+    await expect(cursor).toHaveCount(0);
   });
 });
 

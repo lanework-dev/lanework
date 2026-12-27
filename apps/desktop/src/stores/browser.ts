@@ -2,7 +2,11 @@
 // them. The tabs themselves are in `side-pane.ts`; the pages are main's.
 import { create } from "zustand";
 import { type BrowserPage, isPageUrl } from "#/../shared/browser";
-import type { AgentTab, BrowserAgent } from "#/../shared/browser-agent";
+import type {
+  AgentCursor,
+  AgentTab,
+  BrowserAgent,
+} from "#/../shared/browser-agent";
 import { findDesktopSurface } from "#/server/desktop";
 import { useBoard } from "./board";
 import { mainComposer } from "./composer-handoff";
@@ -20,6 +24,8 @@ interface BrowserState {
   focusing: string | null;
   /** By tab key: the chat whose agent has it (BE-77). */
   agents: Record<string, BrowserAgent | undefined>;
+  /** By tab key: where that agent's cursor stands, while it works (FE-287). */
+  cursors: Record<string, AgentCursor | undefined>;
   /** Moves when the profile was cleared: every page is made again. */
   epoch: number;
 }
@@ -30,6 +36,7 @@ export const useBrowser = create<BrowserState>(() => ({
   picking: null,
   focusing: null,
   agents: {},
+  cursors: {},
   epoch: 0,
 }));
 
@@ -43,6 +50,25 @@ export function setPage(tab: string, page: BrowserPage): void {
   if (!browserTabs(useSidePane.getState()).some(({ key }) => key === tab))
     return;
   useBrowser.setState(({ pages }) => ({ pages: { ...pages, [tab]: page } }));
+  // Crashed, or never loaded: there is nothing to point at.
+  if (page.problem) dropCursor(tab);
+}
+
+function dropCursor(tab: string): void {
+  useBrowser.setState((state) => {
+    if (!state.cursors[tab]) return state;
+    const { [tab]: _was, ...cursors } = state.cursors;
+    return { cursors };
+  });
+}
+
+/** An agent acts at `cursor`; null for an act with no place of its own. */
+export function setCursor(tab: string, cursor: AgentCursor | null): void {
+  useBrowser.setState(({ agents, cursors }) => {
+    if (agents[tab]?.state !== "working") return {};
+    const at = cursor ?? cursors[tab] ?? { x: 0.5, y: 0.5, pressed: false };
+    return { cursors: { ...cursors, [tab]: at } };
+  });
 }
 
 /** What main says of the agent that has `tab`; null once none does. */
@@ -51,6 +77,7 @@ export function setAgent(tab: string, agent: BrowserAgent | null): void {
     const { [tab]: _was, ...rest } = agents;
     return { agents: agent ? { ...rest, [tab]: agent } : rest };
   });
+  if (agent?.state !== "working") dropCursor(tab);
 }
 
 /** Make the tab an agent of `project` asked for, blank: main takes it from there. */

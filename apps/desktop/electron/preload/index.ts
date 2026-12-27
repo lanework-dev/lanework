@@ -1705,6 +1705,7 @@ const browser: DesktopBrowserApi = {
   cancelPick: (tab) => ipcRenderer.invoke(browserChannels.cancelPick, tab),
   clear: () => ipcRenderer.invoke(browserChannels.clear),
   setProject: (slug) => ipcRenderer.invoke(browserChannels.setProject, slug),
+  watch: (tab, still) => ipcRenderer.invoke(browserChannels.watch, tab, still),
   control: (tab, taken) =>
     ipcRenderer.invoke(browserChannels.control, tab, taken),
   refName: (conversation, ref) =>
@@ -1732,6 +1733,11 @@ const browser: DesktopBrowserApi = {
       listener(...args),
     ),
   onAgentTab: (listener) => subscribe(browserChannels.agentTab, listener),
+  onAgentCursor: (listener) =>
+    subscribe<Parameters<typeof listener>>(
+      browserChannels.agentCursor,
+      (args) => listener(...args),
+    ),
 };
 
 /** Pick (FE-280): main refuses it in a release. */

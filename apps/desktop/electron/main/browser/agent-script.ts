@@ -18,10 +18,20 @@ export type PageRequest = {
   | { op: "hidden-frames" }
   | { op: "quiet"; ms: number; max: number }
   | { op: "press" | "scroll-to"; ref: string }
+  // Where `act` would land, brought on screen as the act itself does.
+  | { op: "point"; ref: string; act: "press" | "scroll-to" | "other" }
   | { op: "type" | "choose"; ref: string; text: string }
   | { op: "key"; ref?: string; text: string }
   | { op: "scroll"; text: string }
 );
+
+/** A point of the page as it is seen, and the page's size, in CSS pixels. */
+export interface PagePoint {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 /** What a look answers. Every text is cleaned and capped. */
 export interface PageLook {
@@ -46,6 +56,8 @@ export type PageAnswer =
       has?: boolean;
       /** The frames of the document that are not drawn. */
       frames?: number;
+      /** Where a `point` is, or where an act landed (FE-287). */
+      at?: PagePoint;
       note?: string;
       /** The page's own words that go with `note` or `error`. */
       said?: string;
@@ -522,27 +534,36 @@ export function agentPage(
         behavior: "instant",
       });
   };
+  /** `x`, `y` as they are seen: a pinched page shows a part of itself. */
+  const seenAt = (x: number, y: number): PagePoint => {
+    const { offsetLeft = 0, offsetTop = 0, scale = 1 } = visualViewport ?? {};
+    return {
+      x: (x - offsetLeft) * scale,
+      y: (y - offsetTop) * scale,
+      width: innerWidth,
+      height: innerHeight,
+    };
+  };
+  /** The middle of what shows of `el`, if any does. */
+  const middle = (el: Element): PagePoint | undefined => {
+    for (const box of el.getClientRects()) {
+      const left = Math.max(0, box.left);
+      const top = Math.max(0, box.top);
+      const right = Math.min(innerWidth, box.right);
+      const bottom = Math.min(innerHeight, box.bottom);
+      if (right > left && bottom > top)
+        return seenAt((left + right) / 2, (top + bottom) / 2);
+    }
+    return undefined;
+  };
   /** Focus `el`; false when something took the focus elsewhere. */
   const focus = (el: Element) => {
     (el as HTMLElement).focus({ preventScroll: true });
     return deepActive() === el;
   };
 
-  const press = (el: Element): PageAnswer => {
-    if (el instanceof HTMLInputElement && el.type === "file")
-      return no("A file is the user's to choose: ask them.");
-    if (el instanceof HTMLSelectElement)
-      return no("Use do: choose with the option's name.");
-    const link = el.closest("a");
-    if (link?.target && !/^_(?:self|top|parent)$/i.test(link.target))
-      return no(
-        link.origin === location.origin
-          ? "It opens a new window. Use browser_open for its address instead:"
-          : "It opens another site in a new window: that is the user's to do.",
-        link.origin === location.origin
-          ? clean(link.host + link.pathname, 200)
-          : undefined,
-      );
+  /** Where a press on `el` lands: a point of it that nothing covers. */
+  const pressPoint = (el: Element) => {
     show(el);
     const boxes = [...el.getClientRects()].filter(
       (box) => box.width > 0 && box.height > 0,
@@ -565,6 +586,25 @@ export function agentPage(
           point = { x, y, hit };
         else cover ??= hit;
       }
+    return { point, cover };
+  };
+
+  const press = (el: Element): PageAnswer => {
+    if (el instanceof HTMLInputElement && el.type === "file")
+      return no("A file is the user's to choose: ask them.");
+    if (el instanceof HTMLSelectElement)
+      return no("Use do: choose with the option's name.");
+    const link = el.closest("a");
+    if (link?.target && !/^_(?:self|top|parent)$/i.test(link.target))
+      return no(
+        link.origin === location.origin
+          ? "It opens a new window. Use browser_open for its address instead:"
+          : "It opens another site in a new window: that is the user's to do.",
+        link.origin === location.origin
+          ? clean(link.host + link.pathname, 200)
+          : undefined,
+      );
+    const { point, cover } = pressPoint(el);
     if (!point)
       return no(
         !cover
@@ -581,6 +621,7 @@ export function agentPage(
           : undefined,
       );
     const { x, y, hit } = point;
+    const landed = seenAt(x, y);
     const init = {
       bubbles: true,
       cancelable: true,
@@ -634,7 +675,7 @@ export function agentPage(
     if (down) mouse("mouseup");
     // The page may have drawn itself anew under the press.
     mouse("click");
-    return { ok: true };
+    return { ok: true, at: landed };
   };
 
   const type = (el: Element, value: string): PageAnswer => {
@@ -860,19 +901,38 @@ export function agentPage(
     if (!el?.isConnected)
       return no("That ref is no longer on the page. Call browser_look again.");
     if (!isShown(el)) return no("It is not shown now.");
-    if (isOff(el) && request.op !== "scroll-to") return no("It is disabled.");
+    if (
+      isOff(el) &&
+      request.op !== "scroll-to" &&
+      !(request.op === "point" && request.act === "scroll-to")
+    )
+      return no("It is disabled.");
   }
+  // What an act answers, with where it was: measured before the page hears
+  // of the act and may draw itself anew.
+  const placed = (el: Element, act: () => PageAnswer): PageAnswer => {
+    show(el);
+    const spot = middle(el);
+    const answer = act();
+    return answer.ok && spot ? { ...answer, at: spot } : answer;
+  };
   if (request.op === "key") {
-    if (el) {
-      show(el);
-      if (!focus(el)) return no("It does not take keys.");
-    }
-    return key(el ?? null, request.text);
+    if (!el) return key(null, request.text);
+    return placed(el, () =>
+      focus(el) ? key(el, request.text) : no("It does not take keys."),
+    );
   }
   if (!el) return no("A ref is needed.");
+  if (request.op === "point" && request.act === "press") {
+    const { point } = pressPoint(el);
+    return { ok: true, ...(point ? { at: seenAt(point.x, point.y) } : {}) };
+  }
   if (request.op === "press") return press(el);
-  if (request.op === "type") return type(el, request.text);
-  if (request.op === "choose") return choose(el, request.text);
-  el.scrollIntoView({ block: "center", behavior: "instant" });
-  return { ok: true };
+  if (request.op === "type") return placed(el, () => type(el, request.text));
+  if (request.op === "choose")
+    return placed(el, () => choose(el, request.text));
+  if (request.op === "point" && request.act === "other") show(el);
+  else el.scrollIntoView({ block: "center", behavior: "instant" });
+  const spot = middle(el);
+  return { ok: true, ...(spot ? { at: spot } : {}) };
 }

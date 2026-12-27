@@ -13,6 +13,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { browserChannels } from "../../../shared/browser";
 import {
+  type AgentCursor,
   type AgentTab,
   type BrowserAgent,
   type BrowserToolAction,
@@ -21,14 +22,17 @@ import {
   isAgentPage,
   portOf,
 } from "../../../shared/browser-agent";
+import type { ConversationAgent } from "../../../shared/conversation";
 import { ControlInputError } from "../../../shared/orchestration";
 import { plainLine } from "../../../shared/pick";
 import { settingSlot } from "../app-db/settings";
 import { sendTo } from "../ipc";
 import type { PortOwner } from "../terminal/ports";
 import { AgentPage, PageGone } from "./agent-page";
-import type { PageAnswer, PageLook } from "./agent-script";
+import type { PageAnswer, PageLook, PagePoint } from "./agent-script";
+import { cursorAt, GLIDE_MS } from "./cursor";
 import { type Guest, go, onNamed, pageHost } from "./guests";
+import { watching } from "./watched";
 
 /** How long a look waits for a text: under the control server's own limit. */
 const WAIT_MS = 15_000;
@@ -64,6 +68,8 @@ export interface BrowserCaller {
   conversation: string;
   /** Its name in the rail. */
   title: string;
+  /** The CLI it runs on. */
+  agent: ConversationAgent;
 }
 
 /** Whose a port is, for a project; see `portOwner`. */
@@ -145,7 +151,11 @@ function tell(hold: Hold, gone = false): void {
   const { tab, host } = hold.guest;
   const agent: BrowserAgent | null = gone
     ? null
-    : { title: hold.caller.title, state: hold.state };
+    : {
+        title: hold.caller.title,
+        agent: hold.caller.agent,
+        state: hold.state,
+      };
   if (tab !== null) sendTo(host, browserChannels.agent, [tab, agent]);
 }
 
@@ -606,12 +616,63 @@ function lookAt(
   });
 }
 
+// ── The cursor (FE-287) ──
+//
+// Drawn by the window over the page, never in it: the page cannot know of it,
+// nor is it in the agent's picture. The window drops it by itself as soon as
+// the hold is no longer `working`.
+
+/** Show the agent's cursor at `at`; where it is for an act with no place. */
+function pointTo(hold: Hold, at?: PagePoint | null, pressed = false): void {
+  const { tab, host } = hold.guest;
+  const place = at ? cursorAt(at) : null;
+  if (tab === null || (at !== null && !place)) return;
+  const cursor: AgentCursor | null = place && { ...place, pressed };
+  sendTo(host, browserChannels.agentCursor, [tab, cursor]);
+}
+
+/**
+ * Bring the cursor to the control an act is about, and wait for it to get
+ * there; not at all where nobody looks.
+ *
+ * NOTE: The act that follows trusts none of this: it asks every limit again,
+ * finds the control again and checks it in the same task that acts on it.
+ */
+async function glide(
+  grip: Grip,
+  ref: string,
+  act: "press" | "scroll-to" | "other",
+): Promise<void> {
+  const { hold } = grip;
+  const { host, tab } = hold.guest;
+  if (!watching(host, tab)) return;
+  const origin = await allowed(grip);
+  const answer = await hold.page
+    .ask(origin, { op: "point", ref, act })
+    .catch((error: unknown) => {
+      if (!(error instanceof PageGone)) throw error;
+      return null;
+    });
+  check(grip);
+  // It cannot be acted on: the act itself says why.
+  if (!answer?.ok || !answer.at) return;
+  pointTo(hold, answer.at);
+  if (watching(host, tab)?.still === false) await sleep(GLIDE_MS);
+}
+
 function actOn(
   hold: Hold,
   { do: act, ref, text = "" }: BrowserToolInputs["browser.act"],
 ): Promise<BrowserToolResult> {
   return using(hold, async (grip) => {
     const { look: before } = await read(grip, { op: "look" });
+    if (ref)
+      await glide(
+        grip,
+        ref,
+        act === "press" ? "press" : act === "scroll" ? "scroll-to" : "other",
+      );
+    else pointTo(hold, null);
     const origin = await allowed(grip);
     const answer = await hold.page
       .ask(
@@ -638,6 +699,7 @@ function actOn(
     const shown = (note: string, words?: string) =>
       words ? `${note}\n${said([words])}` : note;
     if (!answer.ok) refuse(shown(answer.error, answer.said));
+    if (answer.at) pointTo(hold, answer.at, act === "press");
     await settle(grip);
     const { look } = await read(grip, { op: "look" });
     if (!look) refuse("The page could not be read.");
@@ -649,6 +711,26 @@ function actOn(
       ].join("\n"),
     };
   });
+}
+
+/** A chat's name as its tab shows it; one not named yet is "A chat". */
+const shownTitle = (title: string): string => plainLine(title, 80) || "A chat";
+
+/**
+ * Have the tabs in use say what their chats are called now: a new chat often
+ * has no name yet when it opens its page.
+ */
+export async function nameBrowserChats(
+  titleOf: (project: string, conversation: string) => Promise<string | null>,
+): Promise<void> {
+  for (const [conversation, hold] of [...holds]) {
+    const title = await titleOf(hold.caller.project, conversation);
+    if (!title || holds.get(conversation) !== hold) continue;
+    const shown = shownTitle(title);
+    if (shown === hold.caller.title) continue;
+    hold.caller = { ...hold.caller, title: shown };
+    tell(hold);
+  }
 }
 
 /**
@@ -669,8 +751,10 @@ export function browserCall(
   };
   const run = async (): Promise<BrowserToolResult> => {
     live();
-    const named = { ...caller, title: plainLine(caller.title, 80) || "A chat" };
     const hold = holds.get(conversation);
+    // Its name moves with `nameBrowserChats` alone, never back and forth.
+    const title = hold?.caller.title ?? shownTitle(caller.title);
+    const named = { ...caller, title };
     if (hold) hold.caller = named;
     if (action === "browser.open")
       return open(named, input as BrowserToolInputs["browser.open"], live);
