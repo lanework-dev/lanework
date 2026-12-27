@@ -110,6 +110,7 @@ const GLASS_STOP =
   "text-destructive-foreground flex size-8 items-center justify-center rounded-xl border border-[color-mix(in_oklch,var(--destructive),black_18%)] bg-[linear-gradient(180deg,color-mix(in_oklch,var(--destructive),white_24%),var(--destructive)_70%)] shadow-[inset_0_1px_0_rgb(255_255_255/0.38),inset_0_-1px_0_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.14),0_4px_10px_-4px_color-mix(in_oklch,var(--destructive),transparent_45%)] transition-[filter] duration-150 hover:brightness-[1.06] active:brightness-95";
 
 export interface ComposerHandle {
+  focus: () => void;
   /** Put `text` in the composer and focus it. */
   insert: (text: string) => void;
   /**
@@ -118,6 +119,8 @@ export interface ComposerHandle {
    * the composer, sent as `> ` quotes ahead of what is typed.
    */
   quote: (text: string, kind: Quote["kind"]) => void;
+  /** Attach a picked element's picture with its hints, and focus it. */
+  pick: (picture: File, hints: PickHints) => void;
   /** Put a queued message back in the composer to be edited. */
   restore: (taken: Unqueued) => void;
 }
@@ -1137,6 +1140,11 @@ export const Composer = forwardRef<
       caret.current = next.length;
       setText(next);
     },
+    pick: (picture, hints) => {
+      field.current?.focus();
+      void addFiles([picture], true, undefined, hints);
+    },
+    focus: () => field.current?.focus(),
     restore: (taken) => {
       // A queued `/orchestrate` comes back as it was typed, never as the
       // planning prompt it became (FE-91/U1); sending it again plans anew. A

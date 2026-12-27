@@ -1,0 +1,114 @@
+// The web pages of the side panel's Browser tabs (FE-286), as main reports
+// them. The tabs themselves are in `side-pane.ts`; the pages are main's.
+import { create } from "zustand";
+import { type BrowserPage, isPageUrl } from "#/../shared/browser";
+import { findDesktopSurface } from "#/server/desktop";
+import { mainComposer } from "./composer-handoff";
+import { notify } from "./notify";
+import { browserTabs, useSidePane } from "./side-pane";
+
+interface BrowserState {
+  /** By tab key; none for a tab that never had a page. */
+  pages: Record<string, BrowserPage | undefined>;
+  /** The tab whose place is on screen: its page is drawn over it. */
+  shown: string | null;
+  /** The tab whose page Pick waits on. */
+  picking: string | null;
+  /** The tab whose new page takes the keys: its address was just typed. */
+  focusing: string | null;
+  /** Moves when the profile was cleared: every page is made again. */
+  epoch: number;
+}
+
+export const useBrowser = create<BrowserState>(() => ({
+  pages: {},
+  shown: null,
+  picking: null,
+  focusing: null,
+  epoch: 0,
+}));
+
+/** The host of `url`, as it really is (punycode), or null. */
+export function pageHost(url: string | null | undefined): string | null {
+  return url && isPageUrl(url) ? new URL(url).host : null;
+}
+
+export function setPage(tab: string, page: BrowserPage): void {
+  // A late report must not bring back a closed tab's page.
+  if (!browserTabs(useSidePane.getState()).some(({ key }) => key === tab))
+    return;
+  useBrowser.setState(({ pages }) => ({ pages: { ...pages, [tab]: page } }));
+}
+
+/** Go to `url` in `tab`, which makes its page when it has none yet. */
+export function navigateTab(tab: string, url: string): void {
+  useBrowser.setState({ focusing: tab });
+  if (!useBrowser.getState().pages[tab]) {
+    useSidePane.getState().setBrowserUrl(tab, url);
+    return;
+  }
+  void findDesktopSurface("browser")
+    ?.navigate(tab, url)
+    .catch(() => {});
+}
+
+/** Close a Browser tab: its page ends, and the chat beside it has the keys. */
+export function closePage(tab: string): void {
+  useSidePane.getState().closeTab(tab);
+  mainComposer()?.focus();
+}
+
+/** Show a port of this project: in the tab that has it, else in a new one. */
+export function openPort(port: number): void {
+  const pane = useSidePane.getState();
+  if (!pane.slug) return;
+  const { pages } = useBrowser.getState();
+  const origin = `http://localhost:${port}`;
+  const open = pane.tabs.find(
+    (tab) =>
+      tab.kind === "browser" &&
+      (pages[tab.key]?.url ?? tab.url ?? "").startsWith(`${origin}/`),
+  );
+  if (open) pane.selectTab(open.key);
+  else pane.openBrowser(pane.slug, `${origin}/`);
+}
+
+/** Pick an element of `tab`'s page into the chat beside it. */
+export async function pickInto(tab: string): Promise<void> {
+  const surface = findDesktopSurface("browser");
+  if (!surface) return;
+  if (useBrowser.getState().picking === tab) return surface.cancelPick(tab);
+  if (!mainComposer()) {
+    notify("warning", "Open a chat beside the page first", { project: null });
+    return;
+  }
+  // The page takes the keys too, so Esc reaches it.
+  useBrowser.setState({ picking: tab, focusing: tab });
+  try {
+    const picked = await surface.pick(tab);
+    if (!picked) return;
+    const picture = new File([new Uint8Array(picked.png)], "element.png", {
+      type: "image/png",
+    });
+    // The chat may have closed while the pointer was over the page.
+    mainComposer()?.pick(picture, picked.hints);
+  } catch (error) {
+    console.error("Pick could not read the page", error);
+    notify("error", "Could not pick that element", { project: null });
+  } finally {
+    useBrowser.setState(({ picking }) =>
+      picking === tab ? { picking: null } : {},
+    );
+  }
+}
+
+/** The profile was cleared and its pages closed: each tab opens its own again. */
+export function reopenPages(): void {
+  const { pages, epoch } = useBrowser.getState();
+  const pane = useSidePane.getState();
+  for (const tab of browserTabs(pane)) {
+    const url = pages[tab.key]?.url;
+    if (isPageUrl(url)) pane.setBrowserUrl(tab.key, url);
+  }
+  useBrowser.setState({ pages: {}, picking: null, epoch: epoch + 1 });
+}

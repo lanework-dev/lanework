@@ -236,7 +236,10 @@ test("lines are picked, commented on, edited and removed by keyboard", async () 
     await expect(note(page, "Lines 2–3")).toContainText("both of them");
 
     // A click on a line number hands the keyboard to the lines too.
-    await pane(page).locator('[data-column-number="6"]').click();
+    // NOTE: Its left half: the comment button stands on the right one.
+    await pane(page)
+      .locator('[data-column-number="6"]')
+      .click({ position: { x: 8, y: 10 } });
     await expect(pane(page)).toContainText("values.ts, line 6 added");
     await page.keyboard.press("Shift+ArrowDown");
     await page.keyboard.press("Enter");

@@ -174,6 +174,7 @@ import { setAntigravityModelSource } from "../harness/antigravity-ipc";
 import { assertHarnessEnabled, isHarnessEnabled } from "../harness/enabled";
 import { belowMinimumNow } from "../harness/minimums";
 import { broadcast, handle, hearInMain, sendTo, windowContents } from "../ipc";
+import { openLink } from "../links/open";
 import { latestPerWindow } from "../lwk-search";
 import { setLwkMode } from "../lwk-serve";
 import {
@@ -6902,7 +6903,7 @@ export function registerConversation(
   handle(conversationChannels.openLink, devUrl, async (args): Promise<void> => {
     if (args.length !== 1 || !isOpenableUrl(args[0]))
       throw new Error("An http(s) link is required");
-    await shell.openExternal(args[0]);
+    await openLink(args[0]);
   });
 
   handle(

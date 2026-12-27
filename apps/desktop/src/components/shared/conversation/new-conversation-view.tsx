@@ -46,7 +46,11 @@ import {
 } from "#/lib/orchestration-prompt";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useBoard } from "#/stores/board";
-import { ASSISTANT_HANDOFF, useHandoffInto } from "#/stores/composer-handoff";
+import {
+  ASSISTANT_HANDOFF,
+  useHandoffInto,
+  useMainComposer,
+} from "#/stores/composer-handoff";
 import { withLiveContext } from "#/stores/conductor-context";
 import { newChatHandoff } from "#/stores/diff-comments";
 import { useHarness, useHarnessWatch } from "#/stores/harness";
@@ -96,6 +100,7 @@ export function NewConversationPage({
 }) {
   const project = useProjectKey(slug);
   const composer = useRef<ComposerHandle>(null);
+  useMainComposer(composer, !embedded);
   // A conductor picked under "Hand it to" (FE-98/D3a): this page becomes its
   // own, the draft kept. The settings before it, to go back to on unpick.
   const [handTo, setHandTo] = useState<TeamLead | null>(null);

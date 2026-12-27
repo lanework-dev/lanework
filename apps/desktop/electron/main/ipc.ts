@@ -33,6 +33,8 @@ export function assertTrustedSender(
   if (!frame) return false;
   if (
     frame !== event.sender.mainFrame ||
+    // FE-286: a page of the Browser tab, whose window IS one of ours.
+    event.sender.getType() === "webview" ||
     !BrowserWindow.fromWebContents(event.sender) ||
     !isTrustedUrl(frame.url, devUrl)
   )

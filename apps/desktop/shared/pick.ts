@@ -14,7 +14,7 @@
 
 /** What is known of a picked element. Every one is plain text. */
 export interface PickHints {
-  /** `apps/desktop/src/…/file.tsx:42`, relative to the repository. */
+  /** `apps/desktop/src/…/file.tsx:42`, relative to its repository. */
   source?: string;
   /** Its `data-slot`: the registry component it is. */
   slot?: string;
@@ -23,8 +23,14 @@ export interface PickHints {
   /** Its own text, not its children's. */
   text?: string;
   classes?: string;
-  /** The page it was on. */
+  /** The page of Lanework it was on. */
   route?: string;
+  /** On a web page (FE-286): its address, without query and hash. */
+  page?: string;
+  /** On a web page: its tag's name. */
+  tag?: string;
+  /** On a web page: a CSS selector that finds it. */
+  selector?: string;
 }
 
 export type PickHint = keyof PickHints;
@@ -41,6 +47,9 @@ export const PICK_HINTS: readonly {
   { key: "text", name: "Text", max: 200 },
   { key: "classes", name: "Classes", max: 400 },
   { key: "route", name: "Route", max: 200 },
+  { key: "page", name: "Page", max: 300 },
+  { key: "tag", name: "Tag", max: 40 },
+  { key: "selector", name: "Selector", max: 300 },
 ];
 
 /** A rectangle of the page in CSS pixels, as `getBoundingClientRect` gives. */
@@ -64,13 +73,13 @@ export interface DesktopPickApi {
 }
 
 /** A stamp's shape: a relative path that never climbs, and a line. */
-const SOURCE = /^(?!\/)(?!.*\.\.\/)[^\s:\\]+\.tsx:\d{1,6}$/;
+const SOURCE = /^(?!\/)(?!.*\.\.\/)[^\s:\\]+\.[a-z]{1,8}:\d{1,6}$/;
 
 /**
  * One line of plain text, at most `max` characters: control and invisible
  * formatting characters (a bidi override, a zero-width one) become spaces.
  */
-function plain(value: string, max: number): string {
+export function plainLine(value: string, max: number): string {
   // Cut before the regex too: `value` may be of any length.
   const line = value
     .slice(0, max * 4)
@@ -98,7 +107,7 @@ export function parsePickHints(value: unknown): PickHints | null {
       ? (value as Record<string, unknown>)[key]
       : undefined;
     if (typeof raw !== "string") continue;
-    const text = plain(raw, max);
+    const text = plainLine(raw, max);
     if (text && (key !== "source" || SOURCE.test(text))) hints[key] = text;
   }
   return Object.keys(hints).length ? hints : null;

@@ -7,6 +7,7 @@ import {
   CommandLineIcon,
   DashboardSpeed02Icon,
   DashboardSquare02Icon,
+  Globe02Icon,
   HardDriveIcon,
   InformationCircleIcon,
   JusticeScale01Icon,
@@ -71,6 +72,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: Sun01Icon,
         keywords:
           "theme dark light system colour color mode font accent brand primary",
+      },
+      {
+        to: "/settings/browser",
+        label: "Browser",
+        icon: Globe02Icon,
+        keywords:
+          "browser open links link web default safari chrome brave edge firefox arc lanework clear browsing data cookies",
       },
       {
         to: "/settings/dictation",

@@ -39,6 +39,7 @@ import {
   broadcastChannels,
   type DesktopBroadcastApi,
 } from "../../shared/broadcast";
+import { browserChannels, type DesktopBrowserApi } from "../../shared/browser";
 import { type ChainEvent, chainChannels } from "../../shared/conductor-chains";
 import {
   conductorChannels,
@@ -92,6 +93,7 @@ import {
   type InstructionChange,
   instructionChannels,
 } from "../../shared/instructions";
+import { type DesktopLinksApi, linkChannels } from "../../shared/links";
 import {
   type DesktopMemoryApi,
   type MemoryChange,
@@ -1671,6 +1673,41 @@ const broadcast: DesktopBroadcastApi = {
     ),
 };
 
+const links: DesktopLinksApi = {
+  get: () => ipcRenderer.invoke(linkChannels.get),
+  set: (target) => ipcRenderer.invoke(linkChannels.set, target),
+  openOutside: (url) => ipcRenderer.invoke(linkChannels.openOutside, url),
+  onFellBack: (listener) => subscribe(linkChannels.fellBack, listener),
+};
+
+/** The Browser tabs (FE-286): main owns the pages, and these name a tab. */
+const browser: DesktopBrowserApi = {
+  attach: (page) => ipcRenderer.invoke(browserChannels.attach, page),
+  navigate: (tab, url) =>
+    ipcRenderer.invoke(browserChannels.navigate, tab, url),
+  act: (tab, action) => ipcRenderer.invoke(browserChannels.act, tab, action),
+  pick: (tab) => ipcRenderer.invoke(browserChannels.pick, tab),
+  cancelPick: (tab) => ipcRenderer.invoke(browserChannels.cancelPick, tab),
+  clear: () => ipcRenderer.invoke(browserChannels.clear),
+  setProject: (slug) => ipcRenderer.invoke(browserChannels.setProject, slug),
+  onPage: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.page, (args) =>
+      listener(...args),
+    ),
+  onOpenTab: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.openTab, (args) =>
+      listener(...args),
+    ),
+  onKey: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.key, (args) =>
+      listener(...args),
+    ),
+  onPressed: (listener) => subscribe(browserChannels.pressed, () => listener()),
+  onDownloadRefused: (listener) =>
+    subscribe(browserChannels.downloadRefused, () => listener()),
+  onCleared: (listener) => subscribe(browserChannels.cleared, () => listener()),
+};
+
 /** Pick (FE-280): main refuses it in a release. */
 const pick: DesktopPickApi = {
   copy: (rect, hints) => ipcRenderer.invoke(pickChannels.copy, rect, hints),
@@ -1722,6 +1759,8 @@ const desktop: DesktopApi = {
   autonomy,
   assistant,
   broadcast,
+  browser,
+  links,
   pick,
 };
 contextBridge.exposeInMainWorld("desktop", desktop);

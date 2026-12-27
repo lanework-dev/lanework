@@ -81,10 +81,22 @@ export type SidePaneItem =
       line?: number;
       seq: number;
       title?: string;
+    }
+  | {
+      /**
+       * A web page (FE-286). `url` is what it opens with, null until there is
+       * one; where the page is now is in `stores/browser.ts`.
+       */
+      kind: "browser";
+      slug: string;
+      id: string;
+      url: string | null;
+      title?: string;
     };
 
 export type SidePaneTab = SidePaneItem & { key: string };
 export type SidePaneFileTab = Extract<SidePaneTab, { kind: "file" }>;
+export type SidePaneBrowserTab = Extract<SidePaneTab, { kind: "browser" }>;
 
 export function subagentTabKey(
   slug: string,
@@ -136,6 +148,10 @@ export function sessionFileTabKey(
   path: string,
 ): string {
   return `session-file:${slug}:${conversation}:${path}`;
+}
+
+export function browserTabKey(slug: string, id: string): string {
+  return `browser:${slug}:${id}`;
 }
 
 function fileName(path: string): string {
@@ -220,11 +236,53 @@ interface SidePaneState {
   ) => void;
   /** Shows a sender's messages; its next row takes the same tab over. */
   openReports: (slug: string, conductor: string, turns: PeerTurn[]) => void;
+  /** Shows a web page in a new tab; an empty one with no `url`. */
+  openBrowser: (slug: string, url: string | null, replaceKey?: string) => void;
+  /** Opens a Browser tab with another page the next time it has none. */
+  setBrowserUrl: (key: string, url: string) => void;
   selectTab: (key: string) => void;
   /** Puts a tab at `to` in the strip; past either end, nothing moves. */
   moveTab: (key: string, to: number) => void;
   closeTab: (key: string) => void;
   closeAll: () => void;
+}
+
+/** `tab` opened in `slug`'s panel, which need not be the one on screen. */
+function openIn(
+  state: SidePaneState,
+  slug: string,
+  tab: SidePaneTab,
+  replaceKey?: string,
+): Partial<SidePaneState> {
+  if (state.slug !== null && state.slug !== slug)
+    return {
+      byProject: {
+        ...state.byProject,
+        [slug]: {
+          open: true,
+          tabs: upsertTab(state.byProject[slug]?.tabs ?? [], tab, replaceKey),
+          activeId: tab.key,
+        },
+      },
+    };
+  return {
+    open: true,
+    tabs: upsertTab(state.tabs, tab, replaceKey),
+    activeId: tab.key,
+  };
+}
+
+/** Every Browser tab, of every project: their pages stay open (FE-286). */
+export function browserTabs(
+  state: Pick<SidePaneState, "slug" | "tabs" | "byProject">,
+): SidePaneBrowserTab[] {
+  return [
+    ...state.tabs,
+    // The snapshot of the project on screen is older than `tabs`.
+    ...Object.entries(state.byProject).flatMap(([slug, saved]) =>
+      slug === state.slug ? [] : (saved?.tabs ?? []),
+    ),
+  ].filter((tab) => tab.kind === "browser");
 }
 
 export const useSidePane = create<SidePaneState>((set) => ({
@@ -423,28 +481,7 @@ export const useSidePane = create<SidePaneState>((set) => ({
         title: "Terminal",
         key,
       };
-      if (state.slug !== null && state.slug !== slug) {
-        const saved = state.byProject[slug] ?? {
-          open: false,
-          tabs: [],
-          activeId: null,
-        };
-        return {
-          byProject: {
-            ...state.byProject,
-            [slug]: {
-              open: true,
-              tabs: upsertTab(saved.tabs, nextTab, replaceKey),
-              activeId: key,
-            },
-          },
-        };
-      }
-      return {
-        open: true,
-        tabs: upsertTab(state.tabs, nextTab, replaceKey),
-        activeId: key,
-      };
+      return openIn(state, slug, nextTab, replaceKey);
     }),
   openFiles: (slug, replaceKey) =>
     set((state) => {
@@ -522,6 +559,33 @@ export const useSidePane = create<SidePaneState>((set) => ({
         ? state.tabs.map((item) => (item.key === key ? tab : item))
         : [...state.tabs, tab];
       return { open: true, tabs, activeId: key };
+    }),
+  openBrowser: (slug, url, replaceKey) =>
+    set((state) => {
+      const id = crypto.randomUUID();
+      const key = browserTabKey(slug, id);
+      return openIn(
+        state,
+        slug,
+        { kind: "browser", slug, id, url, key },
+        replaceKey,
+      );
+    }),
+  setBrowserUrl: (key, url) =>
+    set((state) => {
+      const change = (tabs: SidePaneTab[]) =>
+        tabs.map((tab) =>
+          tab.key === key && tab.kind === "browser" ? { ...tab, url } : tab,
+        );
+      return {
+        tabs: change(state.tabs),
+        byProject: Object.fromEntries(
+          Object.entries(state.byProject).map(([slug, saved]) => [
+            slug,
+            saved && { ...saved, tabs: change(saved.tabs) },
+          ]),
+        ),
+      };
     }),
   selectTab: (key) =>
     set((state) =>

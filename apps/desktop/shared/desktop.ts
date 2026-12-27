@@ -4,6 +4,7 @@ import type { DesktopAssistantApi } from "./assistant";
 import type { DesktopAuthApi, DesktopLaneworkMcpApi } from "./auth";
 import type { DesktopAutonomyApi } from "./autonomy";
 import type { DesktopBroadcastApi } from "./broadcast";
+import type { DesktopBrowserApi } from "./browser";
 import type { DesktopConductorsApi } from "./conductor-sessions";
 import type { DesktopConnectorsApi } from "./connectors";
 import type { DesktopConversationApi } from "./conversation";
@@ -13,6 +14,7 @@ import type { DesktopGitApi, DesktopShipApi } from "./git";
 import type { DesktopHandoffApi } from "./handoff";
 import type { DesktopHarnessApi } from "./harness";
 import type { DesktopInstructionsApi } from "./instructions";
+import type { DesktopLinksApi } from "./links";
 import type { DesktopMemoryApi } from "./memory";
 import type { DesktopMetricsApi } from "./metrics";
 import type { DesktopMobileApi } from "./mobile-settings";
@@ -212,6 +214,10 @@ export interface DesktopApi {
   permissionPreview: DesktopPermissionPreviewApi;
   /** FE-247: Broadcast mode (render-time masking of sensitive info). */
   broadcast: DesktopBroadcastApi;
+  /** The web pages of the side panel's Browser tabs (FE-286). */
+  browser: DesktopBrowserApi;
+  /** Settings → Browser: where links open (FE-285). */
+  links: DesktopLinksApi;
   /** Copy an element of the window, in dev and the Preview only (FE-280). */
   pick: DesktopPickApi;
   /** The MCP servers each agent reaches, per conductor (FE-166). */

@@ -55,6 +55,13 @@ test("hints from outside are capped, one line each, and only the known ones", ()
   expect(hints?.text).toHaveLength(200);
   expect(parsePickHints({ source: "../../secret.tsx:1" })).toBeNull();
   expect(parsePickHints(null)).toBeNull();
+  // A web page's own source may be of any kind, but never outside its folder.
+  expect(parsePickHints({ source: "src/App.vue:12", tag: "div" })).toEqual({
+    source: "src/App.vue:12",
+    tag: "div",
+  });
+  for (const source of ["/Users/me/App.vue:1", "../x.vue:1", "https://a.b:1"])
+    expect(parsePickHints({ source })).toBeNull();
 });
 
 test("a message carries the hints in a fence, with no file mention in them", () => {

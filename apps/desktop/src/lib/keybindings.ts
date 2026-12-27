@@ -217,6 +217,30 @@ export const KEYBINDINGS: Keybinding[] = [
     when: "Side panel tab focused",
     where: "side-pane.tab.tsx",
   },
+  {
+    command: "Browser: Address Bar",
+    keys: ["⌘L"],
+    when: "Page focused",
+    where: "electron/main/browser/guests.ts",
+  },
+  {
+    command: "Browser: Reload Page",
+    keys: ["⌘R"],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
+  {
+    command: "Browser: Back",
+    keys: ["⌘["],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
+  {
+    command: "Browser: Forward",
+    keys: ["⌘]"],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
 
   {
     command: "Terminal: Open Terminal in Side Panel",

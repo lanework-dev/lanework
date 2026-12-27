@@ -3,6 +3,7 @@
 // Assistant, and its composer takes it once it is on screen.
 import { type RefObject, useEffect } from "react";
 import { create } from "zustand";
+import type { PickHints } from "#/../shared/pick";
 
 /** For the project's Assistant, whichever conductor id it has. */
 export const ASSISTANT_HANDOFF = "@assistant";
@@ -58,4 +59,31 @@ export function useHandoffInto(
     land();
     return () => cancelAnimationFrame(frame);
   }, [waiting, lead, composer]);
+}
+
+/** What the side panel may do to the chat beside it (FE-286). */
+interface MainComposer {
+  focus: () => void;
+  pick: (picture: File, hints: PickHints) => void;
+}
+
+let main: RefObject<MainComposer | null> | null = null;
+
+/** The composer of the chat on the page; null when it has none. */
+export function mainComposer(): MainComposer | null {
+  return main?.current ?? null;
+}
+
+/** Offers `composer` as {@link mainComposer}, unless its chat is in the panel. */
+export function useMainComposer(
+  composer: RefObject<MainComposer | null>,
+  onPage: boolean,
+) {
+  useEffect(() => {
+    if (!onPage) return;
+    main = composer;
+    return () => {
+      if (main === composer) main = null;
+    };
+  }, [composer, onPage]);
 }

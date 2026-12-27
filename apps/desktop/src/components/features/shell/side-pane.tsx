@@ -15,6 +15,7 @@ import {
   ComputerTerminal01Icon,
   Folder02Icon,
   GitCommitIcon,
+  Globe02Icon,
   Robot02Icon,
   SidebarRight01Icon,
 } from "@hugeicons/core-free-icons";
@@ -24,6 +25,7 @@ import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamLead } from "#/../shared/orchestration";
 import type { AgentSession, TerminalSession } from "#/../shared/terminal";
+import { BrowserTab } from "#/components/features/browser/browser-tab";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
 import { SubagentView } from "#/components/shared/agents/embedded-subagent";
 import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
@@ -44,6 +46,7 @@ import {
 } from "#/components/ui/tooltip";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { useAgentSessions } from "#/stores/agent-sessions";
+import { pageHost, useBrowser } from "#/stores/browser";
 import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { useTerminal } from "#/stores/terminal";
 import { shiftFor } from "./project-reorder-list.order";
@@ -66,6 +69,8 @@ function tabIcon(kind: SidePaneTab["kind"]) {
       return GitCommitIcon;
     case "terminal":
       return ComputerTerminal01Icon;
+    case "browser":
+      return Globe02Icon;
     case "files":
     case "file":
     case "session-file":
@@ -91,6 +96,7 @@ function resolveTabTitle(
   if (tab.kind === "launcher") return tab.title || "New tab";
   if (tab.kind === "reports") return tab.conductor;
   if (tab.kind === "changes") return tab.title || "Changes";
+  if (tab.kind === "browser") return "New page";
   if (tab.kind === "terminal") {
     const found = terminals?.find((entry) => entry.id === tab.sessionId)?.shell;
     return found || tab.title || "Terminal";
@@ -163,6 +169,8 @@ function SidePaneTabs({
     project ? state.byProject[project] : undefined,
   );
 
+  const pages = useBrowser((state) => state.pages);
+
   // A tab opened from the chat may land past the strip's edge.
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -231,15 +239,17 @@ function SidePaneTabs({
         >
           {tabs.map((tab, index) => {
             const { title, lead } = nameOf(tab);
+            const page = tab.kind === "browser" ? pages[tab.key] : undefined;
             const isFile = tab.kind === "file" || tab.kind === "session-file";
             return (
               <SidePaneTabChip
                 key={tab.key}
                 id={tab.key}
                 title={title}
-                hint={isFile ? tab.path : title}
+                // A page names itself, so the tooltip says whose it is.
+                hint={isFile ? tab.path : page ? pageHost(page.url) : title}
                 icon={
-                  isTabWorking(tab, sessions) ? (
+                  isTabWorking(tab, sessions) || page?.loading ? (
                     <OrbitSpinner className="text-foreground size-3.5" />
                   ) : isFile ? (
                     <FileTypeIcon path={tab.path} className="size-3.5" />
@@ -316,7 +326,13 @@ function SidePaneContent({
     project,
     tabs.some((tab) => conductorIdOf(tab, sessions) !== null),
   );
+  const pages = useBrowser((state) => state.pages);
   const nameOf = (tab: SidePaneTab): TabName => {
+    if (tab.kind === "browser") {
+      const page = pages[tab.key];
+      const host = pageHost(page?.url ?? tab.url);
+      return { title: page?.title || host || "New page", lead: null };
+    }
     // The rail's list says whose chat it is: until then, no name is sure.
     if (tab.kind === "conversation" && !sessions)
       return { title: null, lead: null };
@@ -420,6 +436,9 @@ function SidePaneContent({
             line={activeTab.line}
           />
         )}
+        {activeTab.kind === "browser" && (
+          <BrowserTab key={activeTab.key} tab={activeTab} />
+        )}
         {activeTab.kind === "terminal" && project && (
           <TerminalPanel
             key={activeTab.key}
@@ -481,6 +500,7 @@ function SidePaneLauncherBody({
   const openSideChat = useSidePane((state) => state.openSideChat);
   const openChanges = useSidePane((state) => state.openChanges);
   const openFiles = useSidePane((state) => state.openFiles);
+  const openBrowser = useSidePane((state) => state.openBrowser);
   const project = useProjectKey(slug);
 
   const tiles = [
@@ -515,6 +535,13 @@ function SidePaneLauncherBody({
       description: "Browse and edit files in this project.",
       icon: Folder02Icon,
       onClick: () => openFiles(slug, replaceKey),
+    },
+    {
+      id: "browser",
+      label: "Browser",
+      description: "Look at a web page or this project’s dev server.",
+      icon: Globe02Icon,
+      onClick: () => openBrowser(slug, null, replaceKey),
     },
   ];
 

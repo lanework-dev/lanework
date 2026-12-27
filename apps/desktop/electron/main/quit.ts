@@ -20,7 +20,7 @@ import { trace } from "./startup-trace";
  * 5. What serves other processes: the mobile gateway (its sockets close
  *    first), the control server, the kit socket, lwk.
  * 6. Files and storage, last, once nothing above writes: preview folders,
- *    then the app database.
+ *    the Browser tab's cookies, then the app database.
  */
 export const QUIT_ORDER = [
   "menu-bar",
@@ -40,6 +40,7 @@ export const QUIT_ORDER = [
   "kit-socket",
   "lwk-serve",
   "worktree-previews",
+  "browser",
   "app-db",
 ] as const;
 

@@ -158,7 +158,11 @@ import { quoteBlock, quoteOf } from "#/lib/quote";
 import { flash, quotedElement, quotedTurn } from "#/lib/quote-target";
 import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
-import { ASSISTANT_HANDOFF, useHandoffInto } from "#/stores/composer-handoff";
+import {
+  ASSISTANT_HANDOFF,
+  useHandoffInto,
+  useMainComposer,
+} from "#/stores/composer-handoff";
 import {
   assistantProfile,
   conductorConnectors,
@@ -467,6 +471,7 @@ function ConversationPage({
   const sidePaneTabs = useSidePane((state) => state.tabs.length);
   const toggleSidePane = useSidePane((state) => state.togglePane);
   const composer = useRef<ComposerHandle>(null);
+  useMainComposer(composer, !embedded);
 
   // Settings are the conversation's own (D9): what it last ran with here,
   // else the last used anywhere.

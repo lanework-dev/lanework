@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { projectKeyOf } from "#/lib/project-key";
 import { useBoard } from "#/stores/board";
+import { closePage } from "#/stores/browser";
 import { useFiles } from "#/stores/files";
 import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { useTerminal } from "#/stores/terminal";
@@ -13,6 +14,7 @@ export function closeSidePaneTab(tab: SidePaneTab) {
     const project = projectKeyOf(useBoard.getState().projects, tab.slug);
     if (project) void useTerminal.getState().close(project, tab.sessionId);
   }
+  if (tab.kind === "browser") return closePage(tab.key);
   useSidePane.getState().closeTab(tab.key);
 }
 

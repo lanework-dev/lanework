@@ -1,12 +1,5 @@
 import { join } from "node:path";
-import {
-  app,
-  BrowserWindow,
-  nativeTheme,
-  protocol,
-  session,
-  shell,
-} from "electron";
+import { app, BrowserWindow, nativeTheme, protocol, session } from "electron";
 import { PROFILE_MAX } from "../../shared/assistant-profile";
 import {
   type ConductorStopRun,
@@ -54,6 +47,9 @@ import {
 import { registerAuth } from "./auth";
 import { registerAutonomy } from "./autonomy";
 import { registerBroadcast } from "./broadcast";
+import { registerBrowser } from "./browser";
+import { guardGuests } from "./browser/guests";
+import { flushProfile } from "./browser/profile";
 import {
   APP_CHANNEL,
   APP_DISPLAY_NAME,
@@ -90,6 +86,8 @@ import {
   realRoots,
   startKitSocket,
 } from "./kit-socket";
+import { registerLinks } from "./links";
+import { openLink } from "./links/open";
 import { lwkServe, shutdownLwkServe } from "./lwk-serve";
 import { registerMemory } from "./memory";
 import { installMenu } from "./menu";
@@ -603,12 +601,14 @@ function createWindow() {
       sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
-      webviewTag: false,
+      // FE-286: the Browser tab's pages. `guardGuests` decides every one.
+      webviewTag: true,
     },
   });
+  guardGuests(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    // Open GitHub, and a project's dev server on this machine, in the OS
-    // browser. Every Electron popup is denied.
+    // Open GitHub, and a project's dev server on this machine, in the
+    // browser the user chose. Every Electron popup is denied.
     let external = false;
     try {
       const destination = new URL(url);
@@ -616,7 +616,9 @@ function createWindow() {
         !destination.username &&
         !destination.password &&
         ((destination.protocol === "https:" &&
-          destination.hostname === "github.com" &&
+          // `cli.github.com`: where to get `gh`, on the connect screen.
+          (destination.hostname === "github.com" ||
+            destination.hostname === "cli.github.com") &&
           !destination.port) ||
           (destination.protocol === "http:" &&
             destination.hostname === "localhost" &&
@@ -625,7 +627,7 @@ function createWindow() {
       // A malformed destination stays denied.
     }
     if (external) {
-      void shell.openExternal(url).catch((error: unknown) => {
+      void openLink(url).catch((error: unknown) => {
         console.error("Unable to open link", error);
       });
     }
@@ -854,6 +856,10 @@ app
     registerMobile(devUrl);
     registerStorage(devUrl);
     registerBroadcast(devUrl);
+    // FE-285: which browser links open in.
+    registerLinks(devUrl);
+    // FE-286: the web pages of the side panel's Browser tabs.
+    registerBrowser(devUrl);
     // FE-280: copies an element of the window; refused in a release.
     registerPick(devUrl);
     // INF-11: what a restart to install an update would stop.
@@ -906,6 +912,7 @@ onQuit("kit-socket", () => {
   kitSocket = null;
 });
 onQuit("lwk-serve", () => void shutdownLwkServe());
+onQuit("browser", flushProfile);
 onQuit("app-db", closeAppDb);
 // BE-23: the only will-quit listener. Modules register through `onQuit`,
 // and run in `QUIT_ORDER` (`quit.ts`).

@@ -790,6 +790,30 @@ html[data-window-inactive] .text-shimmer {
       transition: none;
     }
   }
+  /* A web page of the side panel (`BrowserPages`, FE-286). It lives at the
+     root, so nothing that moves in the panel ends it, and lies over the place
+     its tab keeps for it. White under it, as in any browser: a page that
+     names no background expects that. Under the resize handle (z-40) and
+     every menu, dialog and tooltip (z-50). */
+  .browser-slot {
+    anchor-name: --browser-slot;
+  }
+  .browser-page {
+    position: fixed;
+    position-anchor: --browser-slot;
+    top: anchor(top);
+    left: anchor(left);
+    z-index: 1;
+    width: anchor-size(width);
+    height: anchor-size(height);
+    background: white;
+    /* The content card's own corner. */
+    border-bottom-right-radius: calc(var(--radius) - 1px);
+  }
+  /* Kept, not drawn: `display: none` stops its frames and its timers slow. */
+  .browser-page-away {
+    display: none;
+  }
   /* The window's title bar (`WindowTitlebarHost`): one row across the whole
      window whatever the rail is doing. The window controls, back, forward
      and the sidebar button sit on its left; the open page's header
