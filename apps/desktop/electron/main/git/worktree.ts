@@ -21,6 +21,7 @@ import {
   type CommitHistory,
   type CommitMode,
   type CommitSummary,
+  type FileCommitSummary,
   type FileListing,
   type FileSide,
   type FileView,
@@ -41,6 +42,8 @@ import {
   type WorktreeState,
 } from "../../../shared/worktree";
 import { inPool } from "../in-pool";
+import { followFile } from "./file-history";
+import { githubRepo, listRemotes } from "./remote";
 import {
   GitMissingError,
   type GitProgress,
@@ -533,7 +536,7 @@ async function headCommit(top: string, head: boolean) {
 
 export async function status(top: string): Promise<WorktreeState> {
   const { branch, entries, head } = await readEntries(top);
-  const [numstat, last, names] = await Promise.all([
+  const [numstat, last, remoteList] = await Promise.all([
     entries.some((entry) => entry.status !== "untracked")
       ? out(top, [
           "diff",
@@ -545,8 +548,9 @@ export async function status(top: string): Promise<WorktreeState> {
         ]).then(parseNumstat)
       : Promise.resolve(new Map()),
     headCommit(top, head),
-    remotes(top),
+    listRemotes(top),
   ]);
+  const names = remoteList.map(({ name }) => name);
   const ahead = head ? await unpushedCount(top, names) : 0;
 
   // The first untracked files are read for their line counts, a few at a
@@ -585,6 +589,7 @@ export async function status(top: string): Promise<WorktreeState> {
     files,
     head: last,
     remotes: names,
+    github: remoteList.some(({ url }) => githubRepo(url) !== null),
     unpushed: ahead,
   };
 }
@@ -960,6 +965,37 @@ export async function log(top: string, skip: number): Promise<CommitHistory> {
   return {
     commits: commits.slice(0, HISTORY_PAGE),
     more: commits.length > HISTORY_PAGE,
+  };
+}
+
+/**
+ * The newest `limit` commits of one file on HEAD, across its renames, for
+ * View History (FE-282).
+ *
+ * NOTE: A rename that is staged and not committed is followed too: HEAD knows
+ * the file only by its old name, and "no commits" would be wrong.
+ */
+export async function fileLog(
+  top: string,
+  path: string,
+  limit: number,
+): Promise<{ commits: Omit<FileCommitSummary, "cards">[]; more: boolean }> {
+  let [found, ahead] = await Promise.all([
+    followFile(top, path, limit),
+    unpushed(top),
+  ]);
+  if (!found.commits.length) {
+    const entry = (await readEntries(top)).entries.find(
+      (file) => file.path === path,
+    );
+    if (entry?.previousPath)
+      found = await followFile(top, entry.previousPath, limit);
+  }
+  return {
+    commits: found.commits.map((commit) =>
+      ahead.has(commit.sha) ? { ...commit, unpushed: true } : commit,
+    ),
+    more: found.more,
   };
 }
 

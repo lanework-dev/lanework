@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { type HistoryFile, sameHistoryFile } from "#/lib/history-search";
 import { ipcMessage } from "#/lib/ipc-error";
 import { projectKeyOf } from "#/lib/project-key";
 import { readStored, writeStored } from "#/lib/stored";
@@ -8,9 +9,14 @@ import { type NotifyMessage, notify } from "#/stores/notify";
 import type { AgentFileMarks } from "../../shared/terminal";
 import {
   type BranchList,
+  COMMIT_CARDS_MAX,
+  type CommitCardAsk,
   type CommitChange,
   type CommitMode,
   type CommitSummary,
+  FILE_HISTORY_MAX,
+  FILE_HISTORY_PAGE,
+  type FileCommitSummary,
   refusalOf,
   SYNC_CANCELLED_MESSAGE,
   type SyncAction,
@@ -101,7 +107,14 @@ function readStyle(): DiffStyle {
  * NOTE: Per read, not one for the store. A status refresh finishing late must
  * not throw away the patch that was asked for after it.
  */
-const ticket = { status: 0, patch: 0, history: 0, commit: 0, branches: 0 };
+const ticket = {
+  status: 0,
+  patch: 0,
+  history: 0,
+  fileHistory: 0,
+  commit: 0,
+  branches: 0,
+};
 /**
  * The agent marks' own ticket.
  *
@@ -110,6 +123,27 @@ const ticket = { status: 0, patch: 0, history: 0, commit: 0, branches: 0 };
 let marksTicket = 0;
 /** The slug and key the marks were last asked by, until it moves (FE-209). */
 let marksAsked: { slug: string; key: string } | null = null;
+
+/** One file's commits (FE-282), kept apart from the whole History. */
+export interface FileHistory {
+  slug: string;
+  file: HistoryFile;
+  commits: FileCommitSummary[];
+  more: boolean;
+  /** Whether the first page has answered, so an empty list means none. */
+  read: boolean;
+  loading: boolean;
+  error: string | null;
+  /**
+   * The titles the board gave, by {@link cardKey}; null for a card that may
+   * not be the one the commit named. Absent until answered, or when the
+   * board could not be read.
+   */
+  titles: Record<string, string | null>;
+}
+
+/** A card a commit names, in {@link FileHistory.titles}. */
+export const cardKey = ({ taskId, at }: CommitCardAsk) => `${taskId}@${at}`;
 
 /** What a project's screens held when another project was opened. */
 type Snapshot = Pick<
@@ -166,6 +200,8 @@ interface WorktreeStore {
   historyRead: boolean;
   historyLoading: boolean;
   historyError: string | null;
+  /** The file History is narrowed to, or was last; null before any. */
+  fileHistory: FileHistory | null;
   commit: CommitChange | null;
   commitError: string | null;
   /**
@@ -248,7 +284,11 @@ interface WorktreeStore {
   cancelSync: () => void;
   openHistory: (slug: string) => Promise<void>;
   moreHistory: () => Promise<void>;
-  openCommit: (slug: string, sha: string) => Promise<void>;
+  /** Read one file's commits; a list already here is read again under it. */
+  openFileHistory: (slug: string, file: HistoryFile) => Promise<void>;
+  moreFileHistory: () => Promise<void>;
+  /** @param folder The linked folder whose repository has the commit. */
+  openCommit: (slug: string, sha: string, folder?: number) => Promise<void>;
   loadBranches: (slug: string) => Promise<void>;
   switchBranch: (slug: string, name: string) => Promise<boolean>;
   /**
@@ -292,6 +332,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
     ticket.status++;
     ticket.patch++;
     ticket.history++;
+    ticket.fileHistory++;
     ticket.commit++;
     marksTicket++;
     const kept = snapshots.get(slug);
@@ -306,6 +347,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
       commit: kept?.commit ?? null,
       loading: false,
       historyLoading: false,
+      fileHistory: null,
       // An action out for the project being left answers into nothing (its
       // slug check drops it), so its `busy` would never clear here.
       busy: null,
@@ -425,6 +467,77 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
     );
   }
 
+  /** History changed underneath: each list is read again on its next visit. */
+  function dropHistory() {
+    ticket.history++;
+    ticket.fileHistory++;
+    set({ history: [], historyMore: false, fileHistory: null });
+  }
+
+  /**
+   * The newest `limit` commits of the file `fileHistory` names, in place of
+   * what it holds. Their cards are asked for after, and never waited for.
+   */
+  async function readFileHistory(limit: number) {
+    const current = get().fileHistory;
+    if (!current) return;
+    const { slug, file } = current;
+    const mine = ++ticket.fileHistory;
+    // Only this read's own answer lands; `fileHistory` is not null then.
+    const land = (next: Partial<FileHistory>) => {
+      const held = get().fileHistory;
+      if (mine === ticket.fileHistory && held)
+        set({ fileHistory: { ...held, ...next } });
+    };
+    try {
+      const page = await desktopSurface("worktree").fileLog(
+        slug,
+        file.path,
+        Math.min(limit, FILE_HISTORY_MAX),
+        file.folder,
+      );
+      land({
+        commits: page.commits,
+        more: page.more && page.commits.length < FILE_HISTORY_MAX,
+        read: true,
+        loading: false,
+      });
+    } catch (error) {
+      land({
+        read: true,
+        loading: false,
+        error: ipcMessage(error, "The history could not be read."),
+      });
+      return;
+    }
+    if (mine !== ticket.fileHistory) return;
+    const { commits = [], titles = {} } = get().fileHistory ?? {};
+    const asks = new Map<string, CommitCardAsk>();
+    for (const { at, cards } of commits)
+      for (const { taskId, sure } of cards) {
+        const ask = { taskId, at };
+        if (sure && titles[cardKey(ask)] === undefined)
+          asks.set(cardKey(ask), ask);
+      }
+    if (!asks.size) return;
+    try {
+      const answers = await desktopSurface("worktree").commitCards(
+        slug,
+        [...asks.values()].slice(0, COMMIT_CARDS_MAX),
+      );
+      land({
+        titles: {
+          ...get().fileHistory?.titles,
+          ...Object.fromEntries(
+            answers.map((answer) => [cardKey(answer), answer.title]),
+          ),
+        },
+      });
+    } catch {
+      // No board to read (offline, signed out): the ids stand alone.
+    }
+  }
+
   return {
     slug: null,
     state: null,
@@ -442,6 +555,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
     historyRead: false,
     historyLoading: false,
     historyError: null,
+    fileHistory: null,
     commit: null,
     commitError: null,
     branches: null,
@@ -561,8 +675,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
         set({ message: "" });
         // A new commit is the top of History; drop the old first page so the
         // next visit reads it again rather than showing it missing.
-        ticket.history++;
-        set({ history: [], historyMore: false });
+        dropHistory();
       }
       return done;
     },
@@ -624,8 +737,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
       // say which commits are unpushed; History's first page is read again on
       // its next visit rather than shown stale.
       if (done) {
-        ticket.history++;
-        set({ history: [], historyMore: false });
+        dropHistory();
       }
     },
 
@@ -702,12 +814,44 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
       }
     },
 
-    openCommit: async (slug, sha) => {
+    openFileHistory: async (slug, file) => {
+      enter(slug);
+      const kept = get().fileHistory;
+      const same =
+        kept?.slug === slug && sameHistoryFile(kept.file, file) ? kept : null;
+      set({
+        fileHistory: same
+          ? { ...same, loading: true, error: null }
+          : {
+              slug,
+              file,
+              commits: [],
+              more: false,
+              read: false,
+              loading: true,
+              error: null,
+              titles: {},
+            },
+      });
+      // A list scrolled past its first page is read again at its own length.
+      await readFileHistory(
+        Math.max(FILE_HISTORY_PAGE, same?.commits.length ?? 0),
+      );
+    },
+
+    moreFileHistory: async () => {
+      const current = get().fileHistory;
+      if (!current?.more || current.loading) return;
+      set({ fileHistory: { ...current, loading: true, error: null } });
+      await readFileHistory(current.commits.length + FILE_HISTORY_PAGE);
+    },
+
+    openCommit: async (slug, sha, folder) => {
       const mine = ++ticket.commit;
       if (get().commit?.commit.sha !== sha)
         set({ commit: null, commitError: null });
       try {
-        const commit = await desktopSurface("worktree").show(slug, sha);
+        const commit = await desktopSurface("worktree").show(slug, sha, folder);
         if (mine !== ticket.commit) return;
         set({ commit, commitError: null });
       } catch (error) {
@@ -754,12 +898,10 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
           snapshots.delete(slug);
           branchCache.delete(slug);
           ticket.status++;
-          ticket.history++;
+          dropHistory();
           set({
             state,
             error: null,
-            history: [],
-            historyMore: false,
             historyRead: false,
             commit: null,
           });
@@ -806,12 +948,10 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
         snapshots.delete(slug);
         if (get().slug === slug) {
           ticket.status++;
-          ticket.history++;
+          dropHistory();
           set({
             state,
             focus: null,
-            history: [],
-            historyMore: false,
             historyRead: false,
             commit: null,
           });

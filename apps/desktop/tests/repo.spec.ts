@@ -6,8 +6,10 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,6 +29,7 @@ import {
   chooseProject,
   launchEnv,
   removeProfile,
+  type StubCard,
   seedCredential,
   startStubPlane,
   waitForApp,
@@ -236,12 +239,13 @@ const beta: Project = {
 
 /**
  * Boot on Alpha at `folder`; `betaFolder` also links a second project, and
- * `env` adds to the app's environment.
+ * `env` adds to the app's environment. `cards` are on Alpha's board.
  */
 async function open(
   folder: string,
   betaFolder?: string,
   env: Record<string, string> = {},
+  cards: StubCard[] = [],
 ) {
   const plane = await startStubPlane({
     projects: betaFolder ? [...projects, beta] : projects,
@@ -249,7 +253,7 @@ async function open(
   for (const id of betaFolder ? ["ws-alpha", "ws-beta"] : ["ws-alpha"])
     plane.setBoard(id, {
       columns: [{ key: "todo", name: "To-Do", role: "start" }],
-      cards: [],
+      cards: id === "ws-alpha" ? cards : [],
     });
   const profile = await mkdtemp(join(tmpdir(), "lanew-repo-ui-"));
   const home = join(profile, "home");
@@ -292,6 +296,7 @@ async function open(
   const page: Page = await app.firstWindow();
   await waitForApp(page);
   return {
+    app,
     page,
     cleanup: async () => {
       await app.close();
@@ -453,6 +458,245 @@ test("History searches loaded commits by message, author and SHA, and loads more
     await cleanup();
     await rm(repo, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
+  }
+});
+
+test("FE-282: View History lists one file's commits with their cards, and clears", async () => {
+  const repo = await makeRepo();
+  const other = await makeRepo();
+  git(repo, "checkout", "-q", "--", ".");
+  git(repo, "mv", "src/router.tsx", "src/routes.tsx");
+  git(repo, "commit", "-qm", "refactor: rename the routes (FE-07)");
+  await writeFile(join(repo, "src", "routes.tsx"), "a\nb\nc\nd\n");
+  git(repo, "commit", "-qam", "feat: grow the routes (FE-08)");
+  await writeFile(join(repo, "notes.md"), "kept\n");
+  git(repo, "commit", "-qam", "docs: only the notes");
+  const card = (taskId: string, title: string, createdAt: string) => ({
+    id: `card-${taskId}`,
+    revision: 1,
+    title,
+    body: "",
+    columnKey: "todo",
+    categoryKey: null,
+    taskId,
+    priority: null,
+    tags: [],
+    rank: taskId,
+    createdAt,
+    updatedAt: createdAt,
+  });
+  const { page, cleanup } = await open(repo, other, {}, [
+    card("FE-07", "Tidy the routes", "2020-01-01T00:00:00.000Z"),
+    // Made after the commit: this board's FE-08 is another card.
+    card("FE-08", "Not that card", "2099-01-01T00:00:00.000Z"),
+  ]);
+  const list = page.getByRole("navigation", { name: "Commits" });
+  const filter = page.getByRole("group", { name: "File shown" });
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page.getByRole("treeitem", { name: "src" }).click();
+    await page
+      .getByRole("treeitem", { name: "routes.tsx" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "View History" }).click();
+    await expect(filter).toContainText("routes.tsx");
+    const commits = list.locator('a[href*="/history/"]');
+    await expect(commits).toHaveCount(3);
+    await expect(commits.nth(2)).toContainText("init: first commit");
+
+    // A sure card has its title; the other id stands alone and is no link.
+    const pill = list.getByRole("link", { name: "FE-07 Tidy the routes" });
+    await expect(pill).toBeVisible();
+    await expect(list.getByText("FE-08", { exact: true })).toBeVisible();
+    await expect(list.locator('a[href*="/issues/FE-08"]')).toHaveCount(0);
+    await expect(page.getByText("Not that card")).toHaveCount(0);
+
+    // The search works within the file's commits.
+    const search = page.getByRole("textbox", { name: "Search commits" });
+    await search.fill("tidy the");
+    await expect(commits).toHaveCount(1);
+    await search.press("Escape");
+    await expect(commits).toHaveCount(3);
+
+    // The first commit knew the file by its old name.
+    await commits.nth(2).click();
+    await expect(
+      page.getByRole("button", { name: "Commit SHA" }),
+    ).toBeVisible();
+    await expect.poll(() => page.url()).toMatch(/history\/\w+\?file=src/);
+
+    // Changes and back keeps the file.
+    const tabs = page.getByRole("group", { name: "Commits" });
+    await tabs.getByRole("button", { name: /^Changes/ }).click();
+    await tabs.getByRole("button", { name: "History" }).click();
+    await expect(commits).toHaveCount(3);
+
+    await filter.getByRole("button", { name: "Show all commits" }).click();
+    await expect(filter).toHaveCount(0);
+    await expect(commits).toHaveCount(4);
+    await page.goBack();
+    await expect(commits).toHaveCount(3);
+
+    await pill.click();
+    await expect.poll(() => page.url()).toContain("/w/alpha/issues/FE-07");
+    await page.goBack();
+    await expect(filter).toBeVisible();
+
+    // Another project, and back: the whole History again.
+    await chooseProject(page, "Beta");
+    await expect.poll(() => page.url()).toContain("/w/beta/");
+    await chooseProject(page, "Alpha");
+    await expect.poll(() => page.url()).toContain("/w/alpha/history");
+    await expect(commits).toHaveCount(4);
+    await expect(filter).toHaveCount(0);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
+test("FE-282: a file with no commit says so, and a folder has no View History", async () => {
+  const repo = await makeRepo();
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await expect(
+      page.getByRole("menuitem", { name: "Copy Relative Path" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "View History" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("treeitem", { name: "scratch.txt" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "View History" }).click();
+    await expect(
+      page.getByText("This file is not in a commit of this branch.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: the menu ignores an untracked file, and both trees follow", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, ".gitignore"), "node_modules/");
+  const { page, cleanup } = await open(repo);
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    // A folder with a tracked file in it counts as tracked.
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await expect(item("Add to .gitignore")).toBeDisabled();
+    await expect(item("Add to .git/info/exclude")).toBeDisabled();
+    // No GitHub remote: no permalink items.
+    await expect(item("Open File Permalink")).toHaveCount(0);
+    await expect(item("Copy File Permalink")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    const scratch = page.getByRole("treeitem", { name: "scratch.txt" });
+    await scratch.click({ button: "right" });
+    await item("Add to .gitignore").click();
+    await expect
+      .poll(() => readFile(join(repo, ".gitignore"), "utf8"))
+      .toBe("node_modules/\n/scratch.txt\n");
+    await expect(item("Add to .gitignore")).toHaveCount(0);
+    // Ignored now, so there is no second rule to add.
+    await scratch.click({ button: "right" });
+    await expect(item("View History")).toBeEnabled();
+    await expect(item("Add to .gitignore")).toBeDisabled();
+    await expect(item("Add to .git/info/exclude")).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    await page.goto("app://lanework/w/alpha/changes");
+    await expect(page.locator('[data-path="src/router.tsx"]')).toBeVisible();
+    await expect(page.locator('[data-path="scratch.txt"]')).toHaveCount(0);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: a rule that cannot be written, or does not win, is said", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "src", ".gitignore"), "!keep.log\n");
+  await writeFile(join(repo, "src", "keep.log"), "x\n");
+  await symlink(join(repo, "elsewhere"), join(repo, ".gitignore"));
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/changes");
+    const row = page.locator('[data-path="src/keep.log"]').first();
+    await row.click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Add to .gitignore", exact: true })
+      .click();
+    await expect(
+      page.getByText("Could not add keep.log to .gitignore").first(),
+    ).toBeVisible();
+    await row.click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Add to .git/info/exclude", exact: true })
+      .click();
+    await expect(
+      page.getByText("git still does not ignore keep.log").first(),
+    ).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: a permalink names the pushed commit, and only what is in it", async () => {
+  const { repo, origin } = await makeTrackedRepo();
+  const pushed = git(repo, "rev-parse", "HEAD").trim();
+  git(repo, "remote", "set-url", "origin", "https://me:tok@github.com/o/r.git");
+  git(repo, "commit", "-qam", "feat: not pushed");
+  const { app, page, cleanup } = await open(repo);
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as typeof globalThis & { opened: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
+    await page.goto("app://lanework/w/alpha/files");
+    await page
+      .getByRole("treeitem", { name: "scratch.txt" })
+      .click({ button: "right" });
+    await expect(item("Add to .gitignore")).toBeEnabled();
+    await expect(item("Open File Permalink")).toBeDisabled();
+    await expect(item("Copy File Permalink")).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await item("Open File Permalink").click();
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () => (globalThis as typeof globalThis & { opened: string[] }).opened,
+        ),
+      )
+      .toEqual([`https://github.com/o/r/tree/${pushed}/src`]);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+    await rm(origin, { recursive: true, force: true });
   }
 });
 

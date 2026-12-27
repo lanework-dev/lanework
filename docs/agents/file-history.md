@@ -81,3 +81,9 @@ folder's trust answer), `electron/main/conversation/file-history.ts` (ids,
 titles, the answer), `file-history-board.ts` beside it (the project's board).
 The board has until 0.8 s after the call started; what it did not answer by
 then goes out as ids alone, and a card read is reused for a minute.
+
+A person reads the same history in the app: **View History** in the
+right-click menu of a file in Files, Changes or a pull request's files opens
+Commits › History on that file (FE-282). It reads git with `followFile` in the
+same module, and asks for titles in a second call (`cardTitles`), so the list
+never waits for the board. An `(old)` id shows alone there and opens nothing.

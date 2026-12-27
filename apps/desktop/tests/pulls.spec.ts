@@ -1865,6 +1865,55 @@ test("FE50 actual PR header link opens OS browser", async () => {
   }
 });
 
+test("FE-283: a pull request's file links to its head, a deleted one to the base", async () => {
+  const { app, page, cleanup } = await open({
+    scenario: (scenario) => {
+      const files = pull7(scenario).files as Record<string, unknown>[];
+      for (const file of files)
+        if (file.path === "README.md") file.changeType = "DELETED";
+    },
+  });
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await app.evaluate(({ shell }) => {
+      (globalThis as typeof globalThis & { opened: string[] }).opened = [];
+      shell.openExternal = async (url) => {
+        (globalThis as typeof globalThis & { opened: string[] }).opened.push(
+          url,
+        );
+      };
+    });
+    await gotoPulls(page);
+    await page
+      .getByText("chore(deps): bump @types/node", { exact: true })
+      .click();
+    await page.getByRole("tab", { name: /^Files changed/ }).click();
+    const panel = page.getByRole("complementary", { name: "Files changed" });
+    for (const name of ["package.json", "README.md"]) {
+      await panel.getByRole("treeitem", { name }).click({ button: "right" });
+      // Neither file is in the linked folder.
+      await expect(item("Add to .gitignore")).toBeDisabled();
+      await expect(item("Add to .git/info/exclude")).toBeDisabled();
+      await expect(item("View History")).toBeDisabled();
+      await item("Open File Permalink").click();
+      await expect(item("Open File Permalink")).toHaveCount(0);
+    }
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () => (globalThis as typeof globalThis & { opened: string[] }).opened,
+        ),
+      )
+      .toEqual([
+        `https://github.com/${REPO}/blob/${HEAD}/package.json`,
+        `https://github.com/${REPO}/blob/${BASE}/README.md`,
+      ]);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("FE50 guarded IPC sends each method and refuses changed head, invalid input and gh rejection", async () => {
   const { page, gh, cleanup } = await open();
   const attempt = async (method: string, sha = HEAD) =>

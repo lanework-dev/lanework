@@ -10,6 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import type { ChipSpec } from "./composer.editor";
 
@@ -165,9 +166,14 @@ export function issueMentions(
 export function IssuePill({
   slug,
   card,
+  titled = false,
+  className,
 }: {
   slug: string;
   card: Pick<BoardCard, "title"> & { taskId: string };
+  /** Draws the title after the id, cut to the room there is. */
+  titled?: boolean;
+  className?: string;
 }) {
   return (
     <Tooltip>
@@ -177,12 +183,24 @@ export function IssuePill({
             to="/w/$slug/issues/$taskId"
             params={{ slug, taskId: card.taskId }}
             data-bubble-ink="chip"
-            className="bg-foreground/[0.07] hover:bg-foreground/[0.12] mx-px inline-flex items-baseline gap-1 rounded-md px-1.5 align-baseline font-mono text-[0.86em] font-medium no-underline! text-inherit! transition-colors"
+            className={cn(
+              "bg-foreground/[0.07] hover:bg-foreground/[0.12] mx-px inline-flex items-baseline gap-1 rounded-md px-1.5 align-baseline font-mono text-[0.86em] font-medium no-underline! text-inherit! transition-colors",
+              className,
+            )}
           />
         }
       >
         <IssueIcon className="size-3 shrink-0 self-center" />
-        {card.taskId}
+        {titled ? (
+          <>
+            <span className="shrink-0">{card.taskId}</span>{" "}
+            <span className="min-w-0 truncate font-sans font-normal">
+              {card.title}
+            </span>
+          </>
+        ) : (
+          card.taskId
+        )}
       </TooltipTrigger>
       <TooltipContent className="max-w-sm">{card.title}</TooltipContent>
     </Tooltip>

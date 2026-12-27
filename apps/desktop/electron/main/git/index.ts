@@ -48,6 +48,7 @@ import {
   submitReview,
 } from "./client";
 import { GitHubError, gh, ghBlocked, ghJson, relocateGh } from "./gh";
+import { onGitHub, remoteHost } from "./remote";
 import {
   findingText,
   type RepoTrustScan,
@@ -236,14 +237,6 @@ async function originUrl(folder: string): Promise<string | null> {
   }
 }
 
-/** The host of a remote URL in any of git's forms, lower-cased. */
-function remoteHost(url: string): string | null {
-  const scheme = /^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(url);
-  if (scheme) return scheme[1].toLowerCase();
-  const scp = /^(?:[^@/:]+@)?([^/:]+):/.exec(url);
-  return scp ? scp[1].toLowerCase() : null;
-}
-
 /**
  * A repo from `gh`'s JSON: `nameWithOwner`, or `owner.login` and `name`.
  *
@@ -287,11 +280,7 @@ async function detect(
   if (!(await readsAllowed(folder))) return { value: null, sure: false };
   const url = await originUrl(folder);
   if (!url) return { value: null, sure: true };
-  const host = remoteHost(url);
-  const github =
-    host === "github.com" ||
-    host === "www.github.com" ||
-    host === "ssh.github.com";
+  const github = onGitHub(url);
   const origin = github ? parseRepoRef(url) : null;
   if (github && !origin) return { value: null, sure: true };
 

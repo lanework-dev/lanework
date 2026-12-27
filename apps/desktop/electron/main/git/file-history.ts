@@ -1,7 +1,9 @@
-// The newest commits of one file or folder of a project, for the agents'
-// file_history tool (BE-66). Reads git only; the board side is
+// The newest commits of one file or folder of a project: for the agents'
+// file_history tool (BE-66, `fileCommits`) and for View History in the file
+// trees' menu (FE-282, `followFile`). Reads git only; the board side is
 // `conversation/file-history.ts`.
 //
+// `fileCommits`:
 // - The path is an agent's text. It is resolved on disk, symlinks included,
 //   and must stay inside the folder. git gets it after `--`, and
 //   `--literal-pathspecs` (runner.ts) keeps it from being a pattern.
@@ -18,10 +20,13 @@ import {
   relative,
   resolve,
 } from "node:path";
+import type { CommitSummary } from "../../../shared/worktree";
 import { gitRead } from "./runner";
 import { readsVerdict } from "./trust-gate";
 
 const TIMEOUT_MS = 10_000;
+/** Somebody waits on a skeleton here, not an agent on an answer. */
+const FOLLOW_TIMEOUT_MS = 60_000;
 
 export interface FileCommit {
   /** Abbreviated. */
@@ -68,6 +73,71 @@ export function parseFileLog(stdout: string): FileCommit[] {
   return commits;
 }
 
+/** A commit that touched the file {@link followFile} was asked about. */
+export interface FollowedCommit extends CommitSummary {
+  /** The file's path at this commit. */
+  path: string;
+  /** Unix ms: the earlier of the author and commit times. */
+  at: number;
+}
+
+/** Fields per commit in {@link FOLLOW_FORMAT}. */
+const FOLLOW_FIELDS = 8;
+const FOLLOW_FORMAT =
+  "--format=%H%x00%h%x00%an%x00%ae%x00%aI%x00%cI%x00%s%x00%b";
+/** A `--name-status` letter, which git puts on a line of its own. */
+const NAME_STATUS = /^\n?([A-Z])\d*$/;
+
+/**
+ * The commits in `git log -z --name-status` output of {@link FOLLOW_FORMAT}.
+ *
+ * @param path The file's path, for a commit git names no file under.
+ */
+export function parseFollowedLog(
+  stdout: string,
+  path: string,
+): FollowedCommit[] {
+  const parts = stdout.split("\0");
+  const commits: FollowedCommit[] = [];
+  let i = 0;
+  let current = path;
+  while (i + FOLLOW_FIELDS <= parts.length) {
+    const [
+      sha = "",
+      shortSha = "",
+      authorName = "",
+      authorEmail = "",
+      authoredAt = "",
+      committedAt = "",
+      subject = "",
+      body = "",
+    ] = parts.slice(i, i + FOLLOW_FIELDS);
+    i += FOLLOW_FIELDS;
+    const status = NAME_STATUS.exec(parts[i] ?? "")?.[1];
+    let before = current;
+    if (status) {
+      // A rename or a copy names the old path first, then the new one.
+      const moved = status === "R" || status === "C";
+      current = parts[i + (moved ? 2 : 1)] || current;
+      before = (moved && parts[i + 1]) || current;
+      i += moved ? 3 : 2;
+    }
+    commits.push({
+      sha,
+      shortSha,
+      subject,
+      body: body.trim(),
+      authorName,
+      authorEmail,
+      authoredAt,
+      path: current,
+      at: Math.min(Date.parse(authoredAt), Date.parse(committedAt)),
+    });
+    current = before;
+  }
+  return commits;
+}
+
 const OUTSIDE =
   "That path is outside this project's folder. Give a path inside it, relative to the folder.";
 
@@ -103,6 +173,74 @@ export async function pathInFolder(
 }
 
 /**
+ * `git log -z` of `path` in `root`, at most `count` commits. Empty when the
+ * repository has no commit yet.
+ */
+async function logOf(
+  root: string,
+  path: string,
+  count: number,
+  args: readonly string[],
+  timeout = TIMEOUT_MS,
+): Promise<string> {
+  try {
+    const { stdout } = await gitRead(
+      root,
+      [
+        "log",
+        "-z",
+        `--max-count=${count}`,
+        "--encoding=UTF-8",
+        ...args,
+        "--",
+        path,
+      ],
+      // The C locale: the two failures below are read from git's own words.
+      { timeout, env: { ...process.env, LC_ALL: "C" } },
+    );
+    return stdout;
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error);
+    if (/does not have any commits yet/i.test(said)) return "";
+    if (/not a git repository/i.test(said))
+      throw new Error(
+        "This project's folder is not a git repository, so it has no history.",
+      );
+    throw error;
+  }
+}
+
+/**
+ * At most `limit` commits that touched the file `path` of the repository at
+ * `top`, across its renames, newest first.
+ *
+ * NOTE: The path is git's own name for the file, never resolved on disk: a
+ * tracked link has the link's history, and a file deleted here still has its
+ * own. The caller has asked the folder's trust answer (`assertReadable`).
+ *
+ * @throws When the path is absolute or leaves the repository.
+ */
+export async function followFile(
+  top: string,
+  path: string,
+  limit: number,
+): Promise<{ commits: FollowedCommit[]; more: boolean }> {
+  if (!path || isAbsolute(path) || path.split(/[\\/]/).includes(".."))
+    throw new Error("That file is not in this repository.");
+  const commits = parseFollowedLog(
+    await logOf(
+      top,
+      path,
+      limit + 1,
+      ["--follow", "--name-status", FOLLOW_FORMAT],
+      FOLLOW_TIMEOUT_MS,
+    ),
+    path,
+  );
+  return { commits: commits.slice(0, limit), more: commits.length > limit };
+}
+
+/**
  * At most `limit` commits that touched `path`, across a file's renames.
  *
  * No commits is an answer (`commits: []`): the path is untracked or missing,
@@ -128,36 +266,14 @@ export async function fileCommits(
     (info) => info.isDirectory(),
     () => false,
   );
-  let stdout: string;
-  try {
-    ({ stdout } = await gitRead(
-      target.root,
-      [
-        "log",
-        // `--follow` is for one file; a folder's log is read as it is named.
-        ...(isFolder ? [] : ["--follow"]),
-        "-z",
-        `--max-count=${limit + 1}`,
-        "--abbrev=8",
-        "--encoding=UTF-8",
-        LOG_FORMAT,
-        "--",
-        target.path,
-      ],
-      // The C locale: the two failures below are read from git's own words.
-      { timeout: TIMEOUT_MS, env: { ...process.env, LC_ALL: "C" } },
-    ));
-  } catch (error) {
-    const said = error instanceof Error ? error.message : String(error);
-    if (/does not have any commits yet/i.test(said))
-      return { commits: [], more: false, exists: target.exists };
-    if (/not a git repository/i.test(said))
-      throw new Error(
-        "This project's folder is not a git repository, so it has no history.",
-      );
-    throw error;
-  }
-  const commits = parseFileLog(stdout);
+  const commits = parseFileLog(
+    await logOf(target.root, target.path, limit + 1, [
+      // `--follow` is for one file; a folder's log is read as it is named.
+      ...(isFolder ? [] : ["--follow"]),
+      "--abbrev=8",
+      LOG_FORMAT,
+    ]),
+  );
   return {
     commits: commits.slice(0, limit),
     more: commits.length > limit,

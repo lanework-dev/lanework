@@ -1,6 +1,7 @@
 // Run with `bun test ./electron/main/git/file-history.test.ts`.
 //
-// BE-66: a path's commits, read from a real repository in a temp folder.
+// BE-66, FE-282: a path's commits, read from a real repository in a temp
+// folder.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -15,7 +16,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { fileCommits, parseFileLog, pathInFolder } from "./file-history";
+import {
+  fileCommits,
+  followFile,
+  parseFileLog,
+  parseFollowedLog,
+  pathInFolder,
+} from "./file-history";
 
 let base = "";
 let repo = "";
@@ -110,6 +117,81 @@ describe("fileCommits", () => {
     // A name that only starts with two dots stays inside.
     assert.equal((await pathInFolder(repo, "..x")).path, "..x");
   });
+});
+
+describe("followFile, for View History (FE-282)", () => {
+  test("each commit has the file's path at that commit", async () => {
+    const { commits, more } = await followFile(repo, "src/b.ts", 50);
+    assert.deepEqual(
+      commits.map(({ subject, path }) => [subject, path]),
+      [
+        ["fix: grow it (FE-03)", "src/b.ts"],
+        ["refactor: move it (FE-02)", "src/b.ts"],
+        ["feat: first (FE-01)", "src/a.ts"],
+      ],
+    );
+    assert.equal(more, false);
+    assert.equal(commits[0]?.sha.length, 40);
+    assert.equal(commits[0]?.authorEmail, "t@example.com");
+    assert.ok(Number.isFinite(commits[0]?.at));
+  });
+
+  test("a larger limit answers the same commits and then older ones", async () => {
+    const one = await followFile(repo, "src/b.ts", 1);
+    const two = await followFile(repo, "src/b.ts", 2);
+    assert.deepEqual([one.commits.length, one.more], [1, true]);
+    assert.deepEqual([two.commits.length, two.more], [2, true]);
+    assert.equal(two.commits[0]?.sha, one.commits[0]?.sha);
+  });
+
+  test("a name no longer on disk has its commits; an untracked file none", async () => {
+    assert.equal((await followFile(repo, "src/a.ts", 50)).commits.length, 2);
+    assert.deepEqual((await followFile(repo, "new.ts", 50)).commits, []);
+  });
+
+  test("a path outside the repository is refused", async () => {
+    for (const path of ["", "../secret.ts", "src/../../x", "/etc/hosts"])
+      await assert.rejects(followFile(repo, path, 1), /not in this/, path);
+  });
+});
+
+test("parseFollowedLog: renames, and a commit git names no file under", () => {
+  const row = (sha: string, body = "") => [
+    sha,
+    sha.slice(0, 2),
+    "A",
+    "a@example.com",
+    "2026-01-02T10:00:00+07:00",
+    "2026-01-03T00:00:00Z",
+    "s",
+    body,
+  ];
+  const log = [
+    ...row("aaaa", "why\n"),
+    "\nM",
+    "new.ts",
+    ...row("bbbb"),
+    "\nR090",
+    "old.ts",
+    "new.ts",
+    ...row("cccc"),
+    ...row("dddd"),
+    "\nA",
+    "old.ts",
+    "",
+  ].join("\0");
+  const commits = parseFollowedLog(log, "new.ts");
+  assert.deepEqual(
+    commits.map(({ sha, path }) => [sha, path]),
+    [
+      ["aaaa", "new.ts"],
+      ["bbbb", "new.ts"],
+      ["cccc", "old.ts"],
+      ["dddd", "old.ts"],
+    ],
+  );
+  assert.equal(commits[0]?.body, "why");
+  assert.equal(commits[0]?.at, Date.parse("2026-01-02T03:00:00Z"));
 });
 
 test("parseFileLog: the body's own line breaks and separators stay in it", () => {

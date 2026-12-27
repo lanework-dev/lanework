@@ -255,8 +255,8 @@ const worktree: DesktopWorktreeApi = {
     read(worktreeChannels.remove, slug, path, folder),
   status: (slug, folder) => read(worktreeChannels.status, slug, folder),
   patch: (slug) => read(worktreeChannels.patch, slug),
-  fileText: (slug, path, side) =>
-    read(worktreeChannels.fileText, slug, path, side),
+  fileText: (slug, path, side, folder) =>
+    read(worktreeChannels.fileText, slug, path, side, folder),
   fileImage: (slug, path, side) =>
     read(worktreeChannels.fileImage, slug, path, side),
   openImagePreview: (slug, path, side) =>
@@ -272,7 +272,14 @@ const worktree: DesktopWorktreeApi = {
   onSyncProgress: (listener) =>
     subscribe<SyncProgress>(worktreeChannels.syncProgress, listener),
   log: (slug, skip) => read(worktreeChannels.log, slug, skip),
-  show: (slug, sha) => read(worktreeChannels.show, slug, sha),
+  fileLog: (slug, path, limit, folder) =>
+    read(worktreeChannels.fileLog, slug, path, limit, folder),
+  commitCards: (slug, asks) => read(worktreeChannels.commitCards, slug, asks),
+  pathGit: (slug, path, folder, pull) =>
+    read(worktreeChannels.pathGit, slug, path, folder, pull),
+  ignore: (slug, path, target, folder) =>
+    read(worktreeChannels.ignore, slug, path, target, folder),
+  show: (slug, sha, folder) => read(worktreeChannels.show, slug, sha, folder),
   branches: (slug) => read(worktreeChannels.branches, slug),
   switchBranch: (slug, name) => read(worktreeChannels.switchBranch, slug, name),
   init: (slug, folder) => read(worktreeChannels.init, slug, folder),

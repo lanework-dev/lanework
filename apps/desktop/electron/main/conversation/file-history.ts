@@ -172,6 +172,33 @@ export function titleFor(
   return born !== null && born <= at ? card.title : null;
 }
 
+/**
+ * The title of each asked card for a commit written `at`, by the rule of
+ * {@link titleFor}: null when the card may be a different one. For File
+ * History (FE-282). A card the board did not answer for is left out.
+ */
+export async function cardTitles(
+  asks: readonly { taskId: string; at: number }[],
+  board: HistoryBoard,
+): Promise<{ taskId: string; at: number; title: string | null }[]> {
+  if (!board) return [];
+  const cards = new Map<string, HistoryCard | null>();
+  await inPool(
+    [...new Set(asks.map((ask) => ask.taskId))],
+    LOOKUPS_AT_ONCE,
+    async (id) => {
+      const card = await board.lookup(id).catch(() => undefined);
+      if (card !== undefined) cards.set(id, card);
+    },
+  );
+  return asks.flatMap(({ taskId, at }) => {
+    const card = cards.get(taskId);
+    return card === undefined
+      ? []
+      : [{ taskId, at, title: titleFor({ id: taskId, sure: true }, at, card) }];
+  });
+}
+
 // ── The answer ──────────────────────────────────────────────────────────────
 
 /** One line of `text`: no line break, control or direction character. */

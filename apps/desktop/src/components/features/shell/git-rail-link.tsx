@@ -1,5 +1,6 @@
 import { Link, useMatch } from "@tanstack/react-router";
 import type { ComponentProps } from "react";
+import { historySearch } from "#/lib/history-search";
 import { cn } from "#/lib/utils";
 import { useGitView } from "#/stores/git-view";
 
@@ -33,10 +34,16 @@ export function GitRailLink({
       <Link
         to="/w/$slug/history/$sha"
         params={{ slug, sha: place.sha }}
+        search={historySearch(place.file)}
         {...link}
       />
     ) : (
-      <Link to="/w/$slug/history" params={{ slug }} {...link} />
+      <Link
+        to="/w/$slug/history"
+        params={{ slug }}
+        search={historySearch(place.file)}
+        {...link}
+      />
     );
   return <Link to="/w/$slug/changes" params={{ slug }} {...link} />;
 }

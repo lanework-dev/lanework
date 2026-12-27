@@ -2,13 +2,14 @@ import { Clock01Icon, GitCompareIcon } from "@hugeicons/core-free-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useCallback, useRef } from "react";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { historySearch } from "#/lib/history-search";
 import { type GitTab, useGitView } from "#/stores/git-view";
 
 /**
  * A callback that shows one tab of the Git view.
  *
- * History opens on the commit last open there (FE-130/D9), so going to
- * Changes and back lands on the same commit.
+ * History opens on the commit last open there, and on the file it was
+ * narrowed to (FE-130/D9), so going to Changes and back lands on the same.
  */
 export function useGitTabNavigate(slug: string) {
   const navigate = useNavigate();
@@ -18,10 +19,16 @@ export function useGitTabNavigate(slug: string) {
         void navigate({ to: "/w/$slug/changes", params: { slug } });
         return;
       }
-      const sha = useGitView.getState().bySlug[slug]?.sha;
+      const place = useGitView.getState().bySlug[slug];
+      const sha = place?.sha;
+      const search = historySearch(place?.file ?? null);
       void (sha
-        ? navigate({ to: "/w/$slug/history/$sha", params: { slug, sha } })
-        : navigate({ to: "/w/$slug/history", params: { slug } }));
+        ? navigate({
+            to: "/w/$slug/history/$sha",
+            params: { slug, sha },
+            search,
+          })
+        : navigate({ to: "/w/$slug/history", params: { slug }, search }));
     },
     [navigate, slug],
   );

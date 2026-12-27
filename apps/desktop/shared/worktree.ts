@@ -104,6 +104,8 @@ export type WorktreeState =
       head: CommitSummary | null;
       /** The repository's remotes by name, as `git remote` lists them. */
       remotes: string[];
+      /** Whether one of them is on github.com, so a path has a permalink. */
+      github: boolean;
       /**
        * Commits on HEAD no remote branch has: History's ↑ rows, counted.
        * 0 with no remote: with nowhere to push, nothing is "not pushed".
@@ -128,6 +130,69 @@ export interface CommitHistory {
   commits: CommitSummary[];
   /** True when there is at least one more page. */
   more: boolean;
+}
+
+/** A card a commit's message names. */
+export interface CommitCardRef {
+  /** `FE-282`. */
+  taskId: string;
+  /** False when the message may mean another board's card of that id. */
+  sure: boolean;
+}
+
+/** A commit in one file's history (FE-282). */
+export interface FileCommitSummary extends CommitSummary {
+  /** The file's path at this commit, which a later rename may have changed. */
+  path: string;
+  /** Unix ms: the earlier of the author and commit times. */
+  at: number;
+  cards: CommitCardRef[];
+}
+
+export interface FileCommitHistory {
+  /** Newest first. */
+  commits: FileCommitSummary[];
+  /** True when there are older ones. */
+  more: boolean;
+}
+
+/** Where an ignore rule goes: the root `.gitignore`, or git's exclude file. */
+export type IgnoreTarget = "gitignore" | "exclude";
+
+/** What adding an ignore rule came to. */
+export type IgnoreResult =
+  | { kind: "ignored" }
+  | {
+      /** The rule is in the file, and git still does not ignore the path. */
+      kind: "kept";
+      /** The rule that wins over it; null when git names none. */
+      by: { file: string; line: number; rule: string } | null;
+    };
+
+/** What the git group of a path's menu needs, read when the menu opens. */
+export interface PathGit {
+  /** An ignore rule would work: on disk, untracked and not ignored yet. */
+  ignorable: boolean;
+  /**
+   * Its page on GitHub at the newest commit GitHub is known to have. Null
+   * when it is not there yet, and for a pull request's path, whose page is
+   * at the pull request's own commit.
+   */
+  permalink: string | null;
+  /** git has a commit of the file. Read for a pull request's path only. */
+  committed: boolean;
+}
+
+/** Asks whether the card `taskId` is the one a commit written `at` named. */
+export interface CommitCardAsk {
+  taskId: string;
+  /** The commit's {@link FileCommitSummary.at}. */
+  at: number;
+}
+
+export interface CommitCardTitle extends CommitCardAsk {
+  /** Null when the board's card of that id may be a different one. */
+  title: string | null;
 }
 
 export interface CommitChange {
@@ -157,6 +222,13 @@ export interface BranchList {
 
 /** One page of history. */
 export const HISTORY_PAGE = 100;
+
+/** One page of a file's history: each of its commits may cost a board read. */
+export const FILE_HISTORY_PAGE = 50;
+/** The most commits one read of a file's history answers. */
+export const FILE_HISTORY_MAX = 5_000;
+/** The most cards one call asks about. */
+export const COMMIT_CARDS_MAX = 500;
 
 /**
  * Who a commit made here would be written by: `user.name` and `user.email` as
@@ -351,6 +423,10 @@ export const worktreeChannels = {
   syncProgress: "worktree:sync-progress",
   syncCancel: "worktree:sync-cancel",
   log: "worktree:log",
+  fileLog: "worktree:file-log",
+  commitCards: "worktree:commit-cards",
+  pathGit: "worktree:path-git",
+  ignore: "worktree:ignore",
   show: "worktree:show",
   branches: "worktree:branches",
   switchBranch: "worktree:switch",
@@ -523,6 +599,7 @@ export interface DesktopWorktreeApi {
     slug: string,
     path: string,
     side: FileSide,
+    folder?: number,
   ) => Promise<string | null>;
   /** A bounded image from disk or a commit, for Changes previews. */
   fileImage: (slug: string, path: string, side: FileSide) => Promise<FileView>;
@@ -561,7 +638,54 @@ export interface DesktopWorktreeApi {
   /** Progress of the project's running sync, as git reports it. */
   onSyncProgress: (listener: (progress: SyncProgress) => void) => () => void;
   log: (slug: string, skip: number) => Promise<CommitHistory>;
-  show: (slug: string, sha: string) => Promise<CommitChange>;
+  /**
+   * The newest `limit` commits of one file on HEAD, across its renames.
+   *
+   * NOTE: Counted from the newest, with no `skip`: git counts a skip before
+   * it follows the file. A longer list asks for a larger `limit`.
+   *
+   * @param path From the repository's top, as git names it. It need not be
+   *   on disk. None is an answer: the file is not committed.
+   */
+  fileLog: (
+    slug: string,
+    path: string,
+    limit: number,
+    folder?: number,
+  ) => Promise<FileCommitHistory>;
+  /**
+   * The titles of the cards commits name, from the project's own board.
+   *
+   * An ask the board did not answer is left out.
+   */
+  commitCards: (
+    slug: string,
+    asks: CommitCardAsk[],
+  ) => Promise<CommitCardTitle[]>;
+  /**
+   * Where a path stands with git and GitHub, for its menu (FE-283). Local
+   * only: GitHub is not asked.
+   *
+   * @param path From the repository's top; it need not be on disk.
+   * @param pull Whether a pull request names it ({@link PathGit}).
+   */
+  pathGit: (
+    slug: string,
+    path: string,
+    folder?: number,
+    pull?: boolean,
+  ) => Promise<PathGit>;
+  /**
+   * Make git ignore one untracked path. Main writes the rule; nothing is
+   * added when git ignores the path already.
+   */
+  ignore: (
+    slug: string,
+    path: string,
+    target: IgnoreTarget,
+    folder?: number,
+  ) => Promise<IgnoreResult>;
+  show: (slug: string, sha: string, folder?: number) => Promise<CommitChange>;
   /** Null when the project has no repository to have branches in. */
   branches: (slug: string) => Promise<BranchList | null>;
   /**

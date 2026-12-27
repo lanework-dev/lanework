@@ -67,6 +67,31 @@ export function parseRepoRef(raw: string): RepoRef | null {
   return { owner, repo };
 }
 
+/**
+ * A file's or a folder's page on github.com at one commit, or null when
+ * `sha` is not a full commit id or `path` is not a plain relative path.
+ */
+export function permalinkUrl(
+  { owner, repo }: RepoRef,
+  sha: string,
+  path: string,
+  kind: "blob" | "tree",
+): string | null {
+  const segments = path.split("/");
+  // The browser collapses a dot segment: `..` would climb out of the page.
+  if (segments.some((part) => !part || part === "." || part === ".."))
+    return null;
+  if (!/^[0-9a-f]{40,64}$/i.test(sha)) return null;
+  try {
+    return `https://github.com/${owner}/${repo}/${kind}/${sha}/${segments
+      .map(encodeURIComponent)
+      .join("/")}`;
+  } catch {
+    // Half a surrogate pair: not a name GitHub has either.
+    return null;
+  }
+}
+
 /** A pull request named by its GitHub URL. */
 export interface PullRef extends RepoRef {
   number: number;
@@ -299,6 +324,40 @@ export const MAX_PULL_FILES = 300;
 
 /** What a review says. `COMMENT` is the one that may carry an empty body. */
 export type ReviewVerdict = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+
+/** A submodule's change, as a patch shows it. It has no page on GitHub. */
+const SUBMODULE = /^[-+]Subproject commit [0-9a-f]{40}/m;
+
+/**
+ * The permalink of a path in a pull request's tree, or null.
+ *
+ * - At the commit the tree shows: the pull request's head, or the one commit
+ *   picked. On the base repository's URL, which serves a fork's commits too:
+ *   GitHub keeps every pull request's head there (`refs/pull/<n>/head`).
+ * - What it deletes is at the base commit instead, the last place the link
+ *   opens. So is a folder with only deleted files in it.
+ *
+ * @param path As the tree has it; a folder ends in `/`.
+ */
+export function pullPermalink(
+  repo: RepoRef,
+  source: { files: PullFile[]; headSha: string; baseSha: string },
+  path: string,
+): string | null {
+  const folder = path.endsWith("/");
+  const shown = source.files.filter((file) =>
+    folder ? file.path.startsWith(path) : file.path === path,
+  );
+  if (!shown.length) return null;
+  if (!folder && SUBMODULE.test(shown[0].patch ?? "")) return null;
+  const gone = shown.every((file) => file.status === "removed");
+  return permalinkUrl(
+    repo,
+    gone ? source.baseSha : source.headSha,
+    path.replace(/\/$/, ""),
+    folder ? "tree" : "blob",
+  );
+}
 
 /**
  * One file, whole, at one commit.

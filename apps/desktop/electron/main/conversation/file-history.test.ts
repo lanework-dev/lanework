@@ -8,6 +8,7 @@ import type { FileCommit } from "../git/file-history";
 import {
   cardBorn,
   cardsNamed,
+  cardTitles,
   decisionsNamed,
   fileHistory,
   type HistoryBoard,
@@ -112,6 +113,46 @@ describe("a title only for the card the commit meant", () => {
     const carried = card("FE-20", "Now", "2026-04-01T00:00:00Z", v7);
     assert.equal(cardBorn(carried), made);
     assert.equal(titleFor(named, AT, carried), null);
+  });
+});
+
+describe("cardTitles, for View History (FE-282)", () => {
+  test("the title for the commit it is right for, null for the other", async () => {
+    const before = Date.parse("2026-04-01T00:00:00Z");
+    const asks = [
+      { taskId: "FE-1", at: AT },
+      { taskId: "FE-1", at: before },
+      { taskId: "FE-9", at: AT },
+    ];
+    assert.deepEqual(await cardTitles(asks, board([card("FE-1", "Now")])), [
+      { taskId: "FE-1", at: AT, title: "Now" },
+      { taskId: "FE-1", at: before, title: null },
+      { taskId: "FE-9", at: AT, title: null },
+    ]);
+  });
+
+  test("a card is looked up once; one the board failed on is left out", async () => {
+    const looked: string[] = [];
+    const answers = await cardTitles(
+      [
+        { taskId: "FE-1", at: AT },
+        { taskId: "FE-1", at: AT + 1 },
+        { taskId: "FE-2", at: AT },
+      ],
+      {
+        lookup: async (id) => {
+          looked.push(id);
+          if (id === "FE-2") throw new Error("offline");
+          return card(id, "Now");
+        },
+      },
+    );
+    assert.deepEqual(looked.sort(), ["FE-1", "FE-2"]);
+    assert.deepEqual(
+      answers.map((answer) => answer.taskId),
+      ["FE-1", "FE-1"],
+    );
+    assert.deepEqual(await cardTitles([{ taskId: "FE-1", at: AT }], null), []);
   });
 });
 
