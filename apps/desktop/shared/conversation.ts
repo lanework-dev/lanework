@@ -11,7 +11,7 @@
 import type { ContextUsage } from "./context-usage";
 import { type PullRef, parsePullUrl } from "./git";
 import type { TeamLead } from "./orchestration";
-import type { AgentCard, SessionLauncher } from "./terminal";
+import type { AgentCard, AgentFileOp, SessionLauncher } from "./terminal";
 
 // ─── Composer settings ──────────────────────────────────────────────────────
 
@@ -695,6 +695,41 @@ export type Block =
   /** The agent asked to use a tool and is waiting for an answer (D1). */
   | { type: "permission"; request: PermissionRequest };
 
+/**
+ * One file a turn edited (FE-284), by the agent's own recorded edits and its
+ * sub-agents': never git's word, and never a file changed through the shell.
+ */
+export interface TurnFile {
+  /**
+   * Relative to the folder the conversation runs in; a file outside it by
+   * its whole path, from `~` when under the home folder.
+   */
+  path: string;
+  /** The path it had when the turn began, when the turn renamed it. */
+  from?: string;
+  op: AgentFileOp;
+  /**
+   * The lines the turn added and removed, net: a file edited twice counts
+   * once. Null when the transcript does not say enough to count.
+   */
+  added: number | null;
+  removed: number | null;
+}
+
+/** One {@link TurnFile}'s diff, as `turnDiff` reads it back. */
+export interface TurnFileDiff {
+  /** A unified patch of the turn's net change; empty when none is recorded. */
+  patch: string;
+  /** Whether its line numbers are the file's: some transcripts keep none. */
+  numbered: boolean;
+  /** The transcript holds only a part of the change, or none of it. */
+  partial: boolean;
+  /** Longer than the page is sent: `patch` is its start. */
+  cut: boolean;
+  /** The file's real path on this machine, for finding it in Changes. */
+  file: string;
+}
+
 /** One turn's numbers, for the Usage tooltip (FE-62/D7). */
 export interface TurnUsage {
   /** Uncached input tokens: `input_tokens + cache_creation_input_tokens`. */
@@ -768,6 +803,8 @@ export interface AssistantTurn {
    * otherwise, and for an agent that does not say.
    */
   said?: true;
+  /** The files it edited (FE-284), once it ended; absent for none. */
+  files?: TurnFile[];
   /** The session of a thread it came from ({@link TurnSession}). */
   session?: TurnSession;
 }
@@ -1129,6 +1166,8 @@ export function turnBytes(turn: Turn): number {
   if (turn.role === "peer")
     return FIELD * 8 + turn.text.length + turn.from.length;
   let bytes = FIELD * 8 + (turn.model?.length ?? 0);
+  for (const file of turn.files ?? [])
+    bytes += FIELD * 2 + file.path.length + (file.from?.length ?? 0);
   for (const block of turn.blocks) {
     if (block.type === "text") bytes += FIELD + block.text.length;
     else if (block.type === "tools")
@@ -2583,6 +2622,8 @@ export const conversationChannels = {
   summary: "conversation:summary",
   /** One tool call's whole result, when the read sent only its start. */
   toolOutput: "conversation:tool-output",
+  /** What one turn changed in one file (FE-284), when its row is unfolded. */
+  turnDiff: "conversation:turn-diff",
   /** Only the id of the latest proposal that waits on the user (FE-95/D4). */
   latestProposal: "conversation:latest-proposal",
   /** Start a NEW conversation with its first message; answers its id. */
@@ -2758,6 +2799,17 @@ export interface DesktopConversationApi {
     conversation: string,
     call: string,
   ) => Promise<ToolOutput>;
+  /**
+   * What turn `turn` changed in `path`, one of its {@link TurnFile}s.
+   *
+   * @throws When the turn, or the file in it, is not the conversation's.
+   */
+  turnDiff: (
+    project: string,
+    conversation: string,
+    turn: string,
+    path: string,
+  ) => Promise<TurnFileDiff>;
   /**
    * The id of the conversation's latest proposal when it is ready and waits
    * on the user, else null: what `deriveProposals` answers of `read`'s turns

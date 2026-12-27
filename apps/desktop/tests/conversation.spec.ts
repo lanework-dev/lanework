@@ -829,6 +829,154 @@ async function openLong(
   };
 }
 
+/**
+ * FE-284: the files a finished turn edited, under its reply. The seeded chat's
+ * last turn edits one file; the turns before it edit none.
+ */
+test("FE-284: a finished turn lists the files it edited and unfolds a diff", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  const common = { sessionId: CHAT_ID, cwd: repo };
+  // A turn of four new files, two of one name.
+  const paths = ["src/index.ts", "src/a/index.ts", "src/b.ts", "src/c.ts"];
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        ...common,
+        type: "user",
+        uuid: "u-4",
+        timestamp: at(90),
+        message: { role: "user", content: "Split the module" },
+      },
+      ...paths.flatMap((path, index) => {
+        const file = join(repo, path);
+        const id = `toolu_new_${index}`;
+        const content = "export {};\n// new\n";
+        return [
+          {
+            ...common,
+            type: "assistant",
+            uuid: `a-new-${index}`,
+            timestamp: at(91 + index),
+            message: {
+              id: `msg_new_${index}`,
+              role: "assistant",
+              model: "claude-opus-5-5",
+              stop_reason: "tool_use",
+              content: [
+                {
+                  type: "tool_use",
+                  id,
+                  name: "Write",
+                  input: { file_path: file, content },
+                },
+              ],
+            },
+          },
+          {
+            ...common,
+            type: "user",
+            uuid: `u-new-${index}`,
+            timestamp: at(91 + index),
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content: `File created successfully at: ${file}`,
+                },
+              ],
+            },
+            toolUseResult: {
+              type: "create",
+              filePath: file,
+              content,
+              structuredPatch: [],
+              originalFile: null,
+            },
+          },
+        ];
+      }),
+      {
+        ...common,
+        type: "assistant",
+        uuid: "a-split",
+        timestamp: at(99),
+        message: {
+          id: "msg_split",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "The module is split." }],
+        },
+      },
+      {
+        ...common,
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: at(99),
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    await expect(chat.getByText("The module is split.")).toBeVisible();
+    // Only the two turns that edited files have a card.
+    await expect(chat.locator("[data-turn-edits]")).toHaveCount(2);
+
+    // One file: no total beside the title, the row says it.
+    const one = chat.getByRole("region", { name: "1 file edited" });
+    await expect(one).toBeVisible();
+    await expect(one.getByRole("button")).toHaveCount(1);
+    const row = one.getByRole("button", {
+      name: "What changed in tests/login.spec.ts, 1 line added, 1 line removed",
+    });
+    await expect(row).toHaveAttribute("aria-expanded", "false");
+    await row.click();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    const diff = one.getByRole("region", {
+      name: "What changed in login.spec.ts",
+    });
+    await expect(diff).toContainText("await sleep(500);");
+    await expect(diff).toContainText("page.waitForResponse");
+    // The seeded repository never held the file.
+    await expect(one.getByText("No longer in the project")).toBeVisible();
+
+    // Four files: three rows, and the last behind one more press.
+    const many = chat.getByRole("region", { name: "4 files edited" });
+    await expect(many).toContainText("+8");
+    const rows = many.getByRole("button", { name: /^What changed in / });
+    await expect(rows).toHaveCount(3);
+    await many.getByRole("button", { name: "Show 1 more" }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(
+      many.getByRole("button", {
+        name: "What changed in src/a/index.ts, new file, 2 lines added",
+      }),
+    ).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
 test("V6: a long conversation stays responsive", async () => {
   test.setTimeout(90_000);
   const PROMPTS = 300;

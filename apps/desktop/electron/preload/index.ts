@@ -496,6 +496,8 @@ const conversation: DesktopConversationApi = {
     ipcRenderer.invoke(conversationChannels.summary, project, id),
   toolOutput: (project, id, call) =>
     ipcRenderer.invoke(conversationChannels.toolOutput, project, id, call),
+  turnDiff: (project, id, turn, path) =>
+    ipcRenderer.invoke(conversationChannels.turnDiff, project, id, turn, path),
   latestProposal: (project, id, leads) =>
     ipcRenderer.invoke(conversationChannels.latestProposal, project, id, leads),
   start: (request) => ipcRenderer.invoke(conversationChannels.start, request),

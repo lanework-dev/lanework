@@ -7,7 +7,7 @@
 // `subagent-transcript.ts`.
 import type { Stats } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   type AssistantTurn,
   type Attachment,
@@ -26,6 +26,7 @@ import {
   type ToolKind,
   type ToolOutput,
   type Turn,
+  type TurnFile,
   type TurnUsage,
   type UserTurn,
 } from "../../../shared/conversation";
@@ -46,6 +47,8 @@ import {
 } from "../terminal/agent-sessions";
 import { claudeStepSummary } from "../terminal/step-summary";
 import { cutOffAt, turnTail } from "../transcripts/activity";
+import { type EditRecord, TurnEditLog } from "./turn-edit-log";
+import { CLAUDE_EDIT_TOOLS, claudeChanges, claudeEditPath } from "./turn-edits";
 
 /**
  * Where Claude keeps conversation `id` of `folder`.
@@ -562,9 +565,18 @@ function reminderTaskId(line: Line): string | null {
  *   after it and the task id of Lanework's reminder. Every turn before it
  *   stays: the lines are read in file order, never by `parentUuid`, which a
  *   boundary does not have.
+ *
+ * @param edits Keep the files each turn edited (FE-284), counted as it
+ *   closes. An edit is its call's turn's, once: a compaction or another
+ *   session's message splits an answer in two, each with its own.
  */
-export function turnFold(folder: string): TurnFold {
+export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
   const turns: Turn[] = [];
+  /** The file edits asked for and not answered yet, by call. */
+  const editing = new Map<
+    string,
+    { tool: string; input: unknown; turn: AssistantTurn; record: EditRecord }
+  >();
   const calls = new Map<string, ToolCall>();
   // Where each result longer than the page is sent lies in the file, by call.
   const long = new Map<string, LineSpan>();
@@ -573,6 +585,8 @@ export function turnFold(folder: string): TurnFold {
   const close = () => {
     if (!building) return;
     building.turn.usage = finishUsage(building);
+    const files = edits?.close(building.turn.id);
+    if (files) building.turn.files = files;
     if (building.turn.blocks.length > 0 || building.turn.usage)
       turns.push(building.turn);
     building = null;
@@ -776,6 +790,28 @@ export function turnFold(folder: string): TurnFold {
             durationMs: null,
           };
           calls.set(call.id, call);
+          const edited =
+            edits && CLAUDE_EDIT_TOOLS.has(part.name)
+              ? claudeEditPath(part.input)
+              : null;
+          if (edited)
+            editing.set(call.id, {
+              tool: part.name,
+              input: part.input,
+              turn: turn.turn,
+              record: {
+                path: isAbsolute(edited)
+                  ? edited
+                  : resolve(
+                      typeof line.cwd === "string" ? line.cwd : folder,
+                      edited,
+                    ),
+                at: Number.isFinite(time) ? time : 0,
+                id: call.id,
+                call: where ?? null,
+                result: null,
+              },
+            });
           const last = blocks.at(-1);
           if (last?.type === "tools") last.calls.push(call);
           else blocks.push({ type: "tools", calls: [call] });
@@ -808,6 +844,20 @@ export function turnFold(folder: string): TurnFold {
           call.durationMs = spanMs(call.startedAt, at);
           if (call.kind === "agent" && isClaudeSubagentId(result.agentId))
             call.subagent = result.agentId;
+          const edit = editing.get(call.id);
+          if (!edit || !edits) continue;
+          editing.delete(call.id);
+          // One that failed or was denied changed nothing.
+          if (call.error) continue;
+          edits.add(
+            edit.turn.id,
+            { ...edit.record, result: where ?? null },
+            claudeChanges(edit.tool, edit.input, line.toolUseResult, text),
+          );
+          if (building?.turn !== edit.turn) {
+            const files = edits.files(edit.turn.id);
+            if (files) edit.turn.files = files;
+          }
         }
       if (building && at) {
         const b = building as Building;
@@ -935,6 +985,8 @@ export interface RowFacts {
 /** A {@link TurnFold} that also keeps what the same lines say of the session. */
 export interface RowFold extends TurnFold {
   facts: () => RowFacts;
+  /** The files each turn edited, and where each edit is written (FE-284). */
+  edits: TurnEditLog;
 }
 
 /**
@@ -963,7 +1015,8 @@ export interface FoldKind {
  * a line names, what a walk back from the end finds first.
  */
 function claudeRows(folder: string): RowFold {
-  const fold = turnFold(folder);
+  const edits = new TurnEditLog(folder);
+  const fold = turnFold(folder, edits);
   let working = claudeWorking([]);
   let cwd: string | null = null;
   let branch: string | null = null;
@@ -979,10 +1032,11 @@ function claudeRows(folder: string): RowFold {
       card = laneworkCard(row) ?? card;
     },
     facts: () => ({ working, cwd, branch, card }),
+    edits,
   };
 }
 
-const claude: FoldKind = {
+export const claude: FoldKind = {
   agent: "claude",
   make: claudeRows,
   working: claudeWorking,
@@ -1257,11 +1311,20 @@ async function foldWorking(
  * finds it. The other turns are the fold's own, shared: they go out over IPC
  * (copied as they are sent) or are read at once, never kept or changed.
  */
-function shownTurns(turns: readonly Turn[], working: boolean): Turn[] {
+function shownTurns(
+  turns: readonly Turn[],
+  working: boolean,
+  edits?: TurnEditLog,
+): Turn[] {
   const shown = turns.slice();
   const last = shown.at(-1);
   if (last?.role === "assistant")
-    shown[shown.length - 1] = shownLast(last, working);
+    shown[shown.length - 1] = shownLast(
+      last,
+      working,
+      // Counted only once it ended, never on each read of a running turn.
+      working ? undefined : (last.files ?? edits?.files(last.id)),
+    );
   return shown;
 }
 
@@ -1275,13 +1338,18 @@ const shownCopies = new WeakMap<Turn, { working: boolean; copy: Turn }>();
  * session's turns once and reuses the tag by identity, and a fresh copy here
  * on every read made the newest turn of every earlier session tagged again.
  */
-function shownLast(last: AssistantTurn, working: boolean): Turn {
+function shownLast(
+  last: AssistantTurn,
+  working: boolean,
+  files?: TurnFile[],
+): Turn {
   const known = shownCopies.get(last);
   if (known && known.working === working) return known.copy;
   const copy: Turn = {
     ...last,
     open: working,
     endedAt: working ? null : last.endedAt,
+    ...(files ? { files } : {}),
   };
   shownCopies.set(last, { working, copy });
   return copy;
@@ -1334,12 +1402,31 @@ export function readFolded(
       agent: kind.agent,
       cwd: facts.cwd,
       branch: facts.branch,
-      turns: shownTurns(entry.fold.peek(), working),
+      turns: shownTurns(entry.fold.peek(), working, entry.fold.edits),
       working,
       card: working ? facts.card : null,
       settings: null,
       truncated: entry.start > 0,
     };
+  });
+}
+
+/**
+ * `work` on `file`'s fold, brought up to date with the file first: for what
+ * is read beside the turns (`turn-files.ts`). Nothing else folds meanwhile.
+ *
+ * @throws When the file is gone.
+ */
+export function withFold<T>(
+  file: string,
+  folder: string,
+  max: number,
+  kind: FoldKind,
+  work: (fold: RowFold) => T,
+): Promise<T> {
+  return inTurn(file, async () => {
+    const { entry } = await refreshFold(file, folder, max, kind);
+    return work(entry.fold);
   });
 }
 

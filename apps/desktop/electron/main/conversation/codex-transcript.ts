@@ -10,7 +10,7 @@
 // Read-only, and nothing here imports Electron: main calls it, and a Node
 // script can drive it against a fake home folder.
 import { stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   type AssistantTurn,
   type Attachment,
@@ -42,10 +42,13 @@ import {
   type FoldKind,
   foldedFacts,
   inputText,
+  type LineSpan,
   latestFoldedProposal,
   type RowFold,
   readFolded,
 } from "./transcript";
+import { TurnEditLog } from "./turn-edit-log";
+import { codexEdits } from "./turn-edits";
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -299,8 +302,9 @@ function promptOf(item: Record<string, unknown>): {
  * @param legacy Read the old `user_message` / `agent_message` events as
  *   text: right for a rollout with no item events, wrong for one with them
  *   (see {@link codexRows}).
+ * @param edits Where the files each turn edited are kept (FE-284).
  */
-function turnBuilder(folder: string, legacy: boolean) {
+function turnBuilder(folder: string, legacy: boolean, edits?: TurnEditLog) {
   const turns: Turn[] = [];
   let building: AssistantTurn | null = null;
   let usage = { input: 0, output: 0, cached: 0, seen: false };
@@ -331,6 +335,8 @@ function turnBuilder(folder: string, legacy: boolean) {
   const close = () => {
     if (!building) return;
     building.usage = finishUsage();
+    const files = edits?.close(building.id);
+    if (files) building.files = files;
     if (building.blocks.length > 0 || building.usage) turns.push(building);
     building = null;
     usage = { input: 0, output: 0, cached: 0, seen: false };
@@ -369,7 +375,7 @@ function turnBuilder(folder: string, legacy: boolean) {
 
   return {
     /** `index`: the line's place among the lines of the fold, from 0. */
-    push(line: Line, index: number) {
+    push(line: Line, index: number, where?: LineSpan) {
       const at = str(line.timestamp) ?? "";
       const payload = record(line.payload);
       if (line.type === "turn_context") {
@@ -413,6 +419,22 @@ function turnBuilder(folder: string, legacy: boolean) {
             if (last?.type === "tools") last.calls.push(call);
             else turn.blocks.push({ type: "tools", calls: [call] });
             turn.endedAt = at;
+            if (edits && call.kind === "edit")
+              for (const { path, from, changes } of codexEdits(item, (path) =>
+                isAbsolute(path) ? path : resolve(folder, path),
+              ))
+                edits.add(
+                  turn.id,
+                  {
+                    path,
+                    ...(from ? { from } : {}),
+                    at: Date.parse(at) || 0,
+                    id,
+                    call: null,
+                    result: where ?? null,
+                  },
+                  changes,
+                );
           }
           break;
         }
@@ -481,13 +503,14 @@ function turnBuilder(folder: string, legacy: boolean) {
  */
 function codexRows(folder: string): RowFold {
   let legacy: ReturnType<typeof turnBuilder> | null = turnBuilder(folder, true);
-  const items = turnBuilder(folder, false);
+  const edits = new TurnEditLog(folder);
+  const items = turnBuilder(folder, false, edits);
   let index = 0;
   let working = false;
   let meta: Record<string, unknown> | null = null;
   let card: AgentCard | null = null;
   return {
-    push: (line) => {
+    push: (line, where) => {
       const payload = record(line.payload);
       if (line.type === "event_msg") {
         if (payload.type === "item_completed") legacy = null;
@@ -502,7 +525,7 @@ function codexRows(folder: string): RowFold {
       if (line.type === "session_meta") meta ??= payload;
       card = laneworkCard(line) ?? card;
       legacy?.push(line, index);
-      items.push(line, index);
+      items.push(line, index, where);
       index++;
     },
     // No sub-agent transcripts: no result is read back from a place.
@@ -515,6 +538,7 @@ function codexRows(folder: string): RowFold {
       branch: str(record(meta?.git).branch),
       card,
     }),
+    edits,
   };
 }
 
@@ -543,7 +567,7 @@ async function codexHead(file: string): Promise<Line | null> {
  * rewritten, folded again. Past the read limit only the end is folded, and
  * the head's `session_meta` is given the fold first (`head`).
  */
-const codex: FoldKind = {
+export const codex: FoldKind = {
   agent: "codex",
   make: codexRows,
   head: codexHead,

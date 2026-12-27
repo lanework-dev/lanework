@@ -21,6 +21,7 @@ import type {
   ConversationAgent,
   PermissionAnswer,
   Turn,
+  TurnFile,
   UserTurn,
 } from "#/../shared/conversation";
 import { splitHandoffText, splitSummary } from "#/../shared/conversation";
@@ -69,6 +70,7 @@ import { useBoard } from "#/stores/board";
 import { AssistantActions, UserActions } from "./turn-view.actions";
 import { AttachmentChip, PlacedChip, PromptToken } from "./turn-view.chips";
 import { CompactionDivider } from "./turn-view.compaction";
+import { TurnEdits } from "./turn-view.edits";
 import { HandoffDivider } from "./turn-view.handoff";
 import { LaunchedSessionCard } from "./turn-view.launched-session";
 import { launchedSessions } from "./turn-view.launched-session.utils";
@@ -539,6 +541,15 @@ function AssistantView({
       }
     />
   );
+  // The files it edited (FE-284), after its words and before its actions.
+  const edits = !turn.open && turn.files && turn.files.length > 0 && (
+    <TurnEdits
+      files={turn.files}
+      turn={turn.id}
+      slug={slug}
+      conversation={conversation}
+    />
+  );
   if (messenger) {
     // FE-213: each paragraph a bubble; the tools and cards between them
     // small, under the bubbles; the mark beside each cluster's last.
@@ -656,6 +667,7 @@ function AssistantView({
             <WorkingRow since={since} />
           </Aside>
         )}
+        {edits && <Aside>{edits}</Aside>}
         {actions && <Aside>{actions}</Aside>}
         {!turn.open && sourcesOpen && sources.length > 0 && (
           <Aside>
@@ -732,6 +744,7 @@ function AssistantView({
         return null;
       })}
       {pending && <WorkingRow since={since} />}
+      {edits}
       {actions}
       {!turn.open && sourcesOpen && sources.length > 0 && (
         <SourcesList id={sourcesId} sources={sources} />
@@ -739,6 +752,20 @@ function AssistantView({
     </div>
   );
 }
+
+/** A sub-agent may edit on after its turn ended: the files can change. */
+const sameFiles = (a: TurnFile[] = [], b: TurnFile[] = []) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((file, at) => {
+      const other = b[at];
+      return (
+        file.path === other?.path &&
+        file.op === other.op &&
+        file.added === other.added &&
+        file.removed === other.removed
+      );
+    }));
 
 /**
  * One turn of the chat, memoized.
@@ -857,7 +884,8 @@ export const TurnView = memo(
       return (
         a.turn.endedAt === b.turn.endedAt &&
         a.turn.blocks.length === b.turn.blocks.length &&
-        a.turn.usage?.output === b.turn.usage?.output
+        a.turn.usage?.output === b.turn.usage?.output &&
+        sameFiles(a.turn.files, b.turn.files)
       );
     }
     if (a.turn.role === "compaction" && b.turn.role === "compaction")

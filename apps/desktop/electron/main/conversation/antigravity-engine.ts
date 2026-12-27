@@ -30,7 +30,7 @@
 // logged or sent: agy holds them in its profile.
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join } from "node:path";
 import type { AssistantAskPlan } from "../../../shared/assistant";
 import {
@@ -100,7 +100,11 @@ import { workerGitRule } from "../orchestration/git-guard";
 import { autoAllow, engineMayAnswer, noteSubject } from "../permissions/gate";
 import { isInside, unwrapShell } from "../permissions/matcher";
 import { recordAntigravityTurn } from "../reports/rollup";
-import { appendAntigravityTurn, openAntigravityLog } from "./antigravity-log";
+import {
+  appendAntigravityTurn,
+  openAntigravityLog,
+  type TurnDiffs,
+} from "./antigravity-log";
 import {
   type AntigravityOptionsProbe,
   effortsOf,
@@ -112,6 +116,7 @@ import {
   type AgyAskedQuestion,
   type AgyToolState,
   agyAnswerText,
+  agyEdits,
   agyQuestionsOf,
   agySubject,
   agyToolCall,
@@ -144,6 +149,7 @@ import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
 import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
+import { netFiles, netPatch, shownPath, turnFiles } from "./turn-edits";
 import type { TurnFailure, TurnOutcome } from "./usage-limits";
 
 /** What an {@link AntigravityEngine} needs from main; `spawn` is a seam. */
@@ -196,6 +202,9 @@ const CLIENT_CAPABILITIES = {
   fs: { readTextFile: false, writeTextFile: false },
   terminal: false,
 };
+
+/** The most of one turn's diffs its log keeps, in characters (FE-284). */
+const DIFFS_MAX = 2 * 1024 * 1024;
 
 /** agy's error when it has no sign-in and no display to start one. */
 const NO_BROWSER = /^No browser is available here/;
@@ -1374,9 +1383,41 @@ export class AntigravityEngine implements ConversationEngine {
   private log(turn: Turn): void {
     const id = this.conversation;
     if (!id) return;
+    const diffs = turn.role === "assistant" ? this.fileDiffs(turn) : undefined;
     this.logged = this.logged
-      .then(() => appendAntigravityTurn(id, turn, this.deps.home))
+      .then(() => appendAntigravityTurn(id, turn, this.deps.home, diffs))
       .catch(() => {});
+  }
+
+  /**
+   * Count the files `turn` edited onto it (FE-284), and answer their diffs:
+   * what agy told of them is dropped with the turn.
+   */
+  private fileDiffs(turn: AssistantTurn): TurnDiffs | undefined {
+    const edits = turn.blocks.flatMap((block) =>
+      block.type === "tools"
+        ? block.calls.flatMap((call) => {
+            const state = this.tools.get(call.id);
+            return state ? agyEdits(state, this.folder) : [];
+          })
+        : [],
+    );
+    if (!edits.length) return undefined;
+    turn.files = turnFiles(edits, this.folder, homedir());
+    const diffs: TurnDiffs = {};
+    let room = DIFFS_MAX;
+    for (const file of netFiles(edits)) {
+      const path = shownPath(file.path, this.folder, homedir());
+      const diff = netPatch(file, path);
+      const fits = diff.patch.length <= room;
+      if (fits) room -= diff.patch.length;
+      diffs[path] = {
+        ...diff,
+        ...(fits ? {} : { patch: "", partial: true }),
+        file: file.path,
+      };
+    }
+    return diffs;
   }
 
   /**

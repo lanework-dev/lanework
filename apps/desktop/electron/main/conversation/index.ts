@@ -109,6 +109,7 @@ import {
   splitSummary,
   type ToolOutput,
   type Turn,
+  type TurnFileDiff,
   type TurnSession,
   turnBytes,
   type UsageLimitsState,
@@ -249,6 +250,7 @@ import { probeAntigravityOptions } from "./antigravity-engine";
 import {
   isAntigravityConversation,
   readAntigravityConversation,
+  readAntigravityTurnDiff,
 } from "./antigravity-log";
 import {
   createAntigravityModels,
@@ -338,6 +340,11 @@ import {
   isOpenCodeConversation,
   readOpenCodeConversation,
 } from "./opencode-transcript";
+import {
+  readOpenCodeChildren,
+  readOpenCodeTurnDiff,
+  withOpenCodeFiles,
+} from "./opencode-turn-files";
 import { contentOf, isMessageId, sendRequest } from "./outgoing";
 import { reportOf } from "./peer-report";
 import { createPhoneTurns, isEnvelope } from "./phone-turn";
@@ -365,6 +372,12 @@ import {
   readToolOutput,
   transcriptPath,
 } from "./transcript";
+import {
+  countSubagentFiles,
+  readTurnDiff,
+  type Wanted,
+  withSubagentFiles,
+} from "./turn-files";
 import { createUsageLimits, keptOf } from "./usage-limits";
 
 /**
@@ -1667,6 +1680,22 @@ function turnRef(value: unknown): string {
 }
 
 /**
+ * The path of a file a turn edited, as the page sent it back.
+ *
+ * @throws When it is not a path.
+ */
+function editedPath(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 4096 ||
+    value.includes("\0")
+  )
+    throw new Error("A valid file is required");
+  return value;
+}
+
+/**
  * How many user turns a `readBefore` page may hold.
  *
  * @throws When it is neither absent nor a whole number in range.
@@ -1841,6 +1870,27 @@ async function readAny(folder: string, id: string): Promise<Conversation> {
       return readAntigravityConversation(folder, id);
     default:
       return readConversation(agentHome(), folder, id);
+  }
+}
+
+/** What turn `turn` of conversation `id` changed in `path` (FE-284). */
+async function turnDiffOf(
+  folder: string,
+  id: string,
+  turn: string,
+  path: string,
+): Promise<TurnFileDiff> {
+  const agent = await agentOf(folder, id);
+  switch (agent) {
+    case "opencode":
+      return readOpenCodeTurnDiff(opencodeData(), folder, id, turn, path);
+    case "antigravity":
+      return readAntigravityTurnDiff(folder, id, turn, path);
+    case "claude":
+    case "codex":
+      return readTurnDiff(agentHome(), folder, id, agent, turn, path);
+    default:
+      throw new Error("That conversation has no transcript.");
   }
 }
 
@@ -5081,6 +5131,46 @@ export function registerConversation(
     };
   };
 
+  /** The folder `conversation`'s agent runs in, and so its transcript's. */
+  const runFolderOf = async (project: string, conversation: string) =>
+    workerFolderOf(project, conversation) ??
+    routineFolderOf(conversation) ??
+    (await folderOf(project));
+
+  /**
+   * Get ready the files the sub-agents of the wanted turns edited (FE-284),
+   * for {@link withFiles}: before the read, as nothing may wait after it. A
+   * turn whose sub-agents cannot be read lists its own files.
+   */
+  const readyFiles = async (
+    project: string,
+    conversation: string,
+    want: Wanted,
+  ): Promise<void> => {
+    const folder = await runFolderOf(project, conversation);
+    const { chain } = await threadOf(project, conversation);
+    const sessions = chain.length
+      ? chain.map((entry) => entry.conversation)
+      : [conversation];
+    await Promise.all(
+      sessions.map(async (session) => {
+        const agent = await agentOf(folder, session);
+        if (agent === "opencode")
+          await readOpenCodeChildren(opencodeData(), folder, session);
+        else if (agent === "claude" || agent === "codex")
+          await countSubagentFiles(agentHome(), folder, session, agent, want);
+      }),
+    ).catch(() => {});
+  };
+
+  /** `shown`, some of `turns`, with every file each turn edited. */
+  const withFiles = (conversation: string, turns: Turn[], shown: Turn[]) =>
+    withOpenCodeFiles(
+      conversation,
+      turns,
+      withSubagentFiles(conversation, shown),
+    );
+
   /** Every turn an image badge may name, a thread's every session's. */
   const imageTurns = async (project: string, conversation: string) =>
     (await readWhole(project, conversation)).turns;
@@ -5105,24 +5195,24 @@ export function registerConversation(
       // Asked before the read: nothing may be awaited after `seq`.
       const launchedBy = launcherOfConversation(conversation);
       const managed = (await managerOf(launchedBy)) !== null;
+      await readyFiles(project, conversation, full ? { all: true } : {});
       const read = await readWhole(project, conversation);
       // NOTE: Taken once read, with nothing awaited after: every event up to
       // it went out before this answer (one pipe, in order), so a page drops
       // a replayed one at or below it that the read already holds.
       const seq = stream.seq(project, conversation);
-      if (full) return { ...read, earlier: 0, seq, launchedBy, managed };
-      const start = windowStart(read.turns);
-      return start > 0
-        ? {
-            ...read,
-            turns: read.turns.slice(start),
-            earlier: start,
-            summary: summaryOf(conversation, read.turns, start),
-            seq,
-            launchedBy,
-            managed,
-          }
-        : { ...read, earlier: 0, seq, launchedBy, managed };
+      const start = full ? 0 : windowStart(read.turns);
+      return {
+        ...read,
+        turns: withFiles(conversation, read.turns, read.turns.slice(start)),
+        earlier: start,
+        ...(start > 0
+          ? { summary: summaryOf(conversation, read.turns, start) }
+          : {}),
+        seq,
+        launchedBy,
+        managed,
+      };
     },
   );
 
@@ -5174,6 +5264,7 @@ export function registerConversation(
       const { project, conversation } = conversationOf(args);
       const before = turnRef(args[2]);
       const limit = pageLimit(args[3]);
+      await readyFiles(project, conversation, { before, limit });
       const { turns } = await readWhole(project, conversation);
       // From the end: the turn asked from is the oldest the page holds,
       // nearer the end than the start.
@@ -5184,7 +5275,10 @@ export function registerConversation(
           "That part of the conversation changed. Read it again.",
         );
       const start = windowStart(turns, end, limit);
-      return { turns: turns.slice(start, end), earlier: start };
+      return {
+        turns: withFiles(conversation, turns, turns.slice(start, end)),
+        earlier: start,
+      };
     },
   );
 
@@ -5355,6 +5449,40 @@ export function registerConversation(
         if (found) return found;
       }
       throw new Error("That tool result is not in the transcript.");
+    },
+  );
+
+  // One file's diff of one turn (FE-284), when its row is unfolded.
+  // NOTE: The path is only looked up among the files the transcript says the
+  // turn edited: nothing is opened by it.
+  handle(
+    conversationChannels.turnDiff,
+    devUrl,
+    async (args): Promise<TurnFileDiff> => {
+      await ready;
+      if (args.length !== 4)
+        throw new Error(
+          "A project, a conversation, a turn and a file are required",
+        );
+      const { project, conversation } = conversationOf(args);
+      const turn = turnRef(args[2]);
+      const path = editedPath(args[3]);
+      const folder = await runFolderOf(project, conversation);
+      // As `toolOutput`: the turn is one session's of the thread.
+      const { chain } = await threadOf(project, conversation);
+      const candidates = chain.length
+        ? chain.map((entry) => entry.conversation).reverse()
+        : [conversation];
+      for (const session of candidates) {
+        const found = await turnDiffOf(folder, session, turn, path).catch(
+          (error: unknown) => {
+            if (candidates.length === 1) throw error;
+            return null;
+          },
+        );
+        if (found) return found;
+      }
+      throw new Error("That turn did not edit this file.");
     },
   );
 
