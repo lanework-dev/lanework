@@ -45,6 +45,10 @@ function sendViewCommand(command: ViewCommand): void {
  * - What's New (INF-11/D8) opens this version's release notes again, the
  *   ones shown once after an update. Beside About on macOS, in File
  *   elsewhere.
+ * - NOTE: Toggle Full Screen is an item of our own on macOS, not the role.
+ *   For the role AppKit adds a hidden twin with the other key (🌐F and ⌃⌘F),
+ *   and Electron shows that twin when the menu opens (electron#52821). The
+ *   cost is 🌐F, which only the role's action gets.
  */
 export function installMenu(): void {
   const mac = process.platform === "darwin";
@@ -90,6 +94,14 @@ export function installMenu(): void {
     label: mac ? "Close Window" : "Close",
     click: (_item, window) => window?.close(),
   };
+  const fullScreen: MenuItemConstructorOptions = mac
+    ? {
+        id: "toggle-full-screen",
+        label: "Toggle Full Screen",
+        accelerator: "Ctrl+Command+F",
+        click: (_item, window) => window?.setFullScreen(!window.isFullScreen()),
+      }
+    : { role: "togglefullscreen" };
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [
@@ -176,7 +188,7 @@ export function installMenu(): void {
             ]
           : []),
         { type: "separator" },
-        { role: "togglefullscreen" },
+        fullScreen,
       ],
     },
     // The Window role has no Close on macOS but does elsewhere, so other
