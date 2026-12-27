@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select";
+import { Switch } from "#/components/ui/switch";
 import { findDesktopSurface } from "#/server/desktop";
 
 /** One choice, in the list and on the closed control: its icon and name. */
@@ -42,6 +43,8 @@ function Target({ id, settings }: { id: string; settings: LinkSettings }) {
 export function BrowserSection() {
   const [settings, setSettings] = useState<LinkSettings | null>(null);
   const [clearing, setClearing] = useState(false);
+  // Null until main has said: the switch then shows neither.
+  const [agents, setAgents] = useState<boolean | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -55,6 +58,26 @@ export function BrowserSection() {
       disposed = true;
     };
   }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    void findDesktopSurface("browser")
+      ?.agentsAllowed()
+      .then((on) => {
+        if (!disposed) setAgents(on);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  const allow = (on: boolean) => {
+    setAgents(on);
+    void findDesktopSurface("browser")
+      ?.allowAgents(on)
+      .catch(() => setAgents(!on));
+  };
 
   const change = (target: string) => {
     if (!settings) return;
@@ -122,6 +145,21 @@ export function BrowserSection() {
           {
             title: "Pages in Lanework",
             rows: [
+              {
+                label: "Agents can use this project's pages",
+                description:
+                  "Agents open, read and press on pages your project serves on this Mac. Other sites are yours alone.",
+                keywords:
+                  "agent agents browser localhost page control automate click screenshot",
+                control: (
+                  <Switch
+                    aria-label="Agents can use this project's pages"
+                    checked={agents ?? false}
+                    disabled={agents === null}
+                    onCheckedChange={allow}
+                  />
+                ),
+              },
               {
                 label: "Browsing data",
                 description:

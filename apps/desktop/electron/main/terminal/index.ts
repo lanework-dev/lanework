@@ -74,6 +74,7 @@ import {
   registerTabInstanceReader,
   resolveInstance,
 } from "../accounts/instances";
+import { forgetAgent } from "../browser/agent";
 import { readAntigravityConversation } from "../conversation/antigravity-log";
 import { sharedContextUsageStore } from "../conversation/context-usage-store";
 import { reportDatabaseError } from "../database-error";
@@ -140,7 +141,7 @@ import {
 } from "./background-tasks";
 import { runOpencode } from "./opencode-cli";
 import { opencodeDataDirOf, opencodeOwns } from "./opencode-sessions";
-import { listPorts, stopPort } from "./ports";
+import { listPorts, type PortOwner, portOwner, stopPort } from "./ports";
 import { createTabKeeper, type SavedTab, type TabKeeper } from "./reopen-tabs";
 import { readSubagentTranscript, subagentRequest } from "./subagent-transcript";
 import { foldThreads, type RailThreads } from "./thread-rail";
@@ -1203,6 +1204,29 @@ async function liveTerminalPids(project: string): Promise<number[]> {
 }
 
 /**
+ * Whose `port` is, for an agent of `project` (BE-77), by what the ports strip
+ * goes by: the project's folders, `folder` (the caller's own, which may be a
+ * worktree) and its open terminals.
+ */
+export async function projectPortOwner(
+  project: string,
+  folder: string | null,
+  port: number,
+  own: ReadonlySet<number>,
+): Promise<PortOwner> {
+  const [folders, terminals] = await Promise.all([
+    projectFolders(project),
+    liveTerminalPids(project),
+  ]);
+  return portOwner(
+    folder ? [...folders, folder] : folders,
+    terminals,
+    port,
+    own,
+  );
+}
+
+/**
  * `project`'s tabs, each agent tab on the conversation it is on NOW.
  *
  * A tab that moved is moved in the host too, which tells every window, so
@@ -1441,6 +1465,7 @@ export async function moveChatsForKit(
           runCodex,
           sessionStore(),
         );
+        forgetAgent(id);
         if (row?.project) touchRail(row.project);
       } else {
         if (!(await isFolderChat(agentHome(), folder, agent, id, "archive"))) {
@@ -2239,6 +2264,7 @@ export function registerTerminal(devUrl?: string): void {
         runOpencode,
         sessionStore(),
       );
+      forgetAgent(id);
       // FE-224: its last context count goes with it.
       if (agent === "claude")
         await sharedContextUsageStore()
@@ -2261,6 +2287,7 @@ export function registerTerminal(devUrl?: string): void {
       if (await runningInTab(project, agent, id))
         throw new Error("Stop this conversation before removing it.");
       sessionStore().removeSession(mark);
+      forgetAgent(id);
       return agentSessionsOf(project);
     },
   );
@@ -2355,6 +2382,7 @@ export function registerTerminal(devUrl?: string): void {
         runCodex,
         sessionStore(),
       );
+      forgetAgent(id);
       return agentSessionsOf(project);
     },
   );

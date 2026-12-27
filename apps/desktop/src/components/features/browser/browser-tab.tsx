@@ -5,10 +5,12 @@ import {
   ArrowUpRight01Icon,
   Cancel01Icon,
   CursorInWindowIcon,
+  CursorPointer01Icon,
   Delete02Icon,
   Globe02Icon,
   MoreHorizontalIcon,
   Refresh01Icon,
+  UserIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
@@ -27,6 +29,7 @@ import {
   parseAddress,
 } from "#/../shared/browser";
 import { ClearBrowsingData } from "#/components/shared/browser/clear-browsing-data";
+import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -295,6 +298,51 @@ function PageSlot({ tab, page }: { tab: string; page?: BrowserPage }) {
   );
 }
 
+/** Which chat's agent has the page (BE-77), and the user's way to take it. */
+function AgentBar({ tab }: { tab: string }) {
+  const agent = useBrowser((state) => state.agents[tab]);
+  if (!agent) return null;
+  const paused = agent.state === "paused";
+  return (
+    <div
+      role="status"
+      data-testid="browser-agent"
+      className="border-border bg-muted/40 flex min-h-9 shrink-0 items-center gap-2 border-b py-1 pr-2 pl-3 text-xs"
+    >
+      {agent.state === "working" ? (
+        <OrbitSpinner className="text-foreground size-3.5 shrink-0" />
+      ) : (
+        <HugeiconsIcon
+          icon={paused ? UserIcon : CursorPointer01Icon}
+          className="text-muted-foreground size-3.5 shrink-0"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      )}
+      <span className="text-muted-foreground flex min-w-0 flex-1 gap-1">
+        <span className="shrink-0">
+          {paused ? "You have control from" : "Used by"}
+        </span>
+        <span className="text-foreground truncate font-medium">
+          {agent.title}
+        </span>
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        onClick={() =>
+          void findDesktopSurface("browser")
+            ?.control(tab, !paused)
+            .catch(() => {})
+        }
+      >
+        {paused ? "Hand back" : "Take control"}
+      </Button>
+    </div>
+  );
+}
+
 /** A web page in the side panel (FE-286): its toolbar, and its place. */
 export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
   const page = useBrowser((state) => state.pages[tab.key]);
@@ -302,6 +350,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
   const outside = useOutsideName();
   const [clearing, setClearing] = useState(false);
   // A page has no address of its own until it starts to load.
+  // An agent's tab is blank until main has it (BE-77).
   const url = page?.url || tab.url || "";
   const act = (action: BrowserAction) =>
     void findDesktopSurface("browser")?.act(tab.key, action);
@@ -415,6 +464,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <AgentBar tab={tab.key} />
       {url ? (
         <PageSlot tab={tab.key} page={page} />
       ) : (

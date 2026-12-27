@@ -1,8 +1,10 @@
 // FE-237: the body of a Lanework tool's permission prompt. Display only: the
 // summary comes from `laneworkPrompt`, long text is folded (never dropped),
 // and the raw input stays in the card's Input row.
+import { useEffect, useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { cn } from "#/lib/utils";
+import { findDesktopSurface } from "#/server/desktop";
 import type {
   LanePrompt,
   PromptChecklist,
@@ -104,7 +106,41 @@ function MessageBlock({ to, text }: { to: string; text: string }) {
   );
 }
 
-export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
+/** The control an act is for, in the page's own words: a ref says nothing. */
+function PageControl({
+  conversation,
+  control,
+}: {
+  conversation: string;
+  control: string;
+}) {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    void findDesktopSurface("browser")
+      ?.refName(conversation, control)
+      .then((said) => {
+        if (!disposed) setName(said);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [conversation, control]);
+  return (
+    <p className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug font-medium [overflow-wrap:anywhere]">
+      {name ?? `Control ${control}`}
+    </p>
+  );
+}
+
+export function LanePromptBody({
+  prompt,
+  conversation,
+}: {
+  prompt: LanePrompt;
+  conversation: string | null;
+}) {
   const lead = prompt.lead.length > 0 || prompt.warning;
   return (
     <div className="flex min-w-0 flex-col gap-3 ps-6">
@@ -115,6 +151,9 @@ export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
           </div>
           {prompt.warning && <Risk labels={[prompt.warning]} />}
         </div>
+      )}
+      {prompt.control && conversation && (
+        <PageControl conversation={conversation} control={prompt.control} />
       )}
       {prompt.headline && (
         <p className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug font-medium [overflow-wrap:anywhere]">

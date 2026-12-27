@@ -194,7 +194,6 @@ test("main refuses a webview of any other profile, scheme or preload", async () 
       "file:///etc/passwd",
       "app://lanework/",
       "data:text/html,x",
-      "about:blank",
       "https://user:pass@example.com/",
     ])
       expect(await attach({ src, partition: PARTITION }), src).toBe(false);

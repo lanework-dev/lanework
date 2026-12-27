@@ -13,6 +13,7 @@ import {
   BubbleChatIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
+  CursorPointer01Icon,
   Folder02Icon,
   GitCommitIcon,
   Globe02Icon,
@@ -170,6 +171,7 @@ function SidePaneTabs({
   );
 
   const pages = useBrowser((state) => state.pages);
+  const agents = useBrowser((state) => state.agents);
 
   // A tab opened from the chat may land past the strip's edge.
   const strip = useRef<HTMLDivElement>(null);
@@ -240,6 +242,7 @@ function SidePaneTabs({
           {tabs.map((tab, index) => {
             const { title, lead } = nameOf(tab);
             const page = tab.kind === "browser" ? pages[tab.key] : undefined;
+            const agent = agents[tab.key];
             const isFile = tab.kind === "file" || tab.kind === "session-file";
             return (
               <SidePaneTabChip
@@ -247,9 +250,19 @@ function SidePaneTabs({
                 id={tab.key}
                 title={title}
                 // A page names itself, so the tooltip says whose it is.
-                hint={isFile ? tab.path : page ? pageHost(page.url) : title}
+                hint={
+                  isFile
+                    ? tab.path
+                    : agent
+                      ? `Used by ${agent.title}`
+                      : page
+                        ? pageHost(page.url)
+                        : title
+                }
                 icon={
-                  isTabWorking(tab, sessions) || page?.loading ? (
+                  isTabWorking(tab, sessions) ||
+                  page?.loading ||
+                  agent?.state === "working" ? (
                     <OrbitSpinner className="text-foreground size-3.5" />
                   ) : isFile ? (
                     <FileTypeIcon path={tab.path} className="size-3.5" />
@@ -261,7 +274,7 @@ function SidePaneTabs({
                     />
                   ) : (
                     <HugeiconsIcon
-                      icon={tabIcon(tab.kind)}
+                      icon={agent ? CursorPointer01Icon : tabIcon(tab.kind)}
                       className="size-3.5"
                       strokeWidth={1.8}
                       aria-hidden="true"

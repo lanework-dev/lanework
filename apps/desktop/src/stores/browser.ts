@@ -2,7 +2,9 @@
 // them. The tabs themselves are in `side-pane.ts`; the pages are main's.
 import { create } from "zustand";
 import { type BrowserPage, isPageUrl } from "#/../shared/browser";
+import type { AgentTab, BrowserAgent } from "#/../shared/browser-agent";
 import { findDesktopSurface } from "#/server/desktop";
+import { useBoard } from "./board";
 import { mainComposer } from "./composer-handoff";
 import { notify } from "./notify";
 import { browserTabs, useSidePane } from "./side-pane";
@@ -16,6 +18,8 @@ interface BrowserState {
   picking: string | null;
   /** The tab whose new page takes the keys: its address was just typed. */
   focusing: string | null;
+  /** By tab key: the chat whose agent has it (BE-77). */
+  agents: Record<string, BrowserAgent | undefined>;
   /** Moves when the profile was cleared: every page is made again. */
   epoch: number;
 }
@@ -25,6 +29,7 @@ export const useBrowser = create<BrowserState>(() => ({
   shown: null,
   picking: null,
   focusing: null,
+  agents: {},
   epoch: 0,
 }));
 
@@ -38,6 +43,22 @@ export function setPage(tab: string, page: BrowserPage): void {
   if (!browserTabs(useSidePane.getState()).some(({ key }) => key === tab))
     return;
   useBrowser.setState(({ pages }) => ({ pages: { ...pages, [tab]: page } }));
+}
+
+/** What main says of the agent that has `tab`; null once none does. */
+export function setAgent(tab: string, agent: BrowserAgent | null): void {
+  useBrowser.setState(({ agents }) => {
+    const { [tab]: _was, ...rest } = agents;
+    return { agents: agent ? { ...rest, [tab]: agent } : rest };
+  });
+}
+
+/** Make the tab an agent of `project` asked for, blank: main takes it from there. */
+export function openAgentTab({ project, id }: AgentTab): void {
+  const found = useBoard
+    .getState()
+    .projects.find((entry) => (entry.id ?? entry.slug) === project);
+  if (found) useSidePane.getState().addAgentTab(found.slug, id);
 }
 
 /** Go to `url` in `tab`, which makes its page when it has none yet. */

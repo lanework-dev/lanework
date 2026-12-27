@@ -37,6 +37,7 @@ Rules the gate or review holds the code to.
 - [Board lanes](agents/lanes.md) and [streams](agents/streams.md): how cards move and split.
 - [The checkpoint hook](agents/checkpoint-hook.md): the progress an agent leaves after each turn.
 - [Lanework Kit for agents](agents/lanework-kit.md): when to search with it, and how.
+- [Browser tools](agents/browser-tools.md): how agents use the project's localhost pages.
 - [Task-id history](agents/id-history.md): old card ids after the board moves.
 
 ## Archive

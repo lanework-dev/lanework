@@ -1690,6 +1690,12 @@ const browser: DesktopBrowserApi = {
   cancelPick: (tab) => ipcRenderer.invoke(browserChannels.cancelPick, tab),
   clear: () => ipcRenderer.invoke(browserChannels.clear),
   setProject: (slug) => ipcRenderer.invoke(browserChannels.setProject, slug),
+  control: (tab, taken) =>
+    ipcRenderer.invoke(browserChannels.control, tab, taken),
+  refName: (conversation, ref) =>
+    ipcRenderer.invoke(browserChannels.refName, conversation, ref),
+  agentsAllowed: () => ipcRenderer.invoke(browserChannels.agentsAllowed),
+  allowAgents: (on) => ipcRenderer.invoke(browserChannels.allowAgents, on),
   onPage: (listener) =>
     subscribe<Parameters<typeof listener>>(browserChannels.page, (args) =>
       listener(...args),
@@ -1706,6 +1712,11 @@ const browser: DesktopBrowserApi = {
   onDownloadRefused: (listener) =>
     subscribe(browserChannels.downloadRefused, () => listener()),
   onCleared: (listener) => subscribe(browserChannels.cleared, () => listener()),
+  onAgent: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.agent, (args) =>
+      listener(...args),
+    ),
+  onAgentTab: (listener) => subscribe(browserChannels.agentTab, listener),
 };
 
 /** Pick (FE-280): main refuses it in a release. */

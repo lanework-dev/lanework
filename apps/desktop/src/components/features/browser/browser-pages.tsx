@@ -5,7 +5,14 @@ import { BROWSER_PARTITION } from "#/../shared/browser";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
-import { closePage, reopenPages, setPage, useBrowser } from "#/stores/browser";
+import {
+  closePage,
+  openAgentTab,
+  reopenPages,
+  setAgent,
+  setPage,
+  useBrowser,
+} from "#/stores/browser";
 import { notify } from "#/stores/notify";
 import {
   browserTabs,
@@ -27,6 +34,10 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
     (state) => state.shown === tab.key && !state.pages[tab.key]?.problem,
   );
   const focusing = useBrowser((state) => state.focusing === tab.key);
+  // An agent's page is laid out and drawn while it works, seen or not.
+  const working = useBrowser(
+    (state) => state.agents[tab.key]?.state === "working",
+  );
   const [contentsId, setContentsId] = useState<number | null>(null);
   const attached = contentsId !== null;
 
@@ -89,7 +100,11 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
       src={tab.url}
       data-testid="browser-page"
       data-tab={tab.key}
-      className={cn("browser-page", !visible && "browser-page-away")}
+      className={cn(
+        "browser-page",
+        !visible && (working ? "browser-page-behind" : "browser-page-away"),
+      )}
+      inert={!visible}
     />
   );
 }
@@ -175,6 +190,8 @@ export function BrowserPages() {
         }),
       ),
       surface.onCleared(reopenPages),
+      surface.onAgent(setAgent),
+      surface.onAgentTab(openAgentTab),
     ];
     return () => {
       for (const stop of stops) stop();

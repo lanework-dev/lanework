@@ -167,6 +167,12 @@ import {
 } from "../assistant/reports";
 import { routineToolCall } from "../assistant/routine-tools";
 import { assistantPolicyOf } from "../autonomy/service";
+import {
+  agentsAllowed,
+  agentTurnEnded,
+  browserCall,
+  onAgentsAllowed,
+} from "../browser/agent";
 import { activeClaude } from "../connectors/active-claude";
 import { connectorInventory } from "../connectors/inventory";
 import { fileCommits } from "../git/file-history";
@@ -2649,6 +2655,7 @@ export function registerConversation(
     revoke: (token) => sessions?.revokeOpenCodeFolder(token),
     shim: () => (existsSync(controlShimPath()) ? controlShimPath() : null),
     cli: () => controlCliPath(),
+    browser: agentsAllowed,
   });
   const engines = createEngines({
     cli: claudeCli,
@@ -2893,6 +2900,23 @@ export function registerConversation(
         commits: (limit) => fileCommits(folder, path, limit),
         board: () => historyBoard(project),
       }),
+    // BE-77: a page belongs to the thread, whichever session of it runs.
+    browser: {
+      offered: agentsAllowed,
+      call: ({ project, folder, conversation }, action, input) => {
+        const head = handoffs.now.headOf(conversation);
+        return browserCall(
+          {
+            project,
+            folder,
+            conversation: head,
+            title: sessionTitleOf(head) ?? "",
+          },
+          action,
+          input,
+        );
+      },
+    },
     // PD-14: a suggestion lands in the pending list; the user's click on the
     // Memory screen is what makes it a rule.
     rules: { read: readRules, suggest: suggestRule },
@@ -2913,6 +2937,17 @@ export function registerConversation(
     },
   });
   const conductors = sessions;
+  // BE-77: a page is a turn's to use. What waits on one ends with it, however
+  // it ended; and a moved switch counts from each process's next start.
+  onConversationEvent((event) => {
+    if (
+      event.type === "state" &&
+      event.engine.state !== "running" &&
+      event.engine.state !== "starting"
+    )
+      agentTurnEnded(handoffs.now.headOf(event.conversation));
+  });
+  onAgentsAllowed(() => void engines.restartAll());
   setChainSteps((project, id) => conductors.isChainStep(project, id));
 
   /**

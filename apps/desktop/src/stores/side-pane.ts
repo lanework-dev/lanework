@@ -238,6 +238,12 @@ interface SidePaneState {
   openReports: (slug: string, conductor: string, turns: PeerTurn[]) => void;
   /** Shows a web page in a new tab; an empty one with no `url`. */
   openBrowser: (slug: string, url: string | null, replaceKey?: string) => void;
+  /**
+   * Adds an agent's Browser tab (BE-77), blank, to `slug`'s panel. It is shown
+   * at once only in a panel that is open on that project and that the user is
+   * not at work in: no project changes, no panel opens, nothing takes the keys.
+   */
+  addAgentTab: (slug: string, id: string) => void;
   /** Opens a Browser tab with another page the next time it has none. */
   setBrowserUrl: (key: string, url: string) => void;
   selectTab: (key: string) => void;
@@ -570,6 +576,38 @@ export const useSidePane = create<SidePaneState>((set) => ({
         { kind: "browser", slug, id, url, key },
         replaceKey,
       );
+    }),
+  addAgentTab: (slug, id) =>
+    set((state) => {
+      const key = browserTabKey(slug, id);
+      const tab: SidePaneTab = {
+        kind: "browser",
+        slug,
+        id,
+        url: "about:blank",
+        key,
+      };
+      if (state.slug !== slug) {
+        const saved = state.byProject[slug];
+        return {
+          byProject: {
+            ...state.byProject,
+            [slug]: {
+              open: saved?.open ?? false,
+              tabs: [...(saved?.tabs ?? []), tab],
+              activeId: saved?.activeId ?? key,
+            },
+          },
+        };
+      }
+      const busy =
+        !state.open ||
+        document.activeElement?.closest('[data-testid="side-pane"],webview') !=
+          null;
+      return {
+        tabs: [...state.tabs, tab],
+        activeId: busy ? (state.activeId ?? key) : key,
+      };
     }),
   setBrowserUrl: (key, url) =>
     set((state) => {

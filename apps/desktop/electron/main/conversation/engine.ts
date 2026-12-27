@@ -2456,6 +2456,25 @@ export function createEngines(input: EngineDeps) {
     },
 
     /**
+     * Start every live engine anew before its next turn, as {@link retrust}
+     * does: what its process was started with has changed (BE-77).
+     */
+    async restartAll(): Promise<void> {
+      await Promise.all(
+        [...engines.values()]
+          .filter((engine) => engine.alive())
+          .map(async (engine) => {
+            if (engine.busy) {
+              engine.stale = true;
+              return;
+            }
+            await engine.halt();
+            engine.emitState();
+          }),
+      );
+    },
+
+    /**
      * Move conversation `conversation` of `agent` to harness instance
      * `instance` (FE-197/D3), and store it. Its live engine restarts on it
      * and resumes the conversation: an idle one stops now and starts on the

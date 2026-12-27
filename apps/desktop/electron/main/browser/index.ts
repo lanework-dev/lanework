@@ -9,6 +9,7 @@ import {
 } from "../../../shared/browser";
 import { broadcast, handle } from "../ipc";
 import { arity } from "../ipc-args";
+import { agentsAllowed, allowAgents, refName, setUserControl } from "./agent";
 import {
   allGuests,
   type Guest,
@@ -63,17 +64,23 @@ export function registerBrowser(devUrl?: string): void {
   handle(browserChannels.navigate, devUrl, (args, sender) => {
     const [tab, url] = arity(args, 2);
     if (!isPageUrl(url)) throw new Error("An http(s) address is required");
-    go(guest(tab, sender), url);
+    const on = guest(tab, sender);
+    on.agent?.userActed();
+    go(on, url);
   });
   handle(browserChannels.act, devUrl, (args, sender) => {
     const [tab, action] = arity(args, 2);
     if (!BROWSER_ACTIONS.includes(action as BrowserAction))
       throw new Error("Unknown action");
-    act(guest(tab, sender), action as BrowserAction);
+    const on = guest(tab, sender);
+    on.agent?.userActed();
+    act(on, action as BrowserAction);
   });
-  handle(browserChannels.pick, devUrl, (args, sender) =>
-    pickOn(guest(arity(args, 1)[0], sender)),
-  );
+  handle(browserChannels.pick, devUrl, (args, sender) => {
+    const on = guest(arity(args, 1)[0], sender);
+    on.agent?.userActed();
+    return pickOn(on);
+  });
   handle(browserChannels.cancelPick, devUrl, (args, sender) => {
     guest(arity(args, 1)[0], sender).cancelPick?.();
   });
@@ -86,6 +93,24 @@ export function registerBrowser(devUrl?: string): void {
     } finally {
       broadcast(browserChannels.cleared, null);
     }
+  });
+  handle(browserChannels.control, devUrl, (args, sender) => {
+    const [tab, taken] = arity(args, 2);
+    if (typeof taken !== "boolean") throw new Error("Taken or handed back");
+    setUserControl(guest(tab, sender).tab ?? "", taken);
+  });
+  handle(browserChannels.refName, devUrl, (args) => {
+    const [conversation, ref] = arity(args, 2);
+    return refName(name(conversation), name(ref));
+  });
+  handle(browserChannels.agentsAllowed, devUrl, (args) => {
+    arity(args, 0);
+    return agentsAllowed();
+  });
+  handle(browserChannels.allowAgents, devUrl, (args) => {
+    const [on] = arity(args, 1);
+    if (typeof on !== "boolean") throw new Error("On or off");
+    allowAgents(on);
   });
   handle(browserChannels.setProject, devUrl, (args, sender) => {
     const [slug] = arity(args, 1);

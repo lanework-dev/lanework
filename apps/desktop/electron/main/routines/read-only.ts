@@ -33,6 +33,8 @@ const READ_MCP_TOOLS: Readonly<Record<string, readonly string[]>> = {
     "conversations_list",
     "file_history",
     "rules_read",
+    "browser_open",
+    "browser_look",
   ],
 };
 

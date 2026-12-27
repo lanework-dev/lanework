@@ -814,6 +814,17 @@ html[data-window-inactive] .text-shimmer {
   .browser-page-away {
     display: none;
   }
+  /* An agent works in it where nobody looks (BE-77): drawn, so its picture can
+     be taken, at the size of a small window, clear and under everything. */
+  .browser-page-behind {
+    top: 0;
+    left: 0;
+    z-index: -1;
+    width: 1024px;
+    height: 768px;
+    opacity: 0;
+    pointer-events: none;
+  }
   /* The window's title bar (`WindowTitlebarHost`): one row across the whole
      window whatever the rail is doing. The window controls, back, forward
      and the sidebar button sit on its left; the open page's header

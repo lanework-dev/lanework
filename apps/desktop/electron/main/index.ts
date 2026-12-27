@@ -48,6 +48,7 @@ import { registerAuth } from "./auth";
 import { registerAutonomy } from "./autonomy";
 import { registerBroadcast } from "./broadcast";
 import { registerBrowser } from "./browser";
+import { endAgents, setPortOwner } from "./browser/agent";
 import { guardGuests } from "./browser/guests";
 import { flushProfile } from "./browser/profile";
 import {
@@ -143,6 +144,7 @@ import {
   moveChatsForKit,
   moveProjectSessions,
   onRunningChanged,
+  projectPortOwner,
   registerTerminal,
   terminalActivity,
 } from "./terminal";
@@ -860,6 +862,22 @@ app
     registerLinks(devUrl);
     // FE-286: the web pages of the side panel's Browser tabs.
     registerBrowser(devUrl);
+    // BE-77: never this app's own ports, whichever of its processes listens,
+    // nor the dev server its window comes from.
+    const devPort = devUrl ? Number(new URL(devUrl).port) : null;
+    setPortOwner(async ({ project, folder }, port) =>
+      port === devPort
+        ? "lanework"
+        : projectPortOwner(
+            project,
+            folder,
+            port,
+            new Set([
+              process.pid,
+              ...app.getAppMetrics().map((entry) => entry.pid),
+            ]),
+          ),
+    );
     // FE-280: copies an element of the window; refused in a release.
     registerPick(devUrl);
     // INF-11: what a restart to install an update would stop.
@@ -912,7 +930,10 @@ onQuit("kit-socket", () => {
   kitSocket = null;
 });
 onQuit("lwk-serve", () => void shutdownLwkServe());
-onQuit("browser", flushProfile);
+onQuit("browser", () => {
+  endAgents();
+  flushProfile();
+});
 onQuit("app-db", closeAppDb);
 // BE-23: the only will-quit listener. Modules register through `onQuit`,
 // and run in `QUIT_ORDER` (`quit.ts`).

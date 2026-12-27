@@ -1,3 +1,4 @@
+import { browserTool } from "#/../shared/browser-agent";
 import type { ToolCall, ToolKind, Turn } from "#/../shared/conversation";
 import { laneworkToolName } from "#/../shared/tool-names";
 
@@ -211,13 +212,20 @@ export function groupTitle(calls: ToolCall[]): string {
       case "message":
         parts.push(`Messaged ${plural(n, "an agent", "agents")}`);
         break;
-      case "mcp":
-        parts.push(
-          n === 1
-            ? `Called ${mcpName(list[0]?.tool ?? "")}`
-            : `Called ${n} MCP tools`,
-        );
+      case "mcp": {
+        // BE-77: a page's use reads as one thing, however many calls it took.
+        const rest = list.filter(({ tool }) => !browserTool(tool));
+        const pages = n - rest.length;
+        if (pages)
+          parts.push(`Used a page${pages > 1 ? ` ${pages} times` : ""}`);
+        if (rest.length)
+          parts.push(
+            rest.length === 1
+              ? `Called ${mcpName(rest[0]?.tool ?? "")}`
+              : `Called ${rest.length} MCP tools`,
+          );
         break;
+      }
       default:
         parts.push(
           n === 1 ? `Used ${list[0]?.tool ?? "a tool"}` : `Used ${n} tools`,

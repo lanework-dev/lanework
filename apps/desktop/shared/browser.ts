@@ -2,6 +2,7 @@
 // own. Main owns every page (`electron/main/browser/`); the window only says
 // which tab should do what, and draws what main tells it.
 
+import type { AgentTab, BrowserAgent } from "./browser-agent";
 import type { PickHints } from "./pick";
 
 /** The pages' one profile, apart from Lanework's own session. */
@@ -15,6 +16,10 @@ export const browserChannels = {
   cancelPick: "browser:cancel-pick",
   clear: "browser:clear",
   setProject: "browser:set-project",
+  control: "browser:control",
+  refName: "browser:ref-name",
+  agentsAllowed: "browser:agents-allowed",
+  allowAgents: "browser:allow-agents",
   /** Main → renderer. */
   page: "browser:page",
   openTab: "browser:open-tab",
@@ -22,6 +27,8 @@ export const browserChannels = {
   pressed: "browser:pressed",
   downloadRefused: "browser:download-refused",
   cleared: "browser:cleared",
+  agent: "browser:agent",
+  agentTab: "browser:agent-tab",
 } as const;
 
 export const BROWSER_ACTIONS = ["back", "forward", "reload", "stop"] as const;
@@ -83,6 +90,13 @@ export interface DesktopBrowserApi {
   clear: () => Promise<void>;
   /** The project on screen, where a link may open a tab; null for none. */
   setProject: (slug: string | null) => Promise<void>;
+  /** Take the page from the agent that uses the tab, or hand it back. */
+  control: (tab: string, taken: boolean) => Promise<void>;
+  /** What a chat's page calls the control `ref`, such as `button "Save"`. */
+  refName: (conversation: string, ref: string) => Promise<string | null>;
+  /** Whether agents may use this project's own pages (BE-77). */
+  agentsAllowed: () => Promise<boolean>;
+  allowAgents: (on: boolean) => Promise<void>;
   onPage: (listener: (tab: string, page: BrowserPage) => void) => () => void;
   /** A link, or a page's pop-up, wants a new tab in this project. */
   onOpenTab: (listener: (slug: string, url: string) => void) => () => void;
@@ -93,6 +107,12 @@ export interface DesktopBrowserApi {
   onDownloadRefused: (listener: () => void) => () => void;
   /** The profile was cleared and its pages closed: open them anew. */
   onCleared: (listener: () => void) => () => void;
+  /** Which chat's agent has a tab, and how; null once none does. */
+  onAgent: (
+    listener: (tab: string, agent: BrowserAgent | null) => void,
+  ) => () => void;
+  /** An agent needs a tab: a blank one, which main then takes. */
+  onAgentTab: (listener: (tab: AgentTab) => void) => () => void;
 }
 
 /** An address a tab may show: http(s), with no user or password in it. */

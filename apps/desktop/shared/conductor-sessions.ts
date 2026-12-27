@@ -30,6 +30,13 @@
 import type { RoutineToolFields, RoutineToolView } from "./assistant";
 import { PROFILE_ABOUT } from "./assistant-profile";
 import {
+  BROWSER_ACTION_NAMES,
+  BROWSER_PARSERS,
+  type BrowserToolAction,
+  type BrowserToolInputs,
+  type BrowserToolResult,
+} from "./browser-agent";
+import {
   type CacheTtl,
   CHAIN_HELP,
   type ChainStartInput,
@@ -97,8 +104,8 @@ import {
  * Every action a conversation's sessions token carries, in the order
  * `--help` lists them. `sessions.*` and `memory.*` (FE-128) are a
  * conductor's own; `conductors.create` (BE-01, PD-04) and `thread.read`
- * (BE-03), `files.history` (BE-66) and `rules.*` (PD-14) any conversation the
- * app started may call; `conductors.stop`,
+ * (BE-03), `files.history` (BE-66), `rules.*` (PD-14) and `browser.*` (BE-77)
+ * any conversation the app started may call; `conductors.stop`,
  * `conductors.reset` and `conductors.update` (BE-21) and `routines.*`
  * (FE-234) only the project's Assistant; `loop.*` (FE-172) only
  * a self-paced routine's run; `chain.*` (FE-180) a conductor's own.
@@ -126,6 +133,7 @@ export const SESSION_ACTIONS = [
   "files.history",
   "rules.read",
   "rules.suggest",
+  ...BROWSER_ACTION_NAMES,
   "conversations.list",
   "conversations.message",
   "loop.next",
@@ -245,7 +253,7 @@ export const MEMORY_RUN_ERROR_MAX = 200;
 const TASK_ID = /^[A-Z]{2,5}-\d{1,5}$/;
 
 /** What each action takes. */
-export interface SessionInputs {
+export interface SessionInputs extends BrowserToolInputs {
   "sessions.start": {
     title: string;
     prompt: string;
@@ -705,7 +713,8 @@ export interface ReachableElsewhere {
 }
 
 /** What each action answers with, under `result`. */
-export interface SessionResults {
+export interface SessionResults
+  extends Record<BrowserToolAction, BrowserToolResult> {
   "sessions.start": SessionStarted | SessionAwaitingUser;
   "sessions.list": { sessions: SessionSummary[] };
   "sessions.read": {
@@ -1305,6 +1314,7 @@ const SCHEMAS: {
       }
     },
   },
+  ...BROWSER_PARSERS,
   "conversations.list": {
     fields: ["project"],
     parse: (input) => projectOf(input.project),
@@ -2022,6 +2032,21 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             Settings, Memory until the user approves it. "quote" is the
             user's own words; the lists take at most ${RULE_LIST_MAX}. Call
             rules.read {} first.`,
+  "browser.open": `  browser.open {"url":"localhost:3000/cart"}
+            Any conversation Lanework started, while Settings, Browser lets
+            agents use pages (BE-77). Opens a page of this project's own
+            server in your one Browser tab and answers its outline, with a
+            ref for each control. Only this machine, and only a port this
+            project's processes listen on.`,
+  "browser.look": `  browser.look {"picture":false,"waitFor":"Saved","gone":false}
+            The outline of your page now. "waitFor" waits up to 15 s for
+            that text to show, or with "gone":true to go. "picture" also
+            answers a screenshot, never of a page with a filled password.`,
+  "browser.act": `  browser.act {"do":"press|type|key|choose|scroll","ref":"e12","text":"..."}
+            One act on your page, and what it changed: press; type (replaces
+            the field's text, never a password's); key (Enter, Escape,
+            Meta+k); choose an option by its name; scroll to a ref, or
+            "text" up, down, top or bottom. When the user takes over, stop.`,
   "conversations.list": `  conversations.list {"project":"<project id>|${ALL_PROJECTS}"}
             Whom you may message (PD-06): a conductor, the other
             conductors of this project; a session a conductor started,

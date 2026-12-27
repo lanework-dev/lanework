@@ -78,7 +78,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "Browser",
         icon: Globe02Icon,
         keywords:
-          "browser open links link web default safari chrome brave edge firefox arc lanework clear browsing data cookies",
+          "browser open links link web default safari chrome brave edge firefox arc lanework clear browsing data cookies agents pages localhost",
       },
       {
         to: "/settings/dictation",

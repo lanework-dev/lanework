@@ -28,6 +28,11 @@
 import { randomUUID } from "node:crypto";
 import type { ControlToolContract } from "@lanework/contracts";
 import {
+  BROWSER_TOOLS_ENV,
+  type BrowserToolResult,
+  isBrowserAction,
+} from "../../shared/browser-agent";
+import {
   isSessionAction,
   OPENCODE_CONTROL,
   opencodeCallerToken,
@@ -101,6 +106,8 @@ export interface ControlEnv {
    * conductors.
    */
   assistant: boolean;
+  /** Settings lets agents use the project's pages (BE-77). */
+  browser: boolean;
 }
 
 /** {@link ControlEnv} from `env`; an empty value counts as unset. */
@@ -113,6 +120,7 @@ export function controlEnvOf(env: NodeJS.ProcessEnv): ControlEnv {
     conductor: env.LANEWORK_CONTROL_AS === "conductor",
     routine: env.LANEWORK_CONTROL_AS === "routine",
     assistant: env.LANEWORK_CONTROL_AS === "assistant",
+    browser: env[BROWSER_TOOLS_ENV] === "1",
   };
 }
 
@@ -124,6 +132,8 @@ export function controlEnvOf(env: NodeJS.ProcessEnv): ControlEnv {
  * schedule_stop) on a routine run's process only (FE-172); the Assistant's
  * (conductors_stop, conductors_reset, conductors_update, and routines_*
  * (FE-234)) on its process only (BE-21). The Assistant is also a conductor, so it gets both.
+ * The browser tools (BE-77) go to every process with a sessions token whose
+ * env offers them.
  *
  * NOTE: The role only lists the tools; the app still checks each call
  * against the live run, so a forged env gains nothing.
@@ -133,6 +143,7 @@ export function controlRolesOf(env: ControlEnv): {
   lead: boolean;
   routine: boolean;
   assistant: boolean;
+  browser: boolean;
 } | null {
   if (env.sessionsToken === null && env.controlToken === null) return null;
   const lead = env.controlToken !== null;
@@ -142,6 +153,7 @@ export function controlRolesOf(env: ControlEnv): {
     lead,
     routine: env.sessionsToken !== null && env.routine,
     assistant: env.sessionsToken !== null && env.assistant,
+    browser: env.sessionsToken !== null && env.browser,
   };
 }
 
@@ -184,7 +196,11 @@ export class ControlMcpSession extends McpRpcSession {
   }
 
   protected toolList(): unknown[] {
-    return this.#tools.map((tool) => toolEntry(tool, false));
+    // An act on a page may send or delete something there: Codex asks before a
+    // tool that says so, as Claude Code does before any it was not allowed.
+    return this.#tools.map((tool) =>
+      toolEntry(tool, isBrowserAction(tool.action) && !tool.readOnly),
+    );
   }
 
   protected callTool(
@@ -233,7 +249,10 @@ export class ControlMcpSession extends McpRpcSession {
     };
     return this.#request(this.#env.endpoint, token, call).then(
       (output) => {
-        if (output.ok) return text(output.result ?? null);
+        if (output.ok)
+          return isBrowserAction(tool.action)
+            ? page(output.result as BrowserToolResult)
+            : text(output.result ?? null);
         const message =
           typeof output.error === "string" ? output.error : "Lanework refused";
         // NOTE: `requestControl` adds `retryWith` (the CLI's flag) only when
@@ -254,6 +273,16 @@ export class ControlMcpSession extends McpRpcSession {
       },
     );
   }
+}
+
+/** What a browser tool read, as text and a picture: JSON would double it. */
+function page({ text: said, picture }: BrowserToolResult) {
+  return {
+    content: [
+      { type: "text", text: said },
+      ...(picture ? [{ type: "image", ...picture }] : []),
+    ],
+  };
 }
 
 /** The calling OpenCode session's id in a call's `_meta`, or null. */

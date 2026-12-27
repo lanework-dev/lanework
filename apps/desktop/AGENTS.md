@@ -27,6 +27,7 @@ Details: [process boundaries](../../docs/standards/process-boundaries.md),
 | Never change an agent's cached prompt prefix mid-session: hooks print nothing to the model, MCP instructions and tool text are literals, and per-turn context goes in a new user turn, never the system prompt. | Not gated | Audit on card INF-07 |
 | `shared/` is contracts, constants and pure deterministic functions: no I/O, no platform API, no module-level mutable state; runtime deps are `@lanework/contracts` and `smol-toml`. The Codex model registry is the named exception. | Biome (imports only) | [`shared/`](../../docs/standards/process-boundaries.md#shared) |
 | A web page runs only as a `<webview>` main admits in `electron/main/browser/guests.ts`: its own profile, no preload, main's web preferences; what it may ask for is in `profile.ts`. Text from a page is capped and never markup. | Not gated | Card FE-286 |
+| An agent reaches a page only through `browserCall()` (`electron/main/browser/agent.ts`): a tab it opened, on a port of its own project, checked before each look and act; never a password, a script or another site. | Not gated | [Browser tools](../../docs/agents/browser-tools.md) |
 | A main feature's `index.ts` is imported only by `main/index.ts` and `menu.ts`; other features import its named service files. Current exceptions are listed with what removes each. | Not gated | [Main-process features](../../docs/standards/process-boundaries.md#main-process-features) |
 
 ## Auth and app home

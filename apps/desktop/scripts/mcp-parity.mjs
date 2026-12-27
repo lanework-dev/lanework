@@ -56,6 +56,8 @@ const SESSIONS_TOKEN = "LANEWORK_SESSIONS_TOKEN";
 const CONTROL_AS = "LANEWORK_CONTROL_AS";
 const CONTROL_TOKEN = "LANEWORK_CONTROL_TOKEN";
 const CONTROL_ENDPOINT = "LANEWORK_CONTROL_ENDPOINT";
+/** `1` when the user lets agents use pages (`BROWSER_TOOLS_ENV`, BE-77). */
+const CONTROL_BROWSER = "LANEWORK_CONTROL_BROWSER";
 /** The variable the board server reads its role from (`shared/mcp-role.ts`). */
 const MCP_ROLE = "LANEWORK_MCP_ROLE";
 const REMOTE = "https://example.com/acme/parity.git";
@@ -76,6 +78,7 @@ function startServer(home, script = bundle, extraEnv = {}) {
     CONTROL_TOKEN,
     CONTROL_ENDPOINT,
     CONTROL_AS,
+    CONTROL_BROWSER,
     MCP_ROLE,
   ])
     delete env[name];
@@ -390,6 +393,16 @@ async function controlParity(home) {
         [CONTROL_AS]: "assistant",
       },
       roles: { conductor: true, lead: false, assistant: true },
+    },
+    {
+      label: "sessions token, browser on",
+      env: { [SESSIONS_TOKEN]: "parity-sessions", [CONTROL_BROWSER]: "1" },
+      roles: { conductor: false, lead: false, browser: true },
+    },
+    {
+      label: "control token, browser on",
+      env: { [CONTROL_TOKEN]: "parity-control", [CONTROL_BROWSER]: "1" },
+      roles: { conductor: false, lead: true },
     },
     { label: "no token", env: {}, roles: null },
   ];

@@ -48,6 +48,8 @@ export interface LanePrompt {
   checklist: PromptChecklist | null;
   /** A message to someone: who, then every character of it. */
   message: { to: string; text: string } | null;
+  /** The control of a page it acts on (BE-77), by its ref; main names it. */
+  control: string | null;
   fields: LaneworkField[];
 }
 
@@ -95,6 +97,14 @@ const CONTROL_TOOLS: Record<string, (input: Json) => string> = {
   chain_start: () => "Start chain",
   chain_continue: () => "Continue chain",
   chain_stop: () => "Stop chain",
+  browser_act: (input) =>
+    ({
+      press: "Press on the page",
+      type: "Type in the page",
+      key: "Press a key on the page",
+      choose: "Choose on the page",
+      scroll: "Scroll the page",
+    })[str(input.do)] ?? "Act on the page",
 };
 
 /** The input keys a tool's own layout (or the summariser's fields) shows. */
@@ -242,6 +252,26 @@ function chipsOf(input: Json): string[] {
   ].filter(Boolean);
 }
 
+const title = (titleOf: (input: Json) => string, input: Json) =>
+  titleOf(input).trim();
+
+/** One act on a page (BE-77): what is pressed, and every letter typed. */
+function actPrompt(heading: string, input: Json): LanePrompt {
+  const text = typeof input.text === "string" ? input.text : "";
+  return {
+    title: heading,
+    warning: null,
+    lead: [],
+    headline: "",
+    chips: [],
+    prose: "",
+    checklist: null,
+    message: null,
+    control: str(input.ref) || null,
+    fields: field("Text", text, { block: true }),
+  };
+}
+
 /**
  * How a Lanework tool's permission prompt reads, or null for any other tool,
  * a read-only one, or an input the summariser cannot read: the generic card
@@ -259,17 +289,19 @@ export function laneworkPrompt(
   const titleOf = Object.hasOwn(titles, name) ? titles[name] : null;
   const input = parse(inputText);
   if (!titleOf || !input) return null;
+  if (server === "lanework_control" && name === "browser_act")
+    return actPrompt(title(titleOf, input), input);
   const row =
     server === "lanework"
       ? boardRow(name, input, null)
       : controlRow(name, input, null);
   if (!row) return null;
-  const title = titleOf(input).trim();
-  if (!title) return null;
+  const heading = title(titleOf, input);
+  if (!heading) return null;
 
   const card = str(input.card);
   const prompt: LanePrompt = {
-    title,
+    title: heading,
     warning: null,
     lead: [],
     headline: "",
@@ -277,6 +309,7 @@ export function laneworkPrompt(
     prose: "",
     checklist: null,
     message: null,
+    control: null,
     fields: [],
   };
   // What the summariser says, less the fields this layout shows another way.

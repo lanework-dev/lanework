@@ -510,8 +510,9 @@ const QUOTA_NOTICE = /^\s*⚠?\s*Individual quota reached\b/i;
 /** One Antigravity conversation's `agy acp`, and the turn it runs. */
 export class AntigravityEngine implements ConversationEngine {
   readonly agent = "antigravity" as const;
-  /** agy keeps no folder trust of Lanework's: never limited, never stale. */
+  /** agy keeps no folder trust of Lanework's: never limited. */
   readonly untrusted = false;
+  /** Started with what has changed since (BE-77): starts anew at its next turn. */
   stale = false;
   busy = false;
   /** Sent, and agy has not taken the prompt yet. */
@@ -1647,6 +1648,10 @@ export class AntigravityEngine implements ConversationEngine {
    */
   async deliver(out: Outgoing): Promise<void> {
     const settings = checked(out.settings);
+    if (this.stale) {
+      this.stale = false;
+      await this.halt();
+    }
     this.busy = true;
     this.starting = true;
     this.stopping = false;

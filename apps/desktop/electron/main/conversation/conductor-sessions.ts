@@ -64,6 +64,13 @@ import {
   defaultInstanceId,
   type HarnessInstance,
 } from "../../../shared/accounts";
+import {
+  BROWSER_TOOLS_ENV,
+  type BrowserToolAction,
+  type BrowserToolInputs,
+  type BrowserToolResult,
+  isBrowserAction,
+} from "../../../shared/browser-agent";
 import type { ChainEvent } from "../../../shared/conductor-chains";
 import {
   type CacheTtl,
@@ -362,6 +369,19 @@ export interface ConductorSessionsDeps {
       project: string,
       suggestion: SessionInputs["rules.suggest"],
     ) => Promise<SessionResults["rules.suggest"]>;
+  };
+  /**
+   * `browser.*` (BE-77) for the caller's own conversation, on a page of its
+   * own project: refused with an error whose message is told to the caller.
+   */
+  browser?: {
+    /** Whether a process that starts now is offered them. */
+    offered: () => boolean;
+    call: (
+      caller: { project: string; folder: string | null; conversation: string },
+      action: BrowserToolAction,
+      input: BrowserToolInputs[BrowserToolAction],
+    ) => Promise<BrowserToolResult>;
   };
   /**
    * `conversations.list` and `conversations.message` (PD-06) for the
@@ -849,6 +869,7 @@ export class ConductorSessions {
       [CONTROL_ENV.endpoint]: endpoint,
       [SESSIONS_ENV.token]: token,
       [SESSIONS_ENV.cli]: this.deps.cliPath,
+      ...(this.deps.browser?.offered() ? { [BROWSER_TOOLS_ENV]: "1" } : {}),
     };
   }
 
@@ -939,6 +960,12 @@ export class ConductorSessions {
     this.requests.set(key, answer);
     if (this.requests.size > REQUESTS_MAX)
       this.requests.delete(this.requests.keys().next().value as string);
+    // A page is never the same twice, and its picture is too large to keep.
+    if (isBrowserAction(call.action))
+      answer.then(
+        () => this.requests.delete(key),
+        () => {},
+      );
     // A refusal may be fixed and sent again under the same id.
     answer.catch(() => this.requests.delete(key));
     return answer;
@@ -1025,6 +1052,23 @@ export class ConductorSessions {
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));
       }
+    }
+    // BE-77: any conversation may use its own page of its own project. Which
+    // page, and whether it may still, is main's alone (`browser/agent.ts`).
+    if (isBrowserAction(call.action)) {
+      const conversation = caller.conversation();
+      if (!conversation)
+        refuse("This conversation has no id yet. Try again in a moment.");
+      if (!this.deps.browser) refuse("Pages are not available here.");
+      return this.deps.browser.call(
+        {
+          project: caller.project,
+          folder: caller.folder ?? null,
+          conversation,
+        },
+        call.action,
+        call.input as BrowserToolInputs[BrowserToolAction],
+      );
     }
     // FE-172: only a self-paced routine's run sets its own pace; the
     // routines runner knows which conversation that is.

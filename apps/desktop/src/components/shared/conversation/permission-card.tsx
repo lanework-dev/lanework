@@ -271,7 +271,7 @@ function ToolPermissionCard({
           }
         />
       )}
-      {lane && <LanePromptBody prompt={lane} />}
+      {lane && <LanePromptBody prompt={lane} conversation={conversation} />}
       {open && (
         <pre className="bg-foreground/[0.04] max-h-64 overflow-auto rounded-lg p-3 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] leading-relaxed whitespace-pre-wrap break-all">
           <code>

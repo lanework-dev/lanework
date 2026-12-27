@@ -2,6 +2,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
+  BrowserIcon,
   CommandLineIcon,
   File01Icon,
   Globe02Icon,
@@ -71,6 +72,7 @@ import { type JsonTokenKind, jsonTokens, prettyJson } from "#/lib/json-tokens";
 import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
 import { WorkingText } from "./conversation-view.working-line";
+import { browserRow } from "./turn-view.browser-row";
 
 const KIND_ICONS: Record<ToolKind, IconSvgElement> = {
   edit: PencilEdit02Icon,
@@ -461,9 +463,11 @@ function CallRow({
   const { maskText } = useBroadcast();
   const image = madeImage(call);
   const sent = sentMessage(call);
+  // BE-77: read for every agent, and while it runs too.
+  const page = useMemo(() => browserRow(call), [call]);
   const lanework = useMemo(
-    () => (agent === "claude" ? laneworkRow(call) : null),
-    [agent, call],
+    () => page ?? (agent === "claude" ? laneworkRow(call) : null),
+    [page, agent, call],
   );
   // NOTE: Only a result longer than the read sends (`outputCut`) is read
   // whole, when asked: the chat never holds every long output at once.
@@ -509,7 +513,7 @@ function CallRow({
               <SubagentStatusIcon running={running} error={call.error} />
             ) : (
               <HugeiconsIcon
-                icon={KIND_ICONS[call.kind]}
+                icon={page ? BrowserIcon : KIND_ICONS[call.kind]}
                 className="size-3.5 shrink-0"
                 strokeWidth={1.8}
                 aria-hidden="true"

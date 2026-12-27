@@ -52,6 +52,19 @@ export function onDownloadRefused(
   refusedDownload = listener;
 }
 
+let mayLoad: (contents: number, url: string) => Promise<boolean> = async () =>
+  true;
+
+/**
+ * Say whether a tab may load `url`, before it is sent (BE-77): the page
+ * itself, at its first address and at every one a server sends it on to.
+ */
+export function onPageRequest(
+  ask: (contents: number, url: string) => Promise<boolean>,
+): void {
+  mayLoad = ask;
+}
+
 /** The profile's session, guarded before its first page. */
 export function browserProfile(): Session {
   if (profile) return profile;
@@ -69,6 +82,17 @@ export function browserProfile(): Session {
     event.preventDefault();
     if (contents) refusedDownload(contents);
   });
+  // NOTE: What a page loads for itself (scripts, frames, `fetch`) is not asked.
+  ses.webRequest.onBeforeRequest(
+    { urls: ["<all_urls>"], types: ["mainFrame"] },
+    ({ webContentsId, url }, callback) => {
+      if (webContentsId === undefined) return callback({});
+      mayLoad(webContentsId, url).then(
+        (ok) => callback({ cancel: !ok }),
+        () => callback({ cancel: true }),
+      );
+    },
+  );
   // `file:` has a handler of Electron's own in every session.
   ses.protocol.handle("file", () => new Response(null, { status: 403 }));
   // A page is told it is in Chrome, not which app this is and its version.

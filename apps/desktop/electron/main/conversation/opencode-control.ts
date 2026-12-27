@@ -28,6 +28,7 @@ import {
   ASSISTANT_ACTION_RULES,
   type AssistantAskPlan,
 } from "../../../shared/assistant";
+import { BROWSER_TOOLS_ENV } from "../../../shared/browser-agent";
 import {
   OPENCODE_CONTROL,
   SESSIONS_ENV,
@@ -167,6 +168,8 @@ export interface OpenCodeControlDeps {
   revoke: (token: string) => void;
   /** The control shim's path, or null when this build has none. */
   shim: () => string | null;
+  /** Whether the browser tools are offered (BE-77). */
+  browser?: () => boolean;
   /** The control CLI's path, as `SESSIONS_ENV.cli` names it. */
   cli: () => string | null;
 }
@@ -298,6 +301,7 @@ export class OpenCodeControl {
       // and the app checks each call against the caller.
       [CONTROL_ROLE_ENV]: "assistant",
       ...(cli ? { [SESSIONS_ENV.cli]: cli } : {}),
+      ...(this.deps.browser?.() ? { [BROWSER_TOOLS_ENV]: "1" } : {}),
     };
     try {
       // Replacing it ends the process OpenCode ran for the one before.

@@ -22,9 +22,22 @@ import {
   browserProfile,
   notePress,
   onDownloadRefused,
+  onPageRequest,
   pressedWithin,
   spendPress,
 } from "./profile";
+
+/** The agent that has a page (BE-77); `agent.ts` decides, this file asks it. */
+export interface GuestAgent {
+  /** The user pressed or typed in the page, or used its toolbar. */
+  userActed: () => void;
+  /** Whether the page may go to `url`. No also ends the agent's hold. */
+  mayGo: (url: string) => boolean;
+  /** As `mayGo`, before each request for the page itself is sent. */
+  mayLoad: (url: string) => Promise<boolean>;
+  /** The page is gone. */
+  closed: () => void;
+}
 
 /** One page: what the toolbar, Pick and (BE-77) an agent's tools act on. */
 export interface Guest {
@@ -43,10 +56,31 @@ export interface Guest {
   failedUrl: string | null;
   /** Ends a Pick on this page as Esc does; null while none runs. */
   cancelPick: (() => void) | null;
+  /** The agent whose tab this is; null for the user's own. */
+  agent: GuestAgent | null;
 }
 
 /** Every page main admitted, by its `webContents.id`. */
 const guests = new Map<number, Guest>();
+
+/** The windows that may hold pages. */
+const hosts = new Set<WebContents>();
+
+/** The page of the window that makes tabs, or null with none open. */
+export function pageHost(): WebContents | null {
+  return [...hosts].filter((host) => !host.isDestroyed()).at(-1) ?? null;
+}
+
+let wasNamed: (guest: Guest) => void = () => {};
+
+/** Hear of each page as its tab is named, before it can go anywhere. */
+export function onNamed(listener: (guest: Guest) => void): void {
+  wasNamed = listener;
+}
+
+onPageRequest(
+  async (id, url) => (await guests.get(id)?.agent?.mayLoad(url)) ?? true,
+);
 
 /** Every open page. */
 export function allGuests(): Guest[] {
@@ -91,6 +125,7 @@ export function nameGuest(
   guest.tab = tab;
   guest.slug = slug;
   guest.project = project;
+  wasNamed(guest);
   return guest;
 }
 
@@ -125,8 +160,14 @@ function isFrameUrl(value: string): boolean {
 /** Let `window` hold pages, and only as decided here. */
 export function guardGuests(window: BrowserWindow): void {
   const host = window.webContents;
+  hosts.add(host);
+  host.once("destroyed", () => hosts.delete(host));
   host.on("will-attach-webview", (event, preferences, params) => {
-    if (params.partition !== BROWSER_PARTITION || !isPageUrl(params.src)) {
+    // An agent's tab starts blank: `agent.ts` has it before it goes anywhere.
+    if (
+      params.partition !== BROWSER_PARTITION ||
+      !(isPageUrl(params.src) || params.src === "about:blank")
+    ) {
       event.preventDefault();
       return;
     }
@@ -139,6 +180,9 @@ export function guardGuests(window: BrowserWindow): void {
   host.on("did-attach-webview", (_event, contents) => admit(host, contents));
 }
 
+/** Keys that do nothing alone: ⌘ on its way to an app shortcut. */
+const MODIFIERS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock"]);
+
 function admit(host: WebContents, contents: WebContents): void {
   const id = contents.id;
   const guest: Guest = {
@@ -150,6 +194,7 @@ function admit(host: WebContents, contents: WebContents): void {
     problem: null,
     failedUrl: null,
     cancelPick: null,
+    agent: null,
   };
   guests.set(id, guest);
   const changed = () => report(guest);
@@ -157,7 +202,9 @@ function admit(host: WebContents, contents: WebContents): void {
   // Where it may go. `will-*` is not asked for a load the window starts on
   // the element, so what gets past it is stopped as it starts.
   const mayGo = (url: string, isMainFrame: boolean) =>
-    isMainFrame ? isTabUrl(url) : isFrameUrl(url);
+    isMainFrame
+      ? isTabUrl(url) && (guest.agent?.mayGo(url) ?? true)
+      : isFrameUrl(url);
   let toStop: string | null = null;
   contents.on("will-frame-navigate", (event) => {
     if (mayGo(event.url, event.isMainFrame)) return;
@@ -169,7 +216,7 @@ function admit(host: WebContents, contents: WebContents): void {
   });
   contents.on("did-start-navigation", (event) => {
     if (!event.isMainFrame) return;
-    if (!isTabUrl(event.url)) {
+    if (!mayGo(event.url, true)) {
       toStop = event.url;
       // NOTE: Not inside this event: Chromium is still in the middle of
       // starting the load, and a stop here ends the whole app (SIGTRAP).
@@ -247,6 +294,8 @@ function admit(host: WebContents, contents: WebContents): void {
 
   contents.on("before-mouse-event", (_event, mouse) => {
     if (mouse.type !== "mouseDown") return;
+    // Always the user's: an agent acts inside the page, not by input events.
+    guest.agent?.userActed();
     notePress(contents);
     sendTo(host, browserChannels.pressed, null);
   });
@@ -258,7 +307,10 @@ function admit(host: WebContents, contents: WebContents): void {
       return;
     }
     if (takeKey(guest, input)) event.preventDefault();
-    else notePress(contents);
+    else {
+      notePress(contents);
+      if (!MODIFIERS.has(input.key)) guest.agent?.userActed();
+    }
   });
 
   let focused = false;
@@ -271,6 +323,7 @@ function admit(host: WebContents, contents: WebContents): void {
   contents.once("destroyed", () => {
     guests.delete(id);
     guest.cancelPick?.();
+    guest.agent?.closed();
     // The keys were going to the page: they are the window's again.
     if (focused && !host.isDestroyed()) host.focus();
   });
@@ -289,11 +342,13 @@ function takeKey(guest: Guest, input: Electron.Input): boolean {
   const key = input.key.toLowerCase();
   // Not the menu's Reload, which would load all of Lanework again.
   if (key === "r") {
+    guest.agent?.userActed();
     if (!input.isAutoRepeat) reload(guest, input.shift);
     return true;
   }
   if (input.shift) return false;
   const history = guest.contents.navigationHistory;
+  if (key === "[" || key === "]") guest.agent?.userActed();
   if (key === "[") {
     if (history.canGoBack()) history.goBack();
     return true;
