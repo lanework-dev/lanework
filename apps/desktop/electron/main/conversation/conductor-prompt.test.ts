@@ -61,6 +61,31 @@ describe("conductor context", () => {
     assert.doesNotMatch(text, /<delegation_rules>/);
   });
 
+  test("Claude Code's own command goes as typed, or the CLI never sees it", () => {
+    const context = conductorContext(lead, "/repo");
+    for (const previous of [null, context]) {
+      const say = (text: string) =>
+        conductorTurn(text, lead, "claude", "/repo", previous);
+      assert.equal(say("/compact"), "/compact");
+      assert.equal(say(" /compact keep the plan\n"), "/compact keep the plan");
+      assert.match(say("/compactor"), /^<lanework_conductor /);
+      assert.match(say("/my-skill"), /^<lanework_conductor /);
+      assert.match(say("run /compact"), /^<lanework_conductor /);
+      assert.match(say("/toString"), /^<lanework_conductor /);
+    }
+  });
+
+  test("another agent's command, or one with a handoff, is still wrapped", () => {
+    assert.match(
+      conductorTurn("/compact", lead, "codex", "/repo", null),
+      /^<lanework_conductor /,
+    );
+    assert.match(
+      conductorTurn("/cost", lead, "claude", "/repo", null, null, [], [], "Go"),
+      /<handoff>/,
+    );
+  });
+
   test("the rules carry the image rule", () => {
     const text = conductorTurn("hi", lead, "claude", "/repo", null);
     assert.match(text, /read_image/);

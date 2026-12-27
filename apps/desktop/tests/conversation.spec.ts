@@ -120,7 +120,8 @@ async function seedProfile(origin: string) {
  *   then for each stdin user line the replayed user line, two text deltas,
  *   an assistant "pong" and a `result` — and the same user/assistant lines
  *   appended to the transcript, as the real CLI writes them, so a re-read
- *   shows the turn.
+ *   shows the turn. `/compact` comes back as the real one does: a status,
+ *   and nothing more until the compaction is done.
  * - anything else (a terminal's resume): prints `ran-claude-<args>` and waits
  *   for `/exit`, as the other specs' stand-ins do.
  *
@@ -154,6 +155,16 @@ if (!args.includes("-p")) {
   let queue = Promise.resolve();
   const turn = async (message) => {
     const content = message.message.content;
+    if (JSON.stringify(content).includes("/compact")) {
+      out({ type: "system", subtype: "status", status: "compacting", session_id: id });
+      await later(2500);
+      out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: id });
+      const uuid = randomUUID();
+      fs.appendFileSync(TRANSCRIPT, JSON.stringify({ type: "system", subtype: "compact_boundary", uuid, sessionId: id, cwd, timestamp: new Date().toISOString(), compactMetadata: { trigger: "manual", preTokens: 24000, postTokens: 1500 } }) + "\\n");
+      out({ type: "system", subtype: "compact_boundary", uuid, session_id: id, compact_metadata: { trigger: "manual", pre_tokens: 24000, post_tokens: 1500 } });
+      out({ type: "result", subtype: "success", is_error: false, result: "", duration_ms: 2500, num_turns: 0, session_id: id });
+      return;
+    }
     const userLine = { type: "user", uuid: randomUUID(), sessionId: id, cwd, timestamp: new Date().toISOString(), message: { role: "user", content } };
     out({ ...userLine, parent_tool_use_id: null, session_id: id, isReplay: true });
     await later(80);
@@ -745,6 +756,16 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     // One writer at a time: Chat stopped the tab on the way (FE-62), so the
     // chat takes a message again rather than waiting behind a banner.
     await expect(box).toBeEditable();
+
+    // ─── /compact says it compacts, not that it is still being sent ─────────
+    await box.fill("/compact ");
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    const compacting = chat.getByRole("status").getByText("Compacting");
+    await expect(compacting).toBeVisible();
+    await expect(chat.getByText("Sending")).toHaveCount(0);
+    await page.screenshot({ path: join(SHOTS, "compacting.png") });
+    await expect(chat.getByText("Context compacted")).toBeVisible();
+    await expect(compacting).toHaveCount(0);
   } finally {
     await app.close();
     await plane.close();

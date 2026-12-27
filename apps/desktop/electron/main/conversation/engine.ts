@@ -470,6 +470,8 @@ export class Engine implements ConversationEngine {
    * (FE-258/D10); undefined for a session's or when the CLI decides.
    */
   compactAt: number | undefined = undefined;
+  /** Since when the CLI compacts the context, ISO; null while it does not. */
+  compacting: string | null = null;
   /** Started as a conductor's own conversation. */
   conductor = false;
   /**
@@ -537,7 +539,12 @@ export class Engine implements ConversationEngine {
     if (this.error && !this.busy)
       return { state: "error", message: this.error, ...held };
     if (this.busy && this.starting) return { state: "starting", ...held };
-    if (this.busy) return { state: "running", ...held };
+    if (this.busy)
+      return {
+        state: "running",
+        ...(this.compacting ? { compacting: this.compacting } : {}),
+        ...held,
+      };
     return { state: "idle", ...held };
   }
 
@@ -914,6 +921,20 @@ export class Engine implements ConversationEngine {
           if (this.mcp) this.mcp.init = readInit(line);
           this.starting = false;
           if (this.busy) this.emitState();
+        }
+        // It says so as it starts, and any other status once it is done. A
+        // `/compact` comes back in no other way until then, and in a new
+        // process comes before its `init`.
+        if (line.subtype === "status" && "status" in line) {
+          const now = line.status === "compacting";
+          if (now) {
+            this.sinceResult = true;
+            this.starting = false;
+          }
+          if (now !== (this.compacting !== null)) {
+            this.compacting = now ? new Date().toISOString() : null;
+            if (this.busy) this.emitState();
+          }
         }
         // FE-120: a compaction, and the hook reminder told just before it,
         // are turns' lines too.
@@ -1408,6 +1429,7 @@ export class Engine implements ConversationEngine {
   onResult(): void {
     // The turn ended: all it streamed is told now.
     this.flushDelta();
+    this.compacting = null;
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = null;
     this.clearRows();
@@ -1626,6 +1648,7 @@ export class Engine implements ConversationEngine {
       // A restart's exit cleared these.
       this.busy = true;
       this.error = null;
+      this.compacting = null;
       this.deps.remember(this.conversation, out.settings);
       this.clearRows();
       this.post(out);

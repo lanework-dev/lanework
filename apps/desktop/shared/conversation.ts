@@ -1330,6 +1330,29 @@ export function commandLabel(value: string): string {
     .join(" ");
 }
 
+/** Claude Code's own commands that work without its terminal (`/` offers them). */
+export const CLAUDE_COMMANDS = {
+  "/compact": "Compact the conversation, keeping a summary",
+  "/context": "Show what fills the context window",
+  "/cost": "Show this session's cost and duration",
+  "/init": "Write a CLAUDE.md for this codebase",
+  "/review": "Review a pull request",
+  "/security-review": "Security review of the pending changes",
+  "/pr-comments": "Get comments from a GitHub pull request",
+  "/release-notes": "Show the release notes",
+} as const;
+
+/**
+ * Whether `text` is one of {@link CLAUDE_COMMANDS}, with or without
+ * arguments. The CLI knows a command only by the message's first character.
+ */
+export function isClaudeCommand(text: string): boolean {
+  return Object.hasOwn(
+    CLAUDE_COMMANDS,
+    text.trimStart().split(/\s/, 1)[0] ?? "",
+  );
+}
+
 export interface SendRequest {
   project: string;
   conversation: string;
@@ -1494,7 +1517,12 @@ export interface EngineRetry {
 export type EngineState =
   | ({ state: "idle" } & EngineQueue)
   | ({ state: "starting" } & EngineQueue)
-  | ({ state: "running"; retry?: EngineRetry } & EngineQueue)
+  | ({
+      state: "running";
+      retry?: EngineRetry;
+      /** Since when the CLI compacts the context, ISO; Claude says so. */
+      compacting?: string;
+    } & EngineQueue)
   | { state: "terminal"; terminalId: string }
   | ({ state: "error"; message: string } & EngineQueue);
 

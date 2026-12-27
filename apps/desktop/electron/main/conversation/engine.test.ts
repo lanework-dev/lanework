@@ -135,3 +135,36 @@ describe("settle after a result with sends queued (BE-44)", () => {
     assert.equal(engine.state().state, "idle");
   });
 });
+
+describe("compacting, as Claude's status says", () => {
+  const status = (value: string | null) => ({
+    type: "system",
+    subtype: "status",
+    status: value,
+  });
+  const since = (engine: InstanceType<typeof Engine>) => {
+    const state = engine.state();
+    return state.state === "running" ? state.compacting : undefined;
+  };
+
+  test("a new process compacts before its init, and is done at the next status", () => {
+    const { engine } = engineWithQueuedSend();
+    engine.starting = true;
+    engine.handle(status("compacting"));
+    assert.ok(since(engine));
+    engine.handle(status(null));
+    assert.equal(engine.state().state, "running");
+    assert.equal(since(engine), undefined);
+  });
+
+  test("a queued /compact is not dropped while it runs, and its result ends it", async () => {
+    const { engine } = engineWithQueuedSend();
+    engine.handle(result);
+    engine.handle(status("compacting"));
+    await wait(PAST_SETTLE_MS);
+    assert.ok(since(engine));
+    engine.inflight = [];
+    engine.handle(result);
+    assert.equal(engine.state().state, "idle");
+  });
+});

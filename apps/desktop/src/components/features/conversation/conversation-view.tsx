@@ -32,6 +32,7 @@ import {
   DEFAULT_SETTINGS,
   effortFor,
   imageAttachmentsTitle,
+  isClaudeCommand,
   mentionsAsNames,
   type OutgoingAttachment,
   type PermissionAnswer,
@@ -1819,7 +1820,9 @@ function ConversationPage({
   // At work on what is drawn: the turn says so itself, on one row that stays
   // put from call to call. Not while it waits, on the user or on a retry.
   const retrying = engine.state === "running" && Boolean(engine.retry);
-  const live = working && !retrying && permissions.length === 0;
+  const compacting =
+    engine.state === "running" ? (engine.compacting ?? null) : null;
+  const live = working && !retrying && !compacting && permissions.length === 0;
   // A turn on its way with nothing drawn for it yet: the chat says it is
   // working rather than standing blank.
   const thinking =
@@ -2434,7 +2437,13 @@ function ConversationPage({
                                   text={orchestrationText(entry.text)}
                                   attachments={entry.attachments}
                                   time={null}
-                                  pending="Sending…"
+                                  // Claude has it, though no turn of it
+                                  // lands before the compaction is done.
+                                  pending={
+                                    compacting && isClaudeCommand(entry.text)
+                                      ? undefined
+                                      : "Sending…"
+                                  }
                                 />
                               ))}
                               {project &&
@@ -2449,9 +2458,17 @@ function ConversationPage({
                                       side="to"
                                     />
                                   ))}
-                              {thinking &&
-                              messenger &&
-                              !(engine.state === "running" && engine.retry) ? (
+                              {compacting ? (
+                                <WorkingLine
+                                  label="Compacting"
+                                  since={compacting}
+                                  agent={label}
+                                />
+                              ) : thinking &&
+                                messenger &&
+                                !(
+                                  engine.state === "running" && engine.retry
+                                ) ? (
                                 <TypingBubble
                                   mark={messenger.mark}
                                   label={`${conductor?.name ?? label} is typing`}

@@ -61,6 +61,7 @@ import {
   type ComposerSettings,
   type ConversationAgent,
   EFFORTS,
+  isClaudeCommand,
   type Turn,
 } from "./conversation";
 import {
@@ -772,6 +773,10 @@ function filesChangedBlock(
  *
  * `profile` (FE-218): what the Assistant remembers of the user, sent with
  * the rules only; null when it was not read. Ignored for any other conductor.
+ *
+ * NOTE: One of Claude Code's own commands goes as typed. Wrapped, the CLI does
+ * not see a command, and the model was asked to `/compact` itself. The rules
+ * are not lost: a turn after a compaction sends them again.
  */
 export function conductorTurn(
   request: string,
@@ -787,6 +792,8 @@ export function conductorTurn(
   policy: AssistantPolicy | null = null,
   profile: AssistantProfile | null = null,
 ): string {
+  if (leadAgent === "claude" && !handoff?.trim() && isClaudeCommand(request))
+    return request.trim();
   const context = conductorContext(lead, cwd, others, policy);
   const now = contextParts(context);
   const then = contextParts(previous);
