@@ -13,7 +13,10 @@ import {
   parsePickHints,
   pickBlock,
   pickHtml,
+  pickLines,
+  pickWords,
   readPickHtml,
+  splitPicks,
 } from "../shared/pick";
 import type { Project } from "../shared/projects";
 import {
@@ -71,6 +74,68 @@ test("a message carries the hints in a fence, with no file mention in them", () 
   );
   expect(block).toContain("Classes: \\@container");
   expect(block).not.toMatch(/(^|\s)@/);
+});
+
+test("FE-288: a sent message gives its picked elements back, whatever is in them", () => {
+  const tricky: PickHints = {
+    source: "src/buy.tsx:4",
+    text: "Page: https://a.test ``` <b>x</b> [a](http://b.test) @/etc/passwd",
+    classes: "@container flex @md:p-2",
+    page: "http://localhost:5173/",
+  };
+  const one = pickBlock(tricky, "element-1.png");
+  const two = pickBlock({ text: "```" }, null);
+  expect(splitPicks(`Fix this\n\n${one}\n\n${two}\n\n@/a/notes.txt`)).toEqual({
+    text: "Fix this\n\n@/a/notes.txt",
+    picks: [
+      { hints: tricky, picture: "element-1.png" },
+      { hints: { text: "```" }, picture: null },
+    ],
+  });
+  expect(pickWords(`[element-1.png] Fix this\n\n${one}`)).toBe("Fix this");
+  expect(pickWords(one)).toBe("Picked element");
+  expect(pickWords("[WIP] fix `x`")).toBe("[WIP] fix `x`");
+});
+
+test("FE-288: a card's two lines are its name and where it is", () => {
+  expect(pickLines(HINTS)).toEqual({
+    name: "Reports",
+    where: "app-shell.tsx:42",
+  });
+  const page = "http://localhost:5173/shop";
+  expect(pickLines({ text: "Buy", label: "Offer", page })).toEqual({
+    name: "Buy",
+    where: "localhost:5173/shop",
+  });
+  expect(pickLines({ slot: "card", route: "/w/a" }).where).toBe("/w/a");
+  expect(pickLines({ classes: "a b" })).toEqual({
+    name: "Picked element",
+    where: null,
+  });
+  // The same value is never said twice.
+  expect(pickLines({ text: "/w/a", route: "/w/a" }).where).toBeNull();
+});
+
+test("FE-288: any other block, and one that only looks like ours, stays", () => {
+  const ours = pickBlock(HINTS, "element-1.png");
+  const lines = (...body: string[]) => ["```text", ...body, "```"].join("\n");
+  for (const text of [
+    "```ts\nconst a = 1;\n```",
+    lines("Picked element"),
+    lines("Picked element", "Text: @not-escaped"),
+    lines("Picked element", "Text: two  spaces"),
+    lines("Picked element", "Text: a", "and more"),
+    lines("Picked element", "Text: a", "Text: b"),
+    lines("Picked element", "Text: a", "Slot: b"),
+    lines("Picked element", "Colour: red"),
+    lines("Picked element", "Source: /etc/passwd:1"),
+    lines("Picked element", `Text: ${"x".repeat(300)}`),
+    "```text\nPicked element\nText: never closed",
+    `\`\`\`\`md\n${ours}\n\`\`\`\``,
+    `~~~\n${ours}\n~~~`,
+    ours.replace(/^/gm, "> "),
+  ])
+    expect(splitPicks(text), text).toEqual({ text, picks: [] });
 });
 
 test("the stamp goes first, on the elements that reach the DOM", () => {
@@ -178,14 +243,29 @@ test("a release has no Pick, and a picked element pastes as a chip", async () =>
 
     await copy(pickHtml(HINTS));
     await page.keyboard.press("ControlOrMeta+V");
-    await expect(picked).toContainText("app-shell.tsx:42");
-    await expect(picked.locator("img")).toHaveCount(1);
-    await picked.getByRole("button", { name: "Remove classes" }).click();
-    await expect(picked).not.toContainText("@container");
-    // The picture goes on its own; the other hints stay.
-    await picked.getByRole("button", { name: /^Remove element-/ }).click();
-    await expect(picked.locator("img")).toHaveCount(0);
+    // Two lines: its name and where it is. The rest is in the list.
     await expect(picked).toContainText("Reports");
+    await expect(picked).toContainText("app-shell.tsx:42");
+    await expect(picked).not.toContainText("@container");
+    await expect(picked.locator("img")).toHaveCount(1);
+    const card = picked.getByRole("button", { name: /app-shell\.tsx:42/ });
+    await card.click();
+    const list = page.getByRole("dialog", { name: "Picked element" });
+    await expect(list).toContainText("@container");
+    await list.getByRole("button", { name: "Remove classes" }).click();
+    await expect(list).not.toContainText("@container");
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(card).toBeFocused();
+    // The corner's × takes all of it: picture, hints and the chip in the text.
+    await expect(composer).toContainText("element-");
+    await picked.hover();
+    await picked.getByRole("button", { name: "Remove picked element" }).click();
+    await expect(picked).toHaveCount(0);
+    await expect(composer).not.toContainText("element-");
+    await expect(
+      page.getByRole("button", { name: "Preview image.png" }),
+    ).toBeVisible();
   } finally {
     await app.close();
     await plane.close();

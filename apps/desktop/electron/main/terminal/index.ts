@@ -18,6 +18,7 @@ import {
   withoutAttachmentPlaceholders,
 } from "../../../shared/conversation";
 import type { HarnessAgent } from "../../../shared/harness";
+import { pickWords } from "../../../shared/pick";
 import {
   AGENT_SESSION_LIMIT,
   type AgentFacts,
@@ -633,7 +634,7 @@ export async function settleAntigravitySession(
   for (const turn of read?.turns ?? []) {
     if (turn.role !== "user") continue;
     const cleaned = withoutAttachmentPlaceholders(
-      mentionsAsNames(turn.text),
+      mentionsAsNames(pickWords(turn.text)),
       turn.attachments,
     )
       .replace(/\s+/g, " ")

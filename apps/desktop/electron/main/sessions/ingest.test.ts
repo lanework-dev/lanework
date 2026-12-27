@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { pickBlock } from "../../../shared/pick";
 import { openDatabase } from "../../local-store/driver";
 import type { IngestState } from "../../session-store/types";
 import {
@@ -166,6 +167,18 @@ describe("Claude", () => {
     assert.deepEqual(row.session.background, { running: 0, total: 0 });
     assert.equal(row.ingest.offset, statSync(file).size);
     assert.deepEqual(row.subagents, []);
+  });
+
+  test("FE-288: a picked element is not the title, the words are", async () => {
+    const id = uuid(60);
+    const block = pickBlock({ slot: "button" }, "element-1.png");
+    const file = claudeFile(60, [
+      user(id, `[element-1.png] Make this bigger\n\n${block}`),
+      assistant(id, [{ type: "text", text: "Done." }]),
+      closed(id),
+    ]);
+    const row = rowOf(await ingestClaude(file, folder, null));
+    assert.equal(row.session.cliTitle, "Make this bigger");
   });
 
   test("Claude's newest title wins over the prompt", async () => {

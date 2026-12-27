@@ -12,12 +12,14 @@ import {
   type Turn,
   withoutAttachmentPlaceholders,
 } from "#/../shared/conversation";
+import { pickLines } from "#/../shared/pick";
 import { withoutEnvelopes } from "#/lib/conversation-format";
 import { type Block, type Inline, parseMarkdown } from "#/lib/markdown";
 import {
   placeAttachments,
   shouldRenderPromptMarkdown,
 } from "#/lib/prompt-markdown";
+import { placePicks } from "#/lib/prompt-picks";
 import { splitQuotes } from "#/lib/quote";
 
 const FIND_HIGHLIGHT = "lw-chat-find";
@@ -161,14 +163,23 @@ function turnSearchLowerTexts(turn: Turn): readonly string[] {
   if (cached) return cached;
   const parts: string[] = [];
   if (turn.role === "user") {
-    const clean = withoutAttachmentPlaceholders(turn.text, turn.attachments);
-    const raw = splitHandoffText(clean)?.message ?? clean;
+    const raw = splitHandoffText(turn.text)?.message ?? turn.text;
     const titled = splitSummary(raw);
     const { rest } = splitQuotes(titled?.text ?? raw);
     if (titled?.summary) parts.push(titled.summary.toLocaleLowerCase());
-    const body = rest.trim();
+    // As the bubble draws it: a picked element's two lines, then the words.
+    const { words, picks, attachments } = placePicks(
+      rest.trim(),
+      turn.attachments,
+    );
+    for (const { hints } of picks) {
+      const { name, where } = pickLines(hints);
+      parts.push(name.toLocaleLowerCase());
+      if (where) parts.push(where.toLocaleLowerCase());
+    }
+    const body = withoutAttachmentPlaceholders(words, attachments).trim();
     if (body) {
-      const placement = placeAttachments(body, turn.attachments);
+      const placement = placeAttachments(body, attachments);
       if (shouldRenderPromptMarkdown(body, placement.at.size > 0)) {
         pushRenderedBlocks(parseMarkdown(body, { links: true }), parts);
       } else {

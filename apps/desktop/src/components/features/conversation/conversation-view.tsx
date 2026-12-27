@@ -43,6 +43,7 @@ import {
 } from "#/../shared/conversation";
 import { canLead, type TeamLead } from "#/../shared/orchestration";
 import { PROPOSAL_TAG } from "#/../shared/orchestration-proposals";
+import { pickWords } from "#/../shared/pick";
 import { type AgentSession, userMayActOn } from "#/../shared/terminal";
 import { useAssistantDock } from "#/components/features/assistant/assistant-dock";
 import {
@@ -1766,7 +1767,7 @@ function ConversationPage({
       ? firstLine(
           mentionsAsNames(
             withoutAttachmentPlaceholders(
-              firstPrompt.text,
+              pickWords(firstPrompt.text),
               firstPrompt.attachments,
             ),
           ),

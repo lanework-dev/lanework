@@ -37,7 +37,12 @@ import {
 import { insertDictation } from "#/../shared/dictation";
 import type { HarnessAgent } from "#/../shared/harness";
 import type { LeadsList, TeamLead } from "#/../shared/orchestration";
-import { type PickHints, pickBlock, readPickHtml } from "#/../shared/pick";
+import {
+  type PickHints,
+  pickBlock,
+  readPickHtml,
+  splitPicks,
+} from "#/../shared/pick";
 import { useInstanceChoice } from "#/components/shared/accounts/instance-picker";
 import { StatusPing } from "#/components/shared/agents/status-ping";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
@@ -66,8 +71,8 @@ import {
   useComposerDraft,
 } from "#/stores/conversation-sends";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
-import { useDraftPicks } from "#/stores/pick";
-import { AttachmentTile, PickTile } from "./composer.attachments";
+import { type PendingPick, useDraftPicks } from "#/stores/pick";
+import { AttachmentTile, PickCard } from "./composer.attachments";
 import {
   DictationBar,
   DictationButton,
@@ -819,7 +824,7 @@ export const Composer = forwardRef<
     isSending,
   } = useComposerDraft(project, draftKey);
   // FE-280: the hints of each picked element pasted here. One goes with its
-  // picture, found by its key; one whose picture was removed stands alone.
+  // picture, found by its key; one that came back without it stands alone.
   const [picks, setPicks] = useDraftPicks(project, draftKey);
   const pickOf = (key: string) =>
     picks.find((pick) => pick.picture && pick.key === key);
@@ -1149,19 +1154,41 @@ export const Composer = forwardRef<
       // A queued `/orchestrate` comes back as it was typed, never as the
       // planning prompt it became (FE-91/U1); sending it again plans anew. A
       // repair has nothing typed to give back.
-      const queued =
+      const { text: queued, picks: picked } = splitPicks(
         readEnvelope(taken.text)?.kind === "repair"
           ? ""
-          : visibleText(taken.text);
+          : visibleText(taken.text),
+      );
       // Typed meanwhile: kept, after what was queued before it.
       const current = latest.current;
       const next = current.trim() ? `${queued}\n\n${current}`.trim() : queued;
       caret.current = next.length;
       setText(next);
-      setAttachments((previous) => [
+      const files = taken.attachments.map((file) => ({
+        key: `a${++keys}`,
+        ...file,
+      }));
+      setAttachments((previous) => [...previous, ...files]);
+      setPreviews((previous) => ({
         ...previous,
-        ...taken.attachments.map((file) => ({ key: `a${++keys}`, ...file })),
-      ]);
+        ...Object.fromEntries(
+          files.flatMap(({ key, out }) =>
+            out.kind === "data"
+              ? [[key, `data:${out.mediaType};base64,${out.data}`]]
+              : [],
+          ),
+        ),
+      }));
+      // A picked element is a tile again, not its block in the field.
+      const back = picked.map(({ hints, picture }) => {
+        const file = files.find(({ name }) => name === picture);
+        return {
+          key: file?.key ?? `a${++keys}`,
+          hints,
+          picture: file !== undefined,
+        };
+      });
+      if (back.length) setPicks((previous) => [...previous, ...back]);
     },
   }));
 
@@ -1440,15 +1467,27 @@ export const Composer = forwardRef<
   const bare = attachments.length === 0 && loosePicks.length === 0;
   const empty = !text.trim() && bare;
 
-  /** One hint of a pasted element removed; the last one takes the pick. */
-  const removeHint = (key: string, hint: keyof PickHints) =>
-    setPicks((previous) =>
-      previous.flatMap((pick) => {
-        if (pick.key !== key) return [pick];
-        const { [hint]: _gone, ...hints } = pick.hints;
-        return Object.keys(hints).length ? [{ ...pick, hints }] : [];
-      }),
-    );
+  const removePick = (key: string) =>
+    setPicks((previous) => previous.filter((pick) => pick.key !== key));
+
+  /**
+   * One hint of a picked element removed. The last one takes the card with
+   * it: its picture stays, as any attached picture.
+   */
+  const removeHint = (pick: PendingPick, hint: keyof PickHints) => {
+    const { [hint]: _gone, ...hints } = pick.hints;
+    if (Object.keys(hints).length) {
+      setPicks((previous) =>
+        previous.map((entry) =>
+          entry.key === pick.key ? { ...entry, hints } : entry,
+        ),
+      );
+      return;
+    }
+    removePick(pick.key);
+    // The list it was removed in is gone: the focus goes to the words.
+    field.current?.focus();
+  };
 
   /**
    * The team lead `/orchestrate` runs under: the one named with `@`, else the
@@ -2065,42 +2104,45 @@ export const Composer = forwardRef<
               <div className="flex min-w-0 flex-wrap items-end gap-2 pt-1.5 pr-1.5">
                 {attachments.map((file) => {
                   const pick = pickOf(file.key);
-                  const tile = (
+                  const preview = previews[file.key];
+                  const remove = () =>
+                    setAttachments((previous) =>
+                      previous.filter((entry) => entry.key !== file.key),
+                    );
+                  return pick ? (
+                    <PickCard
+                      key={file.key}
+                      hints={pick.hints}
+                      picture={
+                        preview ? (
+                          <AttachmentTile
+                            file={file}
+                            preview={preview}
+                            compact
+                          />
+                        ) : undefined
+                      }
+                      onRemove={() => {
+                        removePick(pick.key);
+                        remove();
+                      }}
+                      onRemoveHint={(hint) => removeHint(pick, hint)}
+                    />
+                  ) : (
                     <AttachmentTile
                       key={file.key}
                       file={file}
-                      preview={previews[file.key]}
-                      onRemove={() => {
-                        // A picked element's hints stay, each with its own ×.
-                        setPicks((previous) =>
-                          previous.map((entry) =>
-                            entry.key === file.key
-                              ? { ...entry, picture: false }
-                              : entry,
-                          ),
-                        );
-                        setAttachments((previous) =>
-                          previous.filter((entry) => entry.key !== file.key),
-                        );
-                      }}
+                      preview={preview}
+                      onRemove={remove}
                     />
-                  );
-                  return pick ? (
-                    <PickTile
-                      key={file.key}
-                      hints={pick.hints}
-                      picture={tile}
-                      onRemove={(hint) => removeHint(pick.key, hint)}
-                    />
-                  ) : (
-                    tile
                   );
                 })}
                 {loosePicks.map((pick) => (
-                  <PickTile
+                  <PickCard
                     key={pick.key}
                     hints={pick.hints}
-                    onRemove={(hint) => removeHint(pick.key, hint)}
+                    onRemove={() => removePick(pick.key)}
+                    onRemoveHint={(hint) => removeHint(pick, hint)}
                   />
                 ))}
               </div>

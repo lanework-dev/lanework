@@ -19,6 +19,7 @@ import {
   type SearchSessionsOptions,
   type SessionMatch,
 } from "../../../shared/fs-search";
+import { pickWords } from "../../../shared/pick";
 import { isAgentSessionId } from "../../../shared/terminal";
 import { claudeDir, codexHome, readText } from "../agent-home";
 import {
@@ -851,7 +852,7 @@ function opencodeSessionTitle(
     )
     .get(id) as { data?: unknown } | undefined;
   const prompt = opencodePromptText(first?.data);
-  return prompt ? tidy(prompt) : null;
+  return prompt ? tidy(pickWords(prompt)) : null;
 }
 
 // ── IPC ─────────────────────────────────────────────────────────────────────

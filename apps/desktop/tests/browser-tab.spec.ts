@@ -434,7 +434,8 @@ test("Pick puts one element in the chat beside the page, and Esc cancels", async
     await expect(armed).toBeVisible();
     await pressInPage(application, "Escape");
     await expect(armed).toBeHidden();
-    await expect(page.getByLabel("Picked element")).toHaveCount(0);
+    const picked = page.getByRole("group", { name: "Picked element" });
+    await expect(picked).toHaveCount(0);
 
     const press = async (selector: string) => {
       const frame = await page.locator("webview").boundingBox();
@@ -450,11 +451,14 @@ test("Pick puts one element in the chat beside the page, and Esc cancels", async
       await expect(armed).toBeHidden();
     };
     await press("#card");
-    const picked = page.getByLabel("Picked element");
     await expect(picked).toHaveCount(1);
     await expect(picked).toContainText("card.tsx:12");
-    await expect(picked).toContainText("#card");
-    await expect(picked).not.toContainText("token");
+    await picked.getByRole("button", { name: /card\.tsx:12/ }).click();
+    const list = page.getByRole("dialog", { name: "Picked element" });
+    await expect(list).toContainText("#card");
+    await expect(list).not.toContainText("token");
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
 
     await press("#secret");
     await expect(picked).toHaveCount(2);

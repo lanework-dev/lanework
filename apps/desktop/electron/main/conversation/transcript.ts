@@ -580,6 +580,8 @@ export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
   const calls = new Map<string, ToolCall>();
   // Where each result longer than the page is sent lies in the file, by call.
   const long = new Map<string, LineSpan>();
+  // Where each prompt with a pasted image lies, by turn (FE-288).
+  const pasted = new Map<string, LineSpan>();
   let building: Building | null = null;
 
   const close = () => {
@@ -701,6 +703,12 @@ export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
       command = prompt.command ? turns.length : null;
       const sent = at ? Date.parse(at) : Number.NaN;
       promptAt = Number.isFinite(sent) ? sent : null;
+      if (
+        where &&
+        typeof line.uuid === "string" &&
+        prompt.attachments.some((file) => file.path === null)
+      )
+        pasted.set(line.uuid, where);
       turns.push({
         role: "user",
         id: typeof line.uuid === "string" ? line.uuid : `u-${turns.length}`,
@@ -890,6 +898,7 @@ export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
   return {
     push,
     longResult: (call) => long.get(call),
+    pastedIn: (turn) => pasted.get(turn),
     finish: () => {
       close();
       return turns;
@@ -919,6 +928,8 @@ export interface TurnFold {
    * cut ({@link ToolCall.outputCut}) and the line came with its place.
    */
   longResult: (call: string) => LineSpan | undefined;
+  /** Where the prompt that is turn `turn` lies, when it holds an image. */
+  pastedIn: (turn: string) => LineSpan | undefined;
   /** The turns, the last one closed: the fold is done with. */
   finish: () => Turn[];
   /**
@@ -1438,6 +1449,76 @@ export function withFold<T>(
  */
 const RESULT_LINE_MAX = 64 * 1024 * 1024;
 
+/** The line of `file` at `where`; null when it is not one whole line. */
+async function lineAt(file: string, where: LineSpan): Promise<Line | null> {
+  const handle = await open(file, "r");
+  try {
+    const buffer = Buffer.alloc(where.length);
+    const { bytesRead } = await handle.read(buffer, 0, where.length, where.at);
+    return JSON.parse(buffer.toString("utf8", 0, bytesRead)) as Line;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The images a message may carry: what a `data:` URL is made of. */
+const SENT_IMAGES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+/**
+ * Image `index` of the prompt that is turn `turn`, as a `data:` URL: a pasted
+ * one has no path, and is only in the transcript (FE-288).
+ *
+ * As {@link readToolOutput}: the fold keeps where the prompt's line is, and
+ * that one line is read when the chat draws the picture.
+ *
+ * @param index Its place among the turn's attachments.
+ * @returns null when the turn has no such image.
+ * @throws When the conversation has no transcript.
+ */
+export async function readSentImage(
+  home: string,
+  folder: string,
+  id: string,
+  turn: string,
+  index: number,
+  max = CONVERSATION_READ_MAX,
+): Promise<string | null> {
+  const file = transcriptPath(home, folder, id);
+  return inTurn(file, async () => {
+    const { entry } = await refreshFold(file, folder, max, claude);
+    const where = entry.fold.pastedIn(turn);
+    if (!where || where.length > RESULT_LINE_MAX) return null;
+    const line = await lineAt(file, where);
+    const prompt = line && (steered(line) ?? line);
+    const content = (prompt?.message as { content?: unknown } | undefined)
+      ?.content;
+    if (!Array.isArray(content)) return null;
+    // The same parts `promptOf` makes attachments of, in the same order.
+    const part = (content as Record<string, unknown>[]).filter(
+      (entry) => entry?.type === "image" || entry?.type === "document",
+    )[index];
+    const { type, media_type: media, data } = record(part?.source);
+    if (
+      part?.type !== "image" ||
+      type !== "base64" ||
+      typeof media !== "string" ||
+      !SENT_IMAGES.has(media) ||
+      typeof data !== "string" ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+    )
+      return null;
+    return `data:${media};base64,${data}`;
+  });
+}
+
 /**
  * The whole result of tool call `call` in conversation `id`, which a read
  * sent cut ({@link ToolCall.outputCut}).
@@ -1464,26 +1545,8 @@ export async function readToolOutput(
     const where = entry.fold.longResult(call);
     if (!where || where.length > RESULT_LINE_MAX)
       throw new Error("That tool result is not in the transcript.");
-    const handle = await open(file, "r");
-    let text: string;
-    try {
-      const buffer = Buffer.alloc(where.length);
-      const { bytesRead } = await handle.read(
-        buffer,
-        0,
-        where.length,
-        where.at,
-      );
-      text = buffer.toString("utf8", 0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-    let line: Line;
-    try {
-      line = JSON.parse(text) as Line;
-    } catch {
-      throw new Error("That tool result is not in the transcript.");
-    }
+    const line = await lineAt(file, where);
+    if (!line) throw new Error("That tool result is not in the transcript.");
     const content = (line.message as { content?: unknown } | undefined)
       ?.content;
     const part = Array.isArray(content)

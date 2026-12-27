@@ -498,6 +498,14 @@ const conversation: DesktopConversationApi = {
     ipcRenderer.invoke(conversationChannels.summary, project, id),
   toolOutput: (project, id, call) =>
     ipcRenderer.invoke(conversationChannels.toolOutput, project, id, call),
+  sentImage: (project, id, turn, index) =>
+    ipcRenderer.invoke(
+      conversationChannels.sentImage,
+      project,
+      id,
+      turn,
+      index,
+    ),
   turnDiff: (project, id, turn, path) =>
     ipcRenderer.invoke(conversationChannels.turnDiff, project, id, turn, path),
   latestProposal: (project, id, leads) =>

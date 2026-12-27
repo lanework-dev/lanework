@@ -25,6 +25,7 @@ import {
   CONVERSATION_WINDOW_TURNS,
   conversationChannels,
 } from "../shared/conversation";
+import { pickBlock } from "../shared/pick";
 import type { Project } from "../shared/projects";
 import type { DesktopTerminalApi } from "../shared/terminal";
 import { claudeRowName, showSessions } from "./agent-fixtures";
@@ -849,6 +850,101 @@ async function openLong(
     },
   };
 }
+
+/**
+ * FE-288: a picked element of an earlier run, read back from the transcript:
+ * the picture's bytes are there, its name is not.
+ */
+test("FE-288: a sent picked element is a card with its picture, its hints on a press", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  const pixel =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const block = pickBlock(
+    {
+      source: "src/components/buy.tsx:42",
+      text: "<b>Buy</b> [now](http://evil.test)",
+      page: "http://localhost:5173/shop",
+    },
+    "element-1.png",
+  );
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        sessionId: CHAT_ID,
+        cwd: repo,
+        type: "user",
+        uuid: "u-pick",
+        timestamp: at(90),
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `[element-1.png] Make this bigger\n\n${block}`,
+            },
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data: pixel },
+            },
+          ],
+        },
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    const bubble = chat
+      .locator("[data-bubble]")
+      .filter({ hasText: "Make this bigger" });
+    const pick = bubble.getByRole("group", { name: "Picked element" });
+    await expect(pick).toContainText("buy.tsx:42");
+    await expect(
+      pick.getByRole("button", { name: "Preview element-1.png" }),
+    ).toBeVisible();
+    // Text only: nothing in a hint is markup or a link.
+    await expect(pick).toContainText("<b>Buy</b> [now](http://evil.test)");
+    await expect(pick.locator("a, b")).toHaveCount(0);
+    await expect(pick.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(bubble).not.toContainText("```");
+    await expect(bubble).not.toContainText("[element-1.png]");
+    const card = pick.getByRole("button", { name: /buy\.tsx:42/ });
+    await card.click();
+    const list = page.getByRole("dialog", { name: "Picked element" });
+    await expect(list).toContainText("src/components/buy.tsx:42");
+    await expect(list).toContainText("http://localhost:5173/shop");
+    await expect(list.locator("a, b, button")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(card).toBeFocused();
+    // Find counts what the bubble shows, not what the list holds.
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = chat.getByRole("searchbox", { name: "Find in chat" });
+    await find.fill("buy.tsx:42");
+    await expect(chat.getByText("1/1", { exact: true })).toBeVisible();
+    await find.fill("src/components/buy");
+    await expect(chat.getByText("0/0", { exact: true })).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
 
 /**
  * FE-284: the files a finished turn edited, under its reply. The seeded chat's

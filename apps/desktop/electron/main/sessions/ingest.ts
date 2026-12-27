@@ -9,6 +9,7 @@
 import type { Stats } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { pickWords } from "../../../shared/pick";
 import {
   type AgentCard,
   type AgentSubagent,
@@ -1003,7 +1004,7 @@ export interface OpencodeConversation {
 function promptTitle(data: unknown): string | null {
   const text = opencodePromptText(data);
   if (!text) return null;
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = pickWords(text).replace(/\s+/g, " ").trim();
   return (
     (line.length > OPENCODE_TITLE_MAX
       ? `${line.slice(0, OPENCODE_TITLE_MAX - 1)}…`

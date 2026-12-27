@@ -530,6 +530,7 @@ function codexRows(folder: string): RowFold {
     },
     // No sub-agent transcripts: no result is read back from a place.
     longResult: () => undefined,
+    pastedIn: () => undefined,
     peek: () => (legacy ?? items).peek(),
     finish: () => (legacy ?? items).finish(),
     facts: () => ({

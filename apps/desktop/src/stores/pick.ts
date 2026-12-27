@@ -15,7 +15,7 @@ export interface PendingPick {
   /** The key of the attachment that is its picture. */
   key: string;
   hints: PickHints;
-  /** False once the picture was removed and the hints were kept. */
+  /** False when it came back from the queue without its picture. */
   picture: boolean;
 }
 

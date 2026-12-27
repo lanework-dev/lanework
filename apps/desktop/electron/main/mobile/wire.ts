@@ -32,6 +32,7 @@ import type {
   Turn,
 } from "../../../shared/conversation";
 import type { PermissionPreview } from "../../../shared/permission-preview";
+import { pickWords } from "../../../shared/pick";
 import { redact } from "../../hook/redact";
 import type {
   RemotePermission,
@@ -71,7 +72,7 @@ export function turnViewOf(turn: Turn): TurnView | null {
   if (id.length === 0) return null;
   const at = isoOf(turn.at);
   if (turn.role === "user") {
-    const body = cut(redact(turn.text), MOBILE_LIMITS.turnTextChars);
+    const body = cut(redact(pickWords(turn.text)), MOBILE_LIMITS.turnTextChars);
     return {
       id,
       role: "user",

@@ -2650,6 +2650,7 @@ export const conversationChannels = {
   summary: "conversation:summary",
   /** One tool call's whole result, when the read sent only its start. */
   toolOutput: "conversation:tool-output",
+  sentImage: "conversation:sent-image",
   /** What one turn changed in one file (FE-284), when its row is unfolded. */
   turnDiff: "conversation:turn-diff",
   /** Only the id of the latest proposal that waits on the user (FE-95/D4). */
@@ -2827,6 +2828,17 @@ export interface DesktopConversationApi {
     conversation: string,
     call: string,
   ) => Promise<ToolOutput>;
+  /**
+   * Image `index` among the attachments of the user's turn `turn`, as a
+   * `data:` URL; null when it is not in the transcript any more. Claude's
+   * conversations only: no other CLI keeps a pasted image.
+   */
+  sentImage: (
+    project: string,
+    conversation: string,
+    turn: string,
+    index: number,
+  ) => Promise<string | null>;
   /**
    * What turn `turn` changed in `path`, one of its {@link TurnFile}s.
    *

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Turn } from "../../../shared/conversation";
+import { pickBlock } from "../../../shared/pick";
 import {
   decodeCursor,
   encodeCursor,
@@ -61,6 +62,20 @@ test("a long turn is cut and says so", () => {
   });
   assert.equal(view?.text.length, 32 * 1024);
   assert.equal(view?.truncated, true);
+});
+
+test("FE-288: a picked element reaches the phone as the words, not its block", () => {
+  const turn = (text: string) =>
+    turnViewOf({
+      role: "user",
+      id: "u1",
+      text,
+      attachments: [],
+      at: "2026-12-16T09:00:00.000Z",
+    })?.text;
+  const block = pickBlock({ slot: "button" }, "element-1.png");
+  assert.equal(turn(`[element-1.png] Bigger\n\n${block}`), "Bigger");
+  assert.equal(turn(block), "Picked element");
 });
 
 test("an engine error never reaches the phone", () => {

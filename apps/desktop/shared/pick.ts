@@ -121,6 +121,24 @@ export function pickText(hints: PickHints): string {
 }
 
 /**
+ * The two lines of a picked element's card, and what find in chat looks in:
+ * its name, and where it is (its source as `file:line`, else its page without
+ * the scheme, else its route). Null for nowhere, or the name said again.
+ */
+export function pickLines(hints: PickHints): {
+  name: string;
+  where: string | null;
+} {
+  const { text, label, slot, tag, source, page, route } = hints;
+  const name = text ?? label ?? slot ?? tag ?? "Picked element";
+  const where =
+    source?.split("/").pop() ??
+    page?.replace(/^[a-z][a-z\d+.-]*:\/\//i, "").replace(/^([^/]+)\/$/, "$1") ??
+    route;
+  return { name, where: where && where !== name ? where : null };
+}
+
+/**
  * The hints as a message carries them, after what was typed: a fenced block,
  * so nothing in them reads as markdown, an attachment's `[name]` or a chip.
  *
@@ -132,6 +150,107 @@ export function pickText(hints: PickHints): string {
 export function pickBlock(hints: PickHints, picture: string | null): string {
   const lines = pickText(hints).replace(/(^|\s)@/g, "$1\\@");
   return `\`\`\`text\nPicked element${picture ? `, shown in ${picture}` : ""}\n${lines}\n\`\`\``;
+}
+
+/** A picked element in a sent message, as {@link pickBlock} wrote it. */
+export interface SentPick {
+  hints: PickHints;
+  /** The name of the picture that went with it, or null for none. */
+  picture: string | null;
+}
+
+/** The fence {@link pickBlock} opens with, and the two ends of a block. */
+const BLOCK_OPEN = "```text";
+const BLOCK_CLOSE = "```";
+const BLOCK_HEAD = /^Picked element(?:, shown in (.{1,200}))?$/u;
+/** Any code fence's first line, as markdown has it. */
+const FENCE = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
+
+/**
+ * The picked element whose block starts at `lines[at]`, and the line after
+ * it; null when what is there is not exactly what {@link pickBlock} writes.
+ *
+ * NOTE: A hint may itself read "Page: x" or "```". Neither can be taken for
+ * a line of the block: a value is one line (`plainLine`) and its line starts
+ * with its own name, so only the FIRST ": " of a line parts name and value,
+ * and a line that is "```" alone is the end. What was read is then written
+ * again and must give the same text, so nothing half-right gets through.
+ */
+function pickAt(
+  lines: readonly string[],
+  at: number,
+): { pick: SentPick; next: number } | null {
+  const head = lines[at] === BLOCK_OPEN && BLOCK_HEAD.exec(lines[at + 1] ?? "");
+  if (!head) return null;
+  const found: Record<string, string> = {};
+  let end = at + 2;
+  for (; end < lines.length && lines[end] !== BLOCK_CLOSE; end++) {
+    const line = lines[end] ?? "";
+    const split = line.indexOf(": ");
+    const hint = PICK_HINTS.find(({ name }) => name === line.slice(0, split));
+    if (!hint || Object.hasOwn(found, hint.key)) return null;
+    found[hint.key] = line.slice(split + 2).replace(/(^|\s)\\@/g, "$1@");
+  }
+  const hints = parsePickHints(found);
+  const picture = head[1] ?? null;
+  if (!hints || (picture && plainLine(picture, 200) !== picture)) return null;
+  const same =
+    lines.slice(at, end + 1).join("\n") === pickBlock(hints, picture);
+  return same ? { pick: { hints, picture }, next: end + 1 } : null;
+}
+
+/**
+ * A sent message apart: its text without {@link pickBlock}'s blocks, and the
+ * picked elements those blocks held, in order.
+ *
+ * Any other code block, one that only looks like ours, and one of ours inside
+ * another fence stay in the text. Without a picked element it is `text` as is.
+ */
+export function splitPicks(text: string): { text: string; picks: SentPick[] } {
+  if (!text.includes(`${BLOCK_OPEN}\nPicked element`))
+    return { text, picks: [] };
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  const picks: SentPick[] = [];
+  for (let at = 0; at < lines.length; ) {
+    const found = pickAt(lines, at);
+    if (found) {
+      picks.push(found.pick);
+      // The empty line that set the block apart goes with it.
+      at = found.next + (lines[found.next] === "" ? 1 : 0);
+      continue;
+    }
+    const line = lines[at++] ?? "";
+    kept.push(line);
+    const fence = FENCE.exec(line);
+    const mark = fence?.[1] ?? fence?.[2];
+    if (!mark) continue;
+    const close = new RegExp(`^ {0,3}${mark[0]}{${mark.length},}[ \\t]*$`);
+    while (at < lines.length) {
+      const inside = lines[at++] ?? "";
+      kept.push(inside);
+      if (close.test(inside)) break;
+    }
+  }
+  return picks.length
+    ? { text: kept.join("\n").trim(), picks }
+    : { text, picks };
+}
+
+/**
+ * What a message with picked elements says, for a title or a one-line row:
+ * the words alone, or "Picked element" when nothing else was typed.
+ */
+export function pickWords(text: string): string {
+  const { text: words, picks } = splitPicks(text);
+  if (!picks.length) return text;
+  let said = words;
+  for (const { picture } of picks)
+    if (picture)
+      said = said
+        .replaceAll(`[${picture}] `, "")
+        .replaceAll(`[${picture}]`, "");
+  return said.trim() || "Picked element";
 }
 
 const MARK = "data-lw-pick";

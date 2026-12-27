@@ -25,6 +25,7 @@ import type {
   UserTurn,
 } from "#/../shared/conversation";
 import { splitHandoffText, splitSummary } from "#/../shared/conversation";
+import { pickWords } from "#/../shared/pick";
 import {
   MessengerContext,
   QuoteOpener,
@@ -63,12 +64,19 @@ import {
   promptTokens,
   shouldRenderPromptMarkdown,
 } from "#/lib/prompt-markdown";
+import { placePicks } from "#/lib/prompt-picks";
 import { splitQuotes } from "#/lib/quote";
 import { cn } from "#/lib/utils";
 import { answerSources } from "#/lib/web-sources";
 import { useBoard } from "#/stores/board";
 import { AssistantActions, UserActions } from "./turn-view.actions";
-import { AttachmentChip, PlacedChip, PromptToken } from "./turn-view.chips";
+import {
+  AttachmentChip,
+  PlacedChip,
+  PromptToken,
+  SentPick,
+  type SentTurn,
+} from "./turn-view.chips";
 import { CompactionDivider } from "./turn-view.compaction";
 import { TurnEdits } from "./turn-view.edits";
 import { HandoffDivider } from "./turn-view.handoff";
@@ -193,6 +201,7 @@ function PromptText({
 export function UserBubble({
   text,
   attachments,
+  turn = null,
   time,
   fullTime,
   pending,
@@ -200,6 +209,8 @@ export function UserBubble({
 }: {
   text: string;
   attachments: Attachment[];
+  /** Its turn in the transcript; none while it is still being sent. */
+  turn?: SentTurn | null;
   time: string | null;
   fullTime?: string | null;
   /** Sent from here, not in the transcript yet: queued or starting. */
@@ -225,12 +236,15 @@ export function UserBubble({
     return () => el.removeEventListener("beforematch", onBeforeMatch);
   }, [summary]);
   const { quotes, rest } = splitQuotes(text);
-  const body = rest.trim();
-  const placement = useMemo(
-    () => placeAttachments(body, attachments),
-    [body, attachments],
-  );
-  const above = attachments.filter((_, index) => !placement.used.has(index));
+  const whole = rest.trim();
+  // FE-288: a picked element is a tile, never its raw block nor a chip.
+  const {
+    words: body,
+    picks,
+    attachments: files,
+  } = useMemo(() => placePicks(whole, attachments), [whole, attachments]);
+  const placement = useMemo(() => placeAttachments(body, files), [body, files]);
+  const above = files.filter((_, index) => !placement.used.has(index));
   const useMarkdown =
     !folded && shouldRenderPromptMarkdown(body, placement.at.size > 0);
   const segments = useMemo(
@@ -245,7 +259,9 @@ export function UserBubble({
   const bubbleClass = messenger
     ? `${OWN_BUBBLE} rounded-[18px] px-3.5 py-2`
     : "bg-muted rounded-2xl px-3.5 py-2.5 dark:bg-foreground/[0.07]";
-  const hasBubbleChrome = Boolean(summary || (!folded && above.length > 0));
+  const hasBubbleChrome = Boolean(
+    summary || (!folded && (above.length > 0 || picks.length > 0)),
+  );
   const leadingBlocks =
     hasBubbleChrome && segments?.[0]?.kind === "blocks"
       ? segments[0].blocks
@@ -343,6 +359,15 @@ export function UserBubble({
                   </span>
                 </button>
               )}
+              {!folded &&
+                picks.map((pick, index) => (
+                  <SentPick
+                    // biome-ignore lint/suspicious/noArrayIndexKey: picks are positional and never reorder.
+                    key={index}
+                    pick={pick}
+                    turn={turn}
+                  />
+                ))}
               {!folded && above.length > 0 && (
                 <div className="flex flex-wrap justify-end gap-1.5">
                   {above.map((attachment, index) => (
@@ -442,7 +467,9 @@ export function UserBubble({
           text={text}
           time={time}
           fullTime={fullTime}
-          onSave={() => downloadMarkdown(text, fileNameFor(text, "prompt"))}
+          onSave={() =>
+            downloadMarkdown(text, fileNameFor(pickWords(text), "prompt"))
+          }
         />
       )}
     </div>
@@ -916,6 +943,7 @@ function UserTurnView({ turn }: { turn: UserTurn }) {
     <UserBubble
       text={titled?.text ?? text}
       attachments={turn.attachments}
+      turn={turn}
       time={relativeClock(turn.at)}
       fullTime={fullDateTime(turn.at)}
       summary={titled?.summary}

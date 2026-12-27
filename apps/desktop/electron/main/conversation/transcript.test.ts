@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import type { AssistantTurn, UserTurn } from "../../../shared/conversation";
 import { claudeProjectDir } from "../terminal/agent-sessions";
-import { readConversation } from "./transcript";
+import { readConversation, readSentImage } from "./transcript";
 
 const home = mkdtempSync(join(tmpdir(), "lanework-fe62-"));
 const folder = "/Users/someone/project";
@@ -363,6 +363,43 @@ describe("readConversation", () => {
     assert.equal(last.open, false);
     assert.deepEqual(last.blocks, [{ type: "text", text: "answer 39" }]);
     assert.ok(read.turns.length < 80);
+  });
+
+  test("FE-288: a pasted image is read back by its turn and place", async () => {
+    const image = (data: string, media = "image/png") => ({
+      type: "image",
+      source: { type: "base64", media_type: media, data },
+    });
+    const sent = user([
+      { type: "text", text: "Both of these" },
+      image("AAAA"),
+      image("QUJD", "image/jpeg"),
+      image("PHN2Zz4=", "image/svg+xml"),
+      image('"><script>'),
+    ]);
+    const plain = user("No image");
+    const steer = {
+      ...base(),
+      type: "attachment",
+      timestamp: at(),
+      attachment: {
+        type: "queued_command",
+        commandMode: "prompt",
+        prompt: [{ type: "text", text: "And this" }, image("REVG")],
+      },
+    };
+    write([sent, plain, steer]);
+    const read = (turn: string, index: number) =>
+      readSentImage(home, folder, ID, turn, index);
+    assert.equal(await read(sent.uuid, 0), "data:image/png;base64,AAAA");
+    assert.equal(await read(sent.uuid, 1), "data:image/jpeg;base64,QUJD");
+    assert.equal(await read(steer.uuid, 0), "data:image/png;base64,REVG");
+    // Not an image a page may draw, not base64, none there, none such turn.
+    assert.equal(await read(sent.uuid, 2), null);
+    assert.equal(await read(sent.uuid, 3), null);
+    assert.equal(await read(sent.uuid, 4), null);
+    assert.equal(await read(plain.uuid, 0), null);
+    assert.equal(await read("nobody", 0), null);
   });
 
   test("refuses an id that is not a UUID", async () => {

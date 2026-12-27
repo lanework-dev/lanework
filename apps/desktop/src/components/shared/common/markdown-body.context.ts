@@ -45,6 +45,12 @@ export const FileActionsContext = createContext<FileActions | null>(null);
 export interface ImageSource {
   read: (path: string) => Promise<ImagePreview>;
   cached: (path: string) => ImagePreview | undefined;
+  /**
+   * An image a sent message carries without a path, by its turn and its place
+   * among the turn's attachments: its URL, or null when it is gone.
+   */
+  sent: (turn: string, index: number) => Promise<string | null>;
+  sentCached: (turn: string, index: number) => string | undefined;
 }
 
 export const ImageSourceContext = createContext<ImageSource | null>(null);

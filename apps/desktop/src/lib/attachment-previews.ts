@@ -9,6 +9,8 @@ export interface SentAttachment {
   size?: number;
   /** An image's object or data URL. */
   preview?: string;
+  /** When it was sent, in epoch ms. */
+  at?: number;
 }
 
 /** The newest last; the oldest go past {@link KEEP}. */
@@ -23,7 +25,9 @@ const keyOf = (name: string, size?: number) =>
   size === undefined ? name : `${name}\u0000${size}`;
 
 export function rememberSent(files: readonly SentAttachment[]) {
-  for (const file of files) {
+  const at = Date.now();
+  for (const one of files) {
+    const file = { ...one, at };
     for (const key of [keyOf(file.name, file.size), keyOf(file.name)]) {
       sent.delete(key);
       sent.set(key, file);
@@ -42,4 +46,25 @@ export function sentAttachment(
   size?: number,
 ): SentAttachment | undefined {
   return sent.get(keyOf(name, size));
+}
+
+/**
+ * The image sent as `name` in the message of `since` (null: still sending).
+ *
+ * NOTE: A picked element's picture is `element-1.png` again in each run of
+ * the app (FE-288). Without its size, one sent after the message was written
+ * is another picture under the same name, and is not taken for it.
+ */
+export function sentPicture(
+  name: string,
+  size: number | undefined,
+  since: string | null,
+): string | undefined {
+  const found = sentAttachment(name, size);
+  if (!found?.preview) return undefined;
+  if (size !== undefined || since === null) return found.preview;
+  // The two clocks are one machine's, the transcript's a little behind.
+  return Date.parse(since) >= (found.at ?? Number.POSITIVE_INFINITY) - 2000
+    ? found.preview
+    : undefined;
 }

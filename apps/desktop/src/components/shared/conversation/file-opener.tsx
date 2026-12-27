@@ -287,7 +287,18 @@ export function FileOpenerProvider({
   const images = useMemo((): ImageSource => {
     const read = new Map<string, ImagePreview>();
     const asking = new Map<string, Promise<ImagePreview>>();
+    const sent = new Map<string, string>();
     return {
+      sentCached: (turn, index) => sent.get(`${turn} ${index}`),
+      sent: async (turn, index) => {
+        const surface = window.desktop?.conversation;
+        if (!surface || !project || !conversation) return null;
+        const url = await surface
+          .sentImage(project, conversation, turn, index)
+          .catch(() => null);
+        if (url) sent.set(`${turn} ${index}`, url);
+        return url;
+      },
       cached: (path) => read.get(path),
       read: (path) => {
         const surface = window.desktop?.conversation;

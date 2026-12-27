@@ -376,6 +376,7 @@ import {
   claudeFacts,
   latestClaudeProposal,
   readConversation,
+  readSentImage,
   readToolOutput,
   transcriptPath,
 } from "./transcript";
@@ -5485,6 +5486,43 @@ export function registerConversation(
         if (found) return found;
       }
       throw new Error("That tool result is not in the transcript.");
+    },
+  );
+
+  // A picked element's picture in a sent message, after a restart (FE-288).
+  handle(
+    conversationChannels.sentImage,
+    devUrl,
+    async (args): Promise<string | null> => {
+      await ready;
+      if (args.length !== 4)
+        throw new Error(
+          "A project, a conversation, a turn and an image are required",
+        );
+      const { project, conversation } = conversationOf(args);
+      const turn = turnRef(args[2]);
+      const index = args[3];
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0)
+        throw new Error("An image's place is required");
+      const folder = await runFolderOf(project, conversation);
+      // As `toolOutput`: the turn is one session's of the thread. Only a
+      // Claude transcript keeps the image itself.
+      const { chain } = await threadOf(project, conversation);
+      const candidates = chain.length
+        ? chain.map((entry) => entry.conversation).reverse()
+        : [conversation];
+      for (const session of candidates) {
+        if ((await agentOf(folder, session)) !== "claude") continue;
+        const found = await readSentImage(
+          agentHome(),
+          folder,
+          session,
+          turn,
+          index,
+        ).catch(() => null);
+        if (found) return found;
+      }
+      return null;
     },
   );
 
