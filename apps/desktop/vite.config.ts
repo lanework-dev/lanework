@@ -3,7 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { jsxSource } from "./scripts/jsx-source";
+import { jsxSource } from "./scripts/jsx-source.ts";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const repo = fileURLToPath(new URL("../..", import.meta.url));
