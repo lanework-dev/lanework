@@ -70,6 +70,18 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          # The whole history and origin/main, for the next step.
+          fetch-depth: 0
+      # INF-18: only main has passed gate, secrets and audit. Runs before any
+      # dependency is installed or a secret is used.
+      - name: Tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Tag $TAG is not on main. Merge the release PR, then run: mise run release:tag"
+            exit 1
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4

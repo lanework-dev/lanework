@@ -42,7 +42,8 @@ running from the version alone.
   A squash or rebase merge gives the commit a new SHA, so the tag is never
   made on the local bump commit: `release:tag` finds the `chore(release):
   vX.Y.Z` commit on `origin/main`, checks that gate, secrets and audit passed
-  on it, and tags that. Never push the bump commit and the tag together.
+  on it, and tags that. Never push the bump commit and the tag together: the
+  release workflow refuses a tag whose commit is not on main.
   The tag ruleset (`v*`: admins only create, none move or delete) is separate.
 - **A dev build never writes package.json.** `scripts/electron-builder.mjs
   --dev` stamps the version into the bundle at build time
