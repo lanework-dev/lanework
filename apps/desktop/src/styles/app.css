@@ -48,11 +48,10 @@
 }
 
 /* NOTE: Unlayered to beat the global border reset, so it also beats any border
-   colour utility on the element. On a filled button set `--spinner-color`. */
+   colour utility on the element. */
 .startup-loading-spinner {
-  --spinner: var(--spinner-color, var(--foreground));
-  border-color: color-mix(in oklab, var(--spinner) 20%, transparent);
-  border-top-color: color-mix(in oklab, var(--spinner) 75%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+  border-top-color: color-mix(in oklab, var(--foreground) 75%, transparent);
 }
 
 /* Keep a complete logo and a distinct static ring for reduced motion. */
@@ -61,30 +60,92 @@
     mask-image: none;
   }
   .startup-loading-spinner {
-    border-top-color: var(--spinner);
+    border-top-color: var(--foreground);
     opacity: 0.75;
   }
 }
 
-/* The rail's "working" mark (OrbitSpinner): one light going round a 3×3
-   grid, brightest where it is, fading behind it. 8 cells × 100ms. */
-@keyframes orbit-spinner {
+/* The app's spinner (Spinner): a 3×3 grid of dots, a motion per kind of
+   work. Dot and gap are 23% and 8% of its size, which leaves the margin an
+   icon has in its box, so it stands no taller than the label beside it. Each
+   is rounded to half a pixel, or the dots land between pixels and come out
+   unequal; `spinner.tsx` holds each dot's turn. */
+[data-spinner] {
+  grid-template: repeat(3, round(23%, 0.5px)) / repeat(3, round(23%, 0.5px));
+  gap: round(8%, 0.5px);
+}
+
+[data-spinner] > span {
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+/* One step is 100ms, held until the next (`step-end`): a dot goes through
+   its levels, then stays faint for the rest of the cycle. */
+@keyframes spinner-thinking {
   0% {
-    opacity: 1;
+    opacity: 0.6;
   }
   12.5% {
-    opacity: 0.65;
-  }
-  37.5% {
-    opacity: 0.2;
-  }
-  100% {
-    opacity: 0.15;
+    opacity: 0.1;
   }
 }
 
-.orbit-spinner [data-orbit] {
-  opacity: 0.45;
+@keyframes spinner-scanning {
+  0% {
+    opacity: 1;
+  }
+  22.2222% {
+    opacity: 0.65;
+  }
+  33.3333% {
+    opacity: 0.3;
+  }
+  44.4444% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-reading {
+  0% {
+    opacity: 1;
+  }
+  15.3846% {
+    opacity: 0.65;
+  }
+  23.0769% {
+    opacity: 0.3;
+  }
+  30.7692% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-sending {
+  0% {
+    opacity: 1;
+  }
+  28.5714% {
+    opacity: 0.65;
+  }
+  42.8571% {
+    opacity: 0.3;
+  }
+  57.1429% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-searching {
+  0% {
+    opacity: 1;
+  }
+  23.0769% {
+    opacity: 0.65;
+  }
+  30.7692% {
+    opacity: 0.1;
+  }
 }
 
 /* The error screen's mark, drifting a few pixels (route-error.tsx). */
@@ -98,7 +159,7 @@
   }
 }
 
-/* A working agent's title (with OrbitSpinner): a band of the full ink
+/* A working agent's title (with Spinner): a band of the full ink
    sweeping through muted text. Only with motion allowed: reduced motion
    keeps the text as it is, readable, rather than a still gradient. */
 /* A working row in a list (the rail, the Sessions panel, job capsules): its
@@ -138,8 +199,20 @@
     color: transparent;
     animation: text-shimmer 2s linear infinite;
   }
-  .orbit-spinner [data-orbit] {
-    animation: orbit-spinner 0.8s linear infinite;
+  [data-spinner="thinking"] > span:not([data-lit]) {
+    animation: spinner-thinking 0.8s step-end infinite;
+  }
+  [data-spinner="scanning"] > span:not([data-lit]) {
+    animation: spinner-scanning 0.9s step-end infinite;
+  }
+  [data-spinner="reading"] > span:not([data-lit]) {
+    animation: spinner-reading 1.3s step-end infinite;
+  }
+  [data-spinner="sending"] > span:not([data-lit]) {
+    animation: spinner-sending 0.7s step-end infinite;
+  }
+  [data-spinner="searching"] > span:not([data-lit]) {
+    animation: spinner-searching 1.3s step-end infinite;
   }
   .text-breathe {
     animation: text-breathe 1.6s ease-in-out infinite;
@@ -159,7 +232,7 @@
 html[data-window-inactive]
 :is(
   .text-shimmer,
-  .orbit-spinner [data-orbit],
+  [data-spinner] > span,
   .animate-ping,
   .animate-spin,
   .animate-pulse

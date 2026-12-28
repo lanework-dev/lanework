@@ -1,7 +1,6 @@
 import {
   Calendar03Icon,
   ChartHistogramIcon,
-  Loading03Icon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -21,6 +20,7 @@ import {
 } from "#/../shared/reports";
 import { ErrorState } from "#/components/shared/common/error-state";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import {
   WINDOW_TITLE,
@@ -151,11 +151,11 @@ function ScanButton({
           />
         }
       >
-        <HugeiconsIcon
-          icon={Refresh01Icon}
-          strokeWidth={2}
-          className={cn(scanning && "animate-spin motion-reduce:animate-none")}
-        />
+        {scanning ? (
+          <Spinner kind="scanning" className="size-3.5" />
+        ) : (
+          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} />
+        )}
       </TooltipTrigger>
       <TooltipContent>Scan again</TooltipContent>
     </Tooltip>
@@ -308,11 +308,7 @@ function ReportsView({
             role="status"
             className="text-muted-foreground flex items-center gap-1.5"
           >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              strokeWidth={2}
-              className="size-3.5 animate-spin motion-reduce:animate-none"
-            />
+            <Spinner kind="reading" className="size-3.5" />
             <HintLabel hint="Lanework is still reading your history, so older days may still grow.">
               Reading history
             </HintLabel>

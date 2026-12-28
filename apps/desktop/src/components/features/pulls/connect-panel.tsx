@@ -7,6 +7,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useState } from "react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import { usePulls } from "#/stores/pulls";
 
@@ -125,11 +126,11 @@ export function ConnectPanel() {
         disabled={checking}
         onClick={() => void check()}
       >
-        <HugeiconsIcon
-          icon={Refresh01Icon}
-          className={checking ? "animate-spin" : undefined}
-          aria-hidden="true"
-        />
+        {checking ? (
+          <Spinner kind="scanning" className="size-3" />
+        ) : (
+          <HugeiconsIcon icon={Refresh01Icon} aria-hidden="true" />
+        )}
         {checking ? "Checking…" : "Check again"}
       </Button>
       {error && <p className="text-destructive text-xs/relaxed">{error}</p>}

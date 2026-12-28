@@ -10,6 +10,7 @@ import { type ReactNode, useState } from "react";
 import type { Project } from "#/../shared/projects";
 import { isMovedProject } from "#/components/shared/auth/local-mode.utils";
 import localModeArt from "#/components/shared/auth/local-mode-art.jpg";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -174,14 +175,7 @@ export function SignInButton({
         onClick={() => void cancelSignIn()}
         title="Waiting for your browser. Click to cancel."
       >
-        <span
-          aria-hidden
-          className={cn(
-            "startup-loading-spinner size-3 rounded-full border-2",
-            variant === "default" &&
-              "[--spinner-color:var(--primary-foreground)]",
-          )}
-        />
+        <Spinner kind="scanning" className="size-3" />
         Waiting for browser…
       </Button>
     );
@@ -379,10 +373,7 @@ export function LocalIndicator({
           }
         >
           {local && busy ? (
-            <span
-              aria-hidden
-              className="startup-loading-spinner border-foreground/20 border-t-foreground/75 size-3 shrink-0 rounded-full border-[1.5px]"
-            />
+            <Spinner kind="scanning" className="text-foreground/75 size-3" />
           ) : (
             <HugeiconsIcon
               icon={LaptopIcon}

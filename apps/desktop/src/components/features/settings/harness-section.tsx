@@ -1,6 +1,5 @@
 import {
   Copy01Icon,
-  Loading03Icon,
   MultiplicationSignIcon,
   RefreshIcon,
   Tick02Icon,
@@ -11,6 +10,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useHarnessAccounts } from "#/components/shared/agents/harness-account";
 import { HARNESS_NAMES } from "#/components/shared/agents/harness-island.constants";
 import logo from "#/components/shared/common/lanework-logo.png";
+import { Spinner } from "#/components/shared/common/spinner";
 import { PoweredBy } from "#/components/shared/settings/powered-by";
 import {
   SETTINGS_BUTTON,
@@ -585,11 +585,9 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         <div className="group/mcp-login flex items-center gap-3">
           {auth === "login" ? (
             <div className="grid place-items-center">
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                className="text-muted-foreground size-3.5 animate-spin [grid-area:1/1] group-focus-within/mcp-login:opacity-0 group-hover/mcp-login:opacity-0 motion-reduce:animate-none"
-                strokeWidth={1.5}
-                aria-hidden="true"
+              <Spinner
+                kind="scanning"
+                className="text-muted-foreground size-3.5 [grid-area:1/1] group-focus-within/mcp-login:opacity-0 group-hover/mcp-login:opacity-0"
               />
               <Button
                 size="lg"
@@ -611,11 +609,9 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
               </Button>
             </div>
           ) : waiting ? (
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="text-muted-foreground size-3.5 animate-spin motion-reduce:animate-none"
-              strokeWidth={1.5}
-              aria-hidden="true"
+            <Spinner
+              kind="scanning"
+              className="text-muted-foreground size-3.5"
             />
           ) : (
             <>
@@ -1425,15 +1421,16 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           />
         }
       >
-        <HugeiconsIcon
-          icon={checking ? Loading03Icon : RefreshIcon}
-          className={cn(
-            "size-3.5",
-            checking && "animate-spin motion-reduce:animate-none",
-          )}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+        {checking ? (
+          <Spinner kind="scanning" className="size-3.5" />
+        ) : (
+          <HugeiconsIcon
+            icon={RefreshIcon}
+            className="size-3.5"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        )}
         {checking ? "Checking…" : "Check for updates"}
       </TooltipTrigger>
       <TooltipContent>

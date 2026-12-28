@@ -4,7 +4,6 @@ import {
   Delete02Icon,
   File01Icon,
   FolderOpenIcon,
-  Loading03Icon,
   MagicWand01Icon,
   McpServerIcon,
   MoreHorizontalIcon,
@@ -33,6 +32,7 @@ import type {
 import type { Project } from "#/../shared/projects";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { MarkdownBody } from "#/components/shared/common/markdown-body";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { EmptyActionLink } from "#/components/shared/navigation/empty-action-link";
 import {
@@ -1315,15 +1315,16 @@ function AttachedView({ project }: { project: Project }) {
             onClick={() => void refresh()}
             className="h-8 gap-1.5 rounded-lg px-3 text-xs"
           >
-            <HugeiconsIcon
-              icon={refreshing ? Loading03Icon : Refresh01Icon}
-              className={cn(
-                "size-3.5",
-                refreshing && "animate-spin motion-reduce:animate-none",
-              )}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            {refreshing ? (
+              <Spinner kind="scanning" className="size-3.5" />
+            ) : (
+              <HugeiconsIcon
+                icon={Refresh01Icon}
+                className="size-3.5"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            )}
             {refreshing ? "Refreshing" : "Refresh"}
           </Button>
         }

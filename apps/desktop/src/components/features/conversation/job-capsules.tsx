@@ -27,6 +27,7 @@ import {
   type StatusTone,
 } from "#/components/shared/agents/status-ping";
 import { useBackgroundTasks } from "#/components/shared/agents/use-background-tasks";
+import { Spinner } from "#/components/shared/common/spinner";
 import { useModels } from "#/components/shared/conversation/composer.models";
 import { TokenTotal } from "#/components/shared/conversation/token-total";
 import { useSessionFacts } from "#/components/shared/conversation/use-session-facts";
@@ -136,49 +137,20 @@ function SessionStatusMark({
   );
 }
 
-/** Still going: a ring turning round how many are. Done: a tick. */
-function CapsuleMark({ running }: { running: number }) {
-  if (running === 0)
+/** Still going: the spinner; its count is the capsule's `meta`. Done: a tick. */
+function CapsuleMark({ running }: { running: boolean }) {
+  if (running)
     return (
-      <span
-        aria-hidden="true"
-        className="bg-tone-emerald text-background grid size-5 shrink-0 place-items-center rounded-full"
-      >
-        <HugeiconsIcon icon={Tick02Icon} className="size-3" strokeWidth={3} />
+      <span className="grid size-5 shrink-0 place-items-center">
+        <Spinner className="size-3.5" />
       </span>
     );
   return (
     <span
       aria-hidden="true"
-      className="relative grid size-5 shrink-0 place-items-center"
+      className="bg-tone-emerald text-background grid size-5 shrink-0 place-items-center rounded-full"
     >
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 20 20"
-        className="absolute inset-0 size-5 animate-spin [animation-duration:1.4s] motion-reduce:animate-none"
-      >
-        <circle
-          cx="10"
-          cy="10"
-          r="8.5"
-          fill="none"
-          strokeWidth="1.5"
-          className="stroke-foreground/15"
-        />
-        <circle
-          cx="10"
-          cy="10"
-          r="8.5"
-          fill="none"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeDasharray="14 60"
-          className="stroke-foreground"
-        />
-      </svg>
-      <span className="text-[length:calc(10px*var(--lw-font-scale,1))] font-semibold tabular-nums">
-        {running}
-      </span>
+      <HugeiconsIcon icon={Tick02Icon} className="size-3" strokeWidth={3} />
     </span>
   );
 }
@@ -218,7 +190,7 @@ function Capsule({
         onClick={() => setChoice(!open)}
         className="flex h-10 w-full min-w-0 items-center gap-2.5 px-3 text-left"
       >
-        <CapsuleMark running={running} />
+        <CapsuleMark running={running > 0} />
         <span className="min-w-0 flex-1 truncate text-[length:calc(13px*var(--lw-font-scale,1))] font-medium">
           {title}
         </span>

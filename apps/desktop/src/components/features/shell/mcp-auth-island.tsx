@@ -1,6 +1,5 @@
 import {
   Alert02Icon,
-  Loading03Icon,
   MultiplicationSignIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
@@ -8,6 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { HarnessIcon } from "#/components/shared/agents/harness-island";
+import { Spinner } from "#/components/shared/common/spinner";
 import { useChatAgent } from "#/components/shared/conversation/chat-agent";
 import { Button } from "#/components/ui/button";
 import { cn } from "#/lib/utils";
@@ -243,17 +243,6 @@ function announce(row: Row | undefined): string {
   }
 }
 
-function Spinner({ className }: { className?: string }) {
-  return (
-    <HugeiconsIcon
-      icon={Loading03Icon}
-      className={cn("animate-spin motion-reduce:animate-none", className)}
-      strokeWidth={2}
-      aria-hidden="true"
-    />
-  );
-}
-
 const MCP_AUTH_ISLAND_ID = "mcpAuth" as const;
 
 const TONE: Record<Shown, IslandTone> = {
@@ -306,7 +295,12 @@ export function McpAuthIsland() {
 
 function Glyph({ shown, className }: { shown: Shown; className?: string }) {
   if (shown === "login" || shown === "installing")
-    return <Spinner className={cn("text-white/80", className)} />;
+    return (
+      <Spinner
+        kind={shown === "login" ? "scanning" : "sending"}
+        className={cn("text-white/80", className)}
+      />
+    );
   return (
     <HugeiconsIcon
       icon={shown === "done" ? Tick02Icon : Alert02Icon}
@@ -480,7 +474,7 @@ function Panel({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
                   "flex items-center gap-1.5 bg-white/10 text-white/80",
                 )}
               >
-                <Spinner className="size-3.5" />
+                <Spinner kind="sending" className="size-3.5" />
                 Connecting
               </span>
             ) : row.shown === "needs-install" ? (
@@ -503,7 +497,7 @@ function Panel({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
                     "flex items-center gap-1.5 bg-white/10 text-white/80 [grid-area:1/1] group-focus-within/stop:invisible group-hover/stop:invisible",
                   )}
                 >
-                  <Spinner className="size-3.5" />
+                  <Spinner kind="scanning" className="size-3.5" />
                   Waiting
                 </span>
                 <Button
@@ -544,7 +538,7 @@ function Panel({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
                 )}
               >
                 {view[row.agent] === "checking" ? (
-                  <Spinner className="size-3.5" />
+                  <Spinner kind="scanning" className="size-3.5" />
                 ) : null}
                 Try again
               </Button>

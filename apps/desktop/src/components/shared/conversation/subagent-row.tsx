@@ -4,6 +4,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ConversationAgent } from "#/../shared/conversation";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   Tooltip,
   TooltipContent,
@@ -26,15 +27,7 @@ export function SubagentStatusIcon({
   className?: string;
 }) {
   if (running) {
-    return (
-      <span
-        aria-hidden="true"
-        className={cn(
-          "startup-loading-spinner border-foreground/20 border-t-foreground/75 size-3.5 shrink-0 rounded-full border-[1.5px]",
-          className,
-        )}
-      />
-    );
+    return <Spinner className={cn("text-foreground/75 size-3.5", className)} />;
   }
   return (
     <HugeiconsIcon

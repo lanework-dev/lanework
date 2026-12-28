@@ -11,13 +11,13 @@
 // - FE-151: a third toggle, Structural, sends the query to lwk's
 //   `search_structural` in main (FE-160) as an ast-grep pattern instead (`useEffect($A, [])`). Case and regex mean nothing
 //   to a pattern, so their toggles are off while it is on.
+
 import {
   Alert02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
   CodeIcon,
-  Loading03Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -28,6 +28,7 @@ import {
   LIST_ACTION_ICON,
   ListSearch,
 } from "#/components/shared/common/list-search";
+import { Spinner } from "#/components/shared/common/spinner";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { Button } from "#/components/ui/button";
 import {
@@ -193,22 +194,21 @@ function SearchEmpty({
   icon,
   title,
   description,
-  spin,
 }: {
-  icon: typeof Search01Icon;
+  /** None while it searches: the spinner has its place. */
+  icon?: typeof Search01Icon;
   title: string;
   description: ReactNode;
-  spin?: boolean;
 }) {
   return (
     <Empty className="py-8">
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <HugeiconsIcon
-            icon={icon}
-            strokeWidth={1.8}
-            className={spin ? "animate-spin" : undefined}
-          />
+          {icon ? (
+            <HugeiconsIcon icon={icon} strokeWidth={1.8} />
+          ) : (
+            <Spinner kind="searching" />
+          )}
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription className="break-words">
@@ -396,8 +396,6 @@ export function FilesSearch({
   else if (!files)
     body = (
       <SearchEmpty
-        icon={Loading03Icon}
-        spin
         title="Searching"
         description={
           structural
@@ -518,12 +516,9 @@ export function FilesSearch({
             {files.length.toLocaleString()}{" "}
             {files.length === 1 ? "file" : "files"}
             {outcome.kind === "loading" && (
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                className="size-3 animate-spin"
-                strokeWidth={1.8}
-                aria-label="Searching"
-              />
+              <span role="img" aria-label="Searching" className="flex shrink-0">
+                <Spinner kind="searching" className="size-3" />
+              </span>
             )}
           </p>
           {capped && (

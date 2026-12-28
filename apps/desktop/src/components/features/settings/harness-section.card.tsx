@@ -1,9 +1,10 @@
-import { Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { HarnessAccountRow } from "#/components/shared/agents/harness-account";
 import { HARNESS_NAMES } from "#/components/shared/agents/harness-island.constants";
+import { Spinner } from "#/components/shared/common/spinner";
 import { TextSkeleton } from "#/components/shared/loading/skeletons";
 import { SettingsCard } from "#/components/shared/settings/settings-page";
 import { UsageBar } from "#/components/shared/terminal/usage-bar";
@@ -165,12 +166,7 @@ export function HarnessHeader({
                 onClick={onUpdate}
               >
                 {info.update.state === "updating" && (
-                  <HugeiconsIcon
-                    icon={Loading03Icon}
-                    className="size-3.5 animate-spin motion-reduce:animate-none"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
+                  <Spinner kind="sending" className="size-3.5" />
                 )}
                 {info.update.state === "updating" ? "Updating…" : "Update"}
               </Button>

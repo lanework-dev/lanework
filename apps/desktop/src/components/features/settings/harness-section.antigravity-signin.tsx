@@ -1,11 +1,8 @@
-import {
-  Copy01Icon,
-  Loading03Icon,
-  Tick02Icon,
-} from "@hugeicons/core-free-icons";
+import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState } from "react";
 import { accountName } from "#/components/shared/accounts/instance-picker.utils";
+import { Spinner } from "#/components/shared/common/spinner";
 import { SETTINGS_BUTTON } from "#/components/shared/settings/settings-page";
 import { Button } from "#/components/ui/button";
 import {
@@ -32,17 +29,6 @@ import {
   type AntigravityAuthMethod,
   type HarnessInstance,
 } from "../../../../shared/accounts";
-
-function Spinner() {
-  return (
-    <HugeiconsIcon
-      icon={Loading03Icon}
-      className="text-muted-foreground size-3.5 animate-spin motion-reduce:animate-none"
-      strokeWidth={1.5}
-      aria-hidden="true"
-    />
-  );
-}
 
 /**
  * Sign one Antigravity account in (BE-25), opened from its row in Accounts:
@@ -217,7 +203,12 @@ export function AntigravitySignInDialog({
           )}
         </div>
         <DialogFooter className="items-center">
-          {waiting && login.state !== "awaiting-code" && <Spinner />}
+          {waiting && login.state !== "awaiting-code" && (
+            <Spinner
+              kind="scanning"
+              className="text-muted-foreground size-3.5"
+            />
+          )}
           <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>

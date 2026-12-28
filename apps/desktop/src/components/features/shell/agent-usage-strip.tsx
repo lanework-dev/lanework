@@ -18,6 +18,7 @@ import {
   HarnessAccountLine,
   useHarnessAccounts,
 } from "#/components/shared/agents/harness-account";
+import { Spinner } from "#/components/shared/common/spinner";
 import { useChatAgent } from "#/components/shared/conversation/chat-agent";
 import { UsageBar } from "#/components/shared/terminal/usage-bar";
 import { Button } from "#/components/ui/button";
@@ -278,14 +279,15 @@ export function AgentUsageStrip({ project }: { project: string }) {
               disabled={refreshing}
               onClick={() => void refresh()}
             >
-              <HugeiconsIcon
-                icon={Refresh01Icon}
-                className={cn(
-                  "size-3",
-                  refreshing && "animate-spin motion-reduce:animate-none",
-                )}
-                strokeWidth={2}
-              />
+              {refreshing ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon
+                  icon={Refresh01Icon}
+                  className="size-3"
+                  strokeWidth={2}
+                />
+              )}
             </Button>
           }
         />
@@ -507,12 +509,7 @@ function CodexResets({
             </div>
             {using === credit.id ? (
               <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-[length:calc(11px*var(--lw-font-scale,1))]">
-                <HugeiconsIcon
-                  icon={Refresh01Icon}
-                  className="size-3 animate-spin motion-reduce:animate-none"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
+                <Spinner kind="sending" className="size-3" />
                 Applying…
               </span>
             ) : (
@@ -831,14 +828,15 @@ function AntigravityUsage() {
             disabled={refreshing}
             onClick={() => void refresh(true)}
           >
-            <HugeiconsIcon
-              icon={Refresh01Icon}
-              className={cn(
-                "size-3",
-                refreshing && "animate-spin motion-reduce:animate-none",
-              )}
-              strokeWidth={2}
-            />
+            {refreshing ? (
+              <Spinner kind="scanning" className="size-3" />
+            ) : (
+              <HugeiconsIcon
+                icon={Refresh01Icon}
+                className="size-3"
+                strokeWidth={2}
+              />
+            )}
           </Button>
         </div>
         {groups.map((entry) => (

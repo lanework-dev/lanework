@@ -23,6 +23,7 @@ import { useMemo, useState } from "react";
 import { FilterMenu } from "#/components/shared/common/filter-menu";
 import type { MenuField } from "#/components/shared/common/filter-menu.utils";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { UserAvatar } from "#/components/shared/common/user-avatar";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { ListGroupHeader } from "#/components/shared/navigation/list-group-header";
@@ -353,15 +354,16 @@ function PullsListControls() {
         }
         className="hover:bg-foreground/[0.06] flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
       >
-        <HugeiconsIcon
-          icon={Refresh01Icon}
-          className={cn(
-            "text-muted-foreground size-3.5",
-            loading && "animate-spin",
-          )}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+        {loading ? (
+          <Spinner kind="scanning" className="text-muted-foreground size-3.5" />
+        ) : (
+          <HugeiconsIcon
+            icon={Refresh01Icon}
+            className="text-muted-foreground size-3.5"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        )}
       </button>
     </>
   );

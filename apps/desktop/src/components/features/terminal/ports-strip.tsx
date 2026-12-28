@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import type { ListeningPort } from "#/../shared/terminal";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,7 +34,6 @@ import {
   PopoverTrigger,
 } from "#/components/ui/popover";
 import { ipcMessage } from "#/lib/ipc-error";
-import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
 import { openPort } from "#/stores/browser";
 
@@ -202,14 +202,15 @@ function ProjectPorts({ project }: { project: string }) {
               aria-busy={loading}
               onClick={() => void load()}
             >
-              <HugeiconsIcon
-                icon={Refresh01Icon}
-                className={cn(
-                  "size-3",
-                  loading && "animate-spin motion-reduce:animate-none",
-                )}
-                strokeWidth={2}
-              />
+              {loading ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon
+                  icon={Refresh01Icon}
+                  className="size-3"
+                  strokeWidth={2}
+                />
+              )}
             </Button>
           </div>
           <ul className="-mx-1 flex max-h-72 flex-col overflow-y-auto">

@@ -40,6 +40,7 @@ import {
   LIST_ACTION_ICON,
   ListSearch,
 } from "#/components/shared/common/list-search";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   FILE_TREE_ICONS,
   TREE_ICON_TINT_CSS,
@@ -79,7 +80,6 @@ import {
 } from "#/components/ui/tooltip";
 import { useDark } from "#/hooks/use-dark";
 import { ipcMessage } from "#/lib/ipc-error";
-import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import {
   type MovedPath,
@@ -921,12 +921,16 @@ export function FilesTree({
                   />
                 }
               >
-                <HugeiconsIcon
-                  icon={RefreshIcon}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                  className={cn(LIST_ACTION_ICON, refreshing && "animate-spin")}
-                />
+                {refreshing ? (
+                  <Spinner kind="scanning" className={LIST_ACTION_ICON} />
+                ) : (
+                  <HugeiconsIcon
+                    icon={RefreshIcon}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className={LIST_ACTION_ICON}
+                  />
+                )}
               </TooltipTrigger>
               <TooltipContent>Refresh</TooltipContent>
             </Tooltip>

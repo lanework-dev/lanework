@@ -21,7 +21,6 @@ import {
   GithubIcon,
   GoogleDocIcon,
   GoogleDriveIcon,
-  Loading03Icon,
   Mail01Icon,
   McpServerIcon,
   NotionIcon,
@@ -49,6 +48,7 @@ import type {
 } from "#/../shared/connectors";
 import { AGENT_LABELS } from "#/../shared/conversation";
 import type { TeamLeadInput } from "#/../shared/orchestration";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorPage } from "#/components/shared/conductors/conductor-page";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { SettingsCard } from "#/components/shared/settings/settings-page";
@@ -447,17 +447,20 @@ export function ConductorConnectors({
                   onClick={() => void refresh()}
                   className="h-7 shrink-0 gap-1 rounded-lg px-2 text-[length:calc(12px*var(--lw-font-scale,1))]"
                 >
-                  <HugeiconsIcon
-                    icon={refreshing ? Loading03Icon : Refresh01Icon}
-                    strokeWidth={1.8}
-                    data-icon="inline-start"
-                    aria-hidden="true"
-                    className={
-                      refreshing
-                        ? "animate-spin motion-reduce:animate-none"
-                        : undefined
-                    }
-                  />
+                  {refreshing ? (
+                    <Spinner
+                      kind="scanning"
+                      data-icon="inline-start"
+                      className="size-3"
+                    />
+                  ) : (
+                    <HugeiconsIcon
+                      icon={Refresh01Icon}
+                      strokeWidth={1.8}
+                      data-icon="inline-start"
+                      aria-hidden="true"
+                    />
+                  )}
                   {refreshing ? "Scanning" : "Refresh"}
                 </Button>
               </div>

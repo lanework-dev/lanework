@@ -3412,7 +3412,7 @@ test("FE-53: refresh asks main through IPC, spins while it waits, and an error k
     await refresh.click();
     await expect.poll(() => claudeRefreshCalls(app)).toBe(1);
     await expect(refresh).toBeDisabled();
-    await expect(refresh.locator("svg")).toHaveClass(/animate-spin/);
+    await expect(refresh.locator("[data-spinner]")).toBeVisible();
     const now = Date.now();
     const snapshot: ClaudeUsage = {
       primary: { usedPercent: 3, windowMinutes: 300, resetsAt: now - 1_000 },
@@ -3431,7 +3431,7 @@ test("FE-53: refresh asks main through IPC, spins while it waits, and an error k
     };
     await answerClaudeRefresh(app, snapshot);
     await expect(refresh).toBeEnabled();
-    await expect(refresh.locator("svg")).not.toHaveClass(/animate-spin/);
+    await expect(refresh.locator("[data-spinner]")).toHaveCount(0);
     await expect(page.getByTestId("claude-usage-plan")).toHaveText("Team");
     await expect(page.getByTestId("claude-usage-updated")).toHaveText(
       "Updated just now",

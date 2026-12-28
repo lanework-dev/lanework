@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EngineRetry } from "#/../shared/conversation";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { RollingText } from "./conversation-view.rolling";
 
 /**
@@ -71,7 +71,7 @@ export function WorkingLine({
         role="status"
         className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[length:calc(13px*var(--lw-font-scale,1))]"
       >
-        <OrbitSpinner className="size-[13px]" />
+        <Spinner className="size-[13px]" />
         <span className="text-foreground">{retry.reason}.</span>
         <span>
           {agent} tries again {when}
@@ -88,7 +88,7 @@ export function WorkingLine({
       role="status"
       className="text-muted-foreground flex items-center gap-2 text-[length:calc(13px*var(--lw-font-scale,1))]"
     >
-      <OrbitSpinner className="size-[13px]" />
+      <Spinner className="size-[13px]" />
       <WorkingText label={label} since={since} />
     </div>
   );

@@ -34,7 +34,7 @@ import {
   taskLabel,
 } from "#/components/shared/agents/background-tasks.utils";
 import { SubagentView } from "#/components/shared/agents/embedded-subagent";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
 import { useTeamLeads } from "#/components/shared/conversation/composer";
 import {
@@ -273,7 +273,10 @@ function SidePaneTabs({
                   isTabWorking(tab, sessions) ||
                   page?.loading ||
                   agent?.state === "working" ? (
-                    <OrbitSpinner className="text-foreground size-3.5" />
+                    <Spinner
+                      kind={page?.loading ? "reading" : "thinking"}
+                      className="text-foreground size-3.5"
+                    />
                   ) : isFile ? (
                     <FileTypeIcon path={tab.path} className="size-3.5" />
                   ) : lead ? (

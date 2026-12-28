@@ -1,11 +1,11 @@
 import {
   CircleArrowUp01Icon,
-  Loading03Icon,
   MultiplicationSignIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect } from "react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import {
   liveSentence,
@@ -145,15 +145,7 @@ export function UpdateIsland() {
 function Glyph({ shown, className }: { shown: Shown; className?: string }) {
   if (shown === "downloading")
     return (
-      <HugeiconsIcon
-        icon={Loading03Icon}
-        className={cn(
-          "animate-spin text-white/80 motion-reduce:animate-none",
-          className,
-        )}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
+      <Spinner kind="sending" className={cn("text-white/80", className)} />
     );
   return (
     <HugeiconsIcon

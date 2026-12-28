@@ -1,5 +1,4 @@
 import {
-  Loading03Icon,
   MessageMultiple01Icon,
   PlayIcon,
   StopIcon,
@@ -20,7 +19,7 @@ import {
 } from "#/components/shared/agents/conversation-facts";
 import type { Fact } from "#/components/shared/agents/facts";
 import { useConversationFacts } from "#/components/shared/agents/use-agent-facts";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
 import {
   WINDOW_TITLE,
@@ -208,7 +207,7 @@ export function AgentView() {
       <WindowTitlebar className="relative gap-2.5">
         {working ? (
           <span role="img" aria-label="Working" className="flex shrink-0">
-            <OrbitSpinner className="text-foreground size-[13px]" />
+            <Spinner className="text-foreground size-[13px]" />
           </span>
         ) : (
           <TerminalKindIcon kind={agent} className="size-[13px] shrink-0" />
@@ -324,12 +323,7 @@ export function AgentView() {
             role="status"
             className="bg-background absolute inset-0 flex flex-col items-center justify-center gap-3"
           >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="text-muted-foreground size-5 animate-spin motion-reduce:animate-none"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            <Spinner kind="reading" className="text-muted-foreground size-5" />
             <span className="text-muted-foreground text-xs">
               Starting {label}…
             </span>

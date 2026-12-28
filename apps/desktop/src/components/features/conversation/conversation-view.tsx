@@ -85,7 +85,7 @@ import {
   handoffNote,
 } from "#/components/shared/agents/conversation-facts.utils";
 import { useConversationFacts } from "#/components/shared/agents/use-agent-facts";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
 import {
   mentionDot,
@@ -2180,7 +2180,7 @@ function ConversationPage({
               <Skeleton className="size-3.5 shrink-0" />
             ) : working ? (
               <span role="img" aria-label="Working" className={TITLE_MARK}>
-                <OrbitSpinner className="text-foreground size-3.5" />
+                <Spinner className="text-foreground size-3.5" />
               </span>
             ) : conductor ? (
               <span className={TITLE_MARK}>

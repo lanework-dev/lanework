@@ -33,7 +33,7 @@ import { maskToolNames } from "#/../shared/tool-names";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { ImageThumb } from "#/components/shared/common/markdown-body";
 import { ImageViewerContext } from "#/components/shared/common/markdown-body.context";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner, type SpinnerKind } from "#/components/shared/common/spinner";
 import {
   LaneworkBody,
   LaneworkLine,
@@ -678,11 +678,18 @@ export function WorkingRow({ since }: { since: string | null }) {
   return (
     <div role="status" className={cn(WORK_ROW, "hover:text-muted-foreground")}>
       <span className="grid size-3.5 shrink-0 place-items-center">
-        <OrbitSpinner className="size-[13px]" />
+        <Spinner className="size-[13px]" />
       </span>
       <WorkingText label="Working" since={since} />
     </div>
   );
+}
+
+/** The spinner of a group at work: what its running call does. */
+function runningKind(calls: ToolCall[]): SpinnerKind {
+  const call = calls.findLast((one) => one.output === null);
+  if (call?.kind === "read") return "reading";
+  return call?.kind === "search" ? "searching" : "thinking";
 }
 
 /**
@@ -761,7 +768,7 @@ export const ToolGroup = memo(function ToolGroup({
               )}
             >
               {running ? (
-                <OrbitSpinner className="size-[13px]" />
+                <Spinner kind={runningKind(calls)} className="size-[13px]" />
               ) : lead ? (
                 <AgentMark kind={kind} className="size-3.5" />
               ) : (

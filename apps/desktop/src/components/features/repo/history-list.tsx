@@ -12,6 +12,7 @@ import {
   LIST_ACTION,
   LIST_ACTION_ICON,
 } from "#/components/shared/common/list-search";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import {
   HeldReadAction,
@@ -30,7 +31,6 @@ import {
   sameHistoryFile,
 } from "#/lib/history-search";
 import { relativeTime } from "#/lib/relative-time";
-import { cn } from "#/lib/utils";
 import { cardKey, useWorktree } from "#/stores/worktree";
 import type {
   CommitSummary,
@@ -339,12 +339,16 @@ export function HistoryRefresh({ file }: { file: HistoryFile | null }) {
       onClick={() => void refresh().then(() => (slug ? reopen() : undefined))}
       className={LIST_ACTION}
     >
-      <HugeiconsIcon
-        icon={RefreshIcon}
-        strokeWidth={1.8}
-        aria-hidden="true"
-        className={cn(LIST_ACTION_ICON, loading && "animate-spin")}
-      />
+      {loading ? (
+        <Spinner kind="scanning" className={LIST_ACTION_ICON} />
+      ) : (
+        <HugeiconsIcon
+          icon={RefreshIcon}
+          strokeWidth={1.8}
+          aria-hidden="true"
+          className={LIST_ACTION_ICON}
+        />
+      )}
     </Button>
   );
 }

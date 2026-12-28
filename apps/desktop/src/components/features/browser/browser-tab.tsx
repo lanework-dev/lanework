@@ -31,7 +31,7 @@ import {
   parseAddress,
 } from "#/../shared/browser";
 import { ClearBrowsingData } from "#/components/shared/browser/clear-browsing-data";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -369,7 +369,7 @@ function AgentBar({ tab }: { tab: string }) {
       className="border-border bg-muted/40 flex min-h-9 shrink-0 items-center gap-2 border-b py-1 pr-2 pl-3 text-xs"
     >
       {agent.state === "working" ? (
-        <OrbitSpinner className="text-foreground size-3.5 shrink-0" />
+        <Spinner className="text-foreground size-3.5" />
       ) : (
         <HugeiconsIcon
           icon={paused ? UserIcon : CursorPointer01Icon}

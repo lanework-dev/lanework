@@ -14,6 +14,7 @@
 //   are drawn. Every row is 22px, so where each one sits is arithmetic. A
 //   working tree with thousands of changes drew thousands of rows, each with
 //   its own tooltip, checkbox and store subscriptions, and froze the app.
+
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -37,6 +38,7 @@ import {
   LIST_ACTION_ICON,
 } from "#/components/shared/common/list-search";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { Counts } from "#/components/shared/repo/change-counts";
@@ -58,7 +60,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
-import { cn } from "#/lib/utils";
 import { type DiffStyle, useWorktree } from "#/stores/worktree";
 import { isFolderEntry, type WorktreeFile } from "../../../../shared/worktree";
 import { ChangeAgents } from "./change-agents";
@@ -407,12 +408,16 @@ export function ChangesHeader({ files }: { files: WorktreeFile[] }) {
         onClick={() => void refresh()}
         className={LIST_ACTION}
       >
-        <HugeiconsIcon
-          icon={RefreshIcon}
-          strokeWidth={1.8}
-          aria-hidden="true"
-          className={cn(LIST_ACTION_ICON, loading && "animate-spin")}
-        />
+        {loading ? (
+          <Spinner kind="scanning" className={LIST_ACTION_ICON} />
+        ) : (
+          <HugeiconsIcon
+            icon={RefreshIcon}
+            strokeWidth={1.8}
+            aria-hidden="true"
+            className={LIST_ACTION_ICON}
+          />
+        )}
       </Button>
       {count > 0 && (
         <>

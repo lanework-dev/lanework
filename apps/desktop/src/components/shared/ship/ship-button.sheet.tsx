@@ -8,6 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { type ReactNode, useEffect } from "react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import {
   HeldReadAction,
@@ -302,11 +303,11 @@ export function ShipSheet({
                 />
               }
             >
-              <HugeiconsIcon
-                icon={RefreshIcon}
-                strokeWidth={2}
-                className={cn(reading && "animate-spin")}
-              />
+              {reading ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} />
+              )}
             </TooltipTrigger>
             <TooltipContent>Refresh</TooltipContent>
           </Tooltip>

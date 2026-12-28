@@ -37,6 +37,7 @@ import {
   MarkdownBody,
   splitChatBlocks,
 } from "#/components/shared/common/markdown-body";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   IssuePill,
   issueMentions,
@@ -444,8 +445,8 @@ export function UserBubble({
         </div>
       </div>
       {pending ? (
-        // Signal's "sending" mark: a dashed ring turning slowly, then the word.
-        // A clock that stands still for one the agent has yet to come to.
+        // The sending spinner, then the word. A clock that stands still for
+        // one the agent has yet to come to.
         <span
           role="status"
           className="text-muted-foreground flex h-8 items-center gap-1.5 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
@@ -458,18 +459,7 @@ export function UserBubble({
               aria-hidden="true"
             />
           ) : (
-            <svg
-              viewBox="0 0 14 14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeDasharray="5 3.2"
-              className="size-3 shrink-0 animate-spin [animation-duration:2.4s] motion-reduce:animate-none"
-              aria-hidden="true"
-            >
-              <circle cx="7" cy="7" r="5.5" />
-            </svg>
+            <Spinner kind="sending" className="size-3" />
           )}
           {pending}
         </span>
