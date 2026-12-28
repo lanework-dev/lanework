@@ -55,6 +55,7 @@ import { useAgentTerminals } from "#/stores/agent-terminals";
 import { awaitingKey, useAwaiting } from "#/stores/awaiting";
 import { useChatEngines } from "#/stores/chat-engines";
 import { useLastConversation } from "#/stores/last-conversation";
+import { useSidePane } from "#/stores/side-pane";
 import { CodexGoalBadge } from "./codex-goal-badge";
 
 const NO_TASKS: OrchestrationTask[] = [];
@@ -90,8 +91,8 @@ function Branch() {
  * A conversation's background shells and monitors still running, as rows
  * under it beside its sub-agents' (FE-42/D1).
  *
- * Its background agents are already sub-agent rows. A row opens the task's
- * own page. Mounted only for a conversation whose listing counts one running,
+ * Its background agents are already sub-agent rows. A row opens the task in
+ * the side pane, its chat beside it (FE-294). Mounted only for a conversation whose listing counts one running,
  * so the rail reads no task list for the rest.
  */
 function BackgroundShellRows({
@@ -101,6 +102,7 @@ function BackgroundShellRows({
   row,
   active,
   viewingTask,
+  onShowChat,
   now,
 }: {
   project: string;
@@ -108,11 +110,12 @@ function BackgroundShellRows({
   session: AgentSession;
   row: string;
   active: string;
-  /** The task whose page is on screen, if one is. */
-  viewingTask: string | undefined;
+  /** The task on screen beside this conversation, if one is. */
+  viewingTask: string | null;
+  /** Puts this conversation in the main view, unless it is there. */
+  onShowChat: () => void;
   now: number;
 }) {
-  const navigate = useNavigate();
   const stopping = useStopBackgroundTask(project, session.id);
   const { tasks } = useBackgroundTasks(
     project,
@@ -136,12 +139,10 @@ function BackgroundShellRows({
               render={
                 <button
                   type="button"
-                  onClick={() =>
-                    void navigate({
-                      to: "/w/$slug/agents/task/$conversation/$task",
-                      params: { slug, conversation: session.id, task: task.id },
-                    })
-                  }
+                  onClick={() => {
+                    onShowChat();
+                    useSidePane.getState().openTask(slug, session.id, task);
+                  }}
                   aria-current={viewed ? "page" : undefined}
                   aria-label={`${name}, a background ${task.kind} of “${session.title}”. ${task.kind === "workflow" ? "Open its agents" : "Open its output"}`}
                   title={`${task.command ?? name}\nBackground ${task.kind}${pid ? ` (${pid})` : ""}, running since ${relativeTime(task.startedAt, now)}`}
@@ -284,14 +285,11 @@ export function SessionRow({
   onConfirmStop: (confirm: StopConfirm) => void;
 }) {
   const navigate = useNavigate();
-  const {
-    conversation: viewing,
-    sub: viewingSub,
-    task: viewingTask,
-  } = useParams({ strict: false }) as {
+  const { conversation: viewing, sub: viewingSub } = useParams({
+    strict: false,
+  }) as {
     conversation?: string;
     sub?: string;
-    task?: string;
   };
   // The sub-agent viewer's: which CLI's conversation `viewing` is.
   const { agent: viewingAgent } = useSearch({ strict: false });
@@ -348,6 +346,19 @@ export function SessionRow({
   const nested = children > 0 || background > 0;
   // Unset follows them: open while one is going (FE-33/D2).
   const open = nested && (openState ?? (childrenGoing > 0 || background > 0));
+  // Its running task beside it in the side pane: that row is the lit one.
+  const paneTask = useSidePane((state) => {
+    if (!state.open) return null;
+    const tab = state.tabs.find((entry) => entry.key === state.activeId);
+    return tab?.kind === "task" &&
+      tab.slug === slug &&
+      tab.conversation === session.id &&
+      tab.task.status === "running"
+      ? tab.task.id
+      : null;
+  });
+  const viewingTask = current && open && background > 0 ? paneTask : null;
+  const lit = current && viewingTask === null;
   const shownSubagents = all ? ordered : ordered.slice(0, SUBAGENTS_FOLDED);
   const isPinned = session.pinnedAt !== null;
   // Exempt from Settings → Power saver's idle limit (FE-126/D5).
@@ -453,10 +464,10 @@ export function SessionRow({
                     <button
                       type="button"
                       onClick={onResume}
-                      aria-current={current ? "page" : undefined}
+                      aria-current={lit ? "page" : undefined}
                       aria-label={`Open “${session.title}”${awaiting ? ", waiting for you" : unread ? ", unread" : ""}`}
                       aria-busy={working || undefined}
-                      className={`${row} w-full text-left ${current ? activeClass : ""}`}
+                      className={`${row} w-full text-left ${lit ? activeClass : ""}`}
                     />
                   }
                 />
@@ -671,7 +682,10 @@ export function SessionRow({
             session={session}
             row={row}
             active={activeClass}
-            viewingTask={viewing === session.id ? viewingTask : undefined}
+            viewingTask={viewingTask}
+            onShowChat={() => {
+              if (!current) onResume();
+            }}
             now={now}
           />
         )}
@@ -713,8 +727,7 @@ export function SessionRow({
             const seen =
               task.conversation !== null &&
               viewing === task.conversation &&
-              !viewingSub &&
-              !viewingTask;
+              !viewingSub;
             return (
               // A worker opens its own conversation, read-only: the lead is
               // the one that talks to it. Not started yet, it has none.

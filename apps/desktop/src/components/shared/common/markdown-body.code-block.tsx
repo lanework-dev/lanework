@@ -5,14 +5,8 @@ import {
   UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import {
-  type DiffsThemeNames,
-  getHighlighterIfLoaded,
-  getSharedHighlighter,
-  type SupportedLanguages,
-  type ThemedToken,
-} from "@pierre/diffs";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { HighlightedCode } from "#/components/shared/common/highlighted-code";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import {
   Tooltip,
@@ -20,10 +14,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
-import { useDark } from "#/hooks/use-dark";
 import { cn } from "#/lib/utils";
-
-const THEMES: DiffsThemeNames[] = ["pierre-dark", "pierre-light"];
 
 const LANG_META: Record<
   string,
@@ -93,28 +84,6 @@ function resolveLanguageMeta(lang: string | null | undefined) {
   );
 }
 
-function highlightSync(
-  text: string,
-  shikiLang: string | null,
-  theme: DiffsThemeNames,
-): ThemedToken[][] | null {
-  if (!shikiLang) return null;
-  const loaded = getHighlighterIfLoaded({
-    theme,
-    lang: shikiLang as SupportedLanguages,
-  });
-  if (!loaded) return null;
-  try {
-    return loaded.codeToTokens(text, {
-      lang: shikiLang,
-      theme,
-      tokenizeMaxLineLength: 2_000,
-    }).tokens;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * A fenced code block card with language icon, syntax highlighting (`shiki-js`),
  * copy action, and expand/collapse toggle.
@@ -126,57 +95,17 @@ export function CodeBlock({
   text: string;
   lang?: string | null;
 }) {
-  const dark = useDark();
   const { maskText } = useBroadcast();
   const displayText = useMemo(() => maskText(text), [maskText, text]);
-  const theme: DiffsThemeNames = dark ? "pierre-dark" : "pierre-light";
   const meta = useMemo(() => resolveLanguageMeta(lang), [lang]);
   const [expanded, setExpanded] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [tokens, setTokens] = useState<ThemedToken[][] | null>(() =>
-    highlightSync(displayText, meta.shiki, theme),
-  );
 
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1200);
     return () => clearTimeout(timer);
   }, [copied]);
-
-  useEffect(() => {
-    const sync = highlightSync(displayText, meta.shiki, theme);
-    if (sync) {
-      setTokens(sync);
-      return;
-    }
-    if (!meta.shiki) {
-      setTokens(null);
-      return;
-    }
-    let live = true;
-    const shikiLang = meta.shiki;
-    void getSharedHighlighter({
-      themes: THEMES,
-      langs: [shikiLang as SupportedLanguages],
-      // NOTE: The JS highlighter, not wasm — the window's CSP blocks wasm.
-      preferredHighlighter: "shiki-js",
-    })
-      .then((highlighter) => {
-        if (!live) return;
-        const result = highlighter.codeToTokens(displayText, {
-          lang: shikiLang,
-          theme,
-          tokenizeMaxLineLength: 2_000,
-        });
-        setTokens(result.tokens);
-      })
-      .catch(() => {
-        if (live) setTokens(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [displayText, meta.shiki, theme]);
 
   return (
     <div
@@ -252,33 +181,7 @@ export function CodeBlock({
       {expanded && (
         <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[length:calc(12px*var(--lw-font-scale,1))] leading-[1.6]">
           <code>
-            {tokens
-              ? tokens.map((line, lineIndex) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: tokenized lines are positional.
-                  <Fragment key={lineIndex}>
-                    {lineIndex > 0 && "\n"}
-                    {line.map((token, tokenIndex) => (
-                      <span
-                        // biome-ignore lint/suspicious/noArrayIndexKey: tokens within a line are positional.
-                        key={tokenIndex}
-                        style={{
-                          color: token.color,
-                          fontStyle:
-                            token.fontStyle && token.fontStyle & 1
-                              ? "italic"
-                              : undefined,
-                          fontWeight:
-                            token.fontStyle && token.fontStyle & 2
-                              ? 600
-                              : undefined,
-                        }}
-                      >
-                        {token.content}
-                      </span>
-                    ))}
-                  </Fragment>
-                ))
-              : displayText}
+            <HighlightedCode text={displayText} lang={meta.shiki} />
           </code>
         </pre>
       )}

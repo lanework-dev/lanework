@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { BrowserFile } from "#/../shared/browser";
 import type { ConversationAgent, PeerTurn } from "#/../shared/conversation";
+import type { BackgroundTask } from "#/../shared/terminal";
 import { readStored, writeStored } from "#/lib/stored";
 
 /** A linked folder past the primary: its index, and where it is. */
@@ -17,6 +18,15 @@ export type SidePaneItem =
       sub: string;
       agent?: ConversationAgent;
       run?: string | null;
+      title?: string;
+    }
+  | {
+      /** A background shell, monitor or workflow of a conversation (FE-294). */
+      kind: "task";
+      slug: string;
+      conversation: string;
+      /** As it was last read: the tab's name and mark, and its first frame. */
+      task: BackgroundTask;
       title?: string;
     }
   | {
@@ -101,6 +111,7 @@ export type SidePaneItem =
     };
 
 export type SidePaneTab = SidePaneItem & { key: string };
+export type SidePaneTaskTab = Extract<SidePaneTab, { kind: "task" }>;
 export type SidePaneFileTab = Extract<SidePaneTab, { kind: "file" }>;
 export type SidePaneBrowserTab = Extract<SidePaneTab, { kind: "browser" }>;
 
@@ -110,6 +121,14 @@ export function subagentTabKey(
   sub: string,
 ): string {
   return `sub:${slug}:${conversation}:${sub}`;
+}
+
+export function taskTabKey(
+  slug: string,
+  conversation: string,
+  task: string,
+): string {
+  return `task:${slug}:${conversation}:${task}`;
 }
 
 export function conversationTabKey(slug: string, id: string): string {
@@ -215,6 +234,14 @@ interface SidePaneState {
   openPane: () => void;
   openSubagent: (
     item: Omit<Extract<SidePaneItem, { kind: "subagent" }>, "kind">,
+  ) => void;
+  /** Shows a background task of `conversation`: one tab per task. */
+  openTask: (slug: string, conversation: string, task: BackgroundTask) => void;
+  /** Conversation `conversation`'s tasks as now read, for the tabs of them. */
+  updateTasks: (
+    slug: string,
+    conversation: string,
+    tasks: BackgroundTask[],
   ) => void;
   openConversation: (
     item: Omit<Extract<SidePaneItem, { kind: "conversation" }>, "kind">,
@@ -405,6 +432,35 @@ export const useSidePane = create<SidePaneState>((set) => ({
         tabs: [...state.tabs, { kind: "subagent", ...item, key }],
         activeId: key,
       };
+    }),
+  openTask: (slug, conversation, task) =>
+    set((state) => {
+      const key = taskTabKey(slug, conversation, task.id);
+      const tab: SidePaneTab = { kind: "task", slug, conversation, task, key };
+      const tabs = state.tabs.some((item) => item.key === key)
+        ? state.tabs.map((item) => (item.key === key ? tab : item))
+        : [...state.tabs, tab];
+      return { open: true, tabs, activeId: key };
+    }),
+  updateTasks: (slug, conversation, tasks) =>
+    set((state) => {
+      let changed = false;
+      const tabs = state.tabs.map((tab) => {
+        if (
+          tab.kind !== "task" ||
+          tab.slug !== slug ||
+          tab.conversation !== conversation
+        )
+          return tab;
+        // No longer listed: nothing says it still runs.
+        const task = tasks.find((entry) => entry.id === tab.task.id) ?? {
+          ...tab.task,
+          status: "lost" as const,
+        };
+        changed = true;
+        return { ...tab, task };
+      });
+      return changed ? { tabs } : state;
     }),
   openConversation: (item) =>
     set((state) => {

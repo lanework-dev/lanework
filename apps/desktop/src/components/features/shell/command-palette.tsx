@@ -90,7 +90,6 @@ export function CommandPalette() {
     terminalId?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
   };
   const slug = params.slug;
   const navigate = useNavigate();

@@ -4,7 +4,6 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
   type ComposerSettings,
@@ -14,11 +13,7 @@ import {
   type SessionTokens,
 } from "#/../shared/conversation";
 import type { HarnessAgent } from "#/../shared/harness";
-import {
-  type AgentSession,
-  type BackgroundTask,
-  isTerminalAgent,
-} from "#/../shared/terminal";
+import { type AgentSession, isTerminalAgent } from "#/../shared/terminal";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import {
   backgroundCue,
@@ -302,7 +297,6 @@ export function JobCapsules({
   /** When the last prompt was sent, ISO: older finished jobs are not shown. */
   since: string | null;
 }) {
-  const navigate = useNavigate();
   const live = useAgentSessions((state) => state.live);
   const { sessions: started } = useConductorSessions(project, conductor);
   // Labels for Codex's and OpenCode's models, as the composer reads them.
@@ -353,12 +347,6 @@ export function JobCapsules({
     launched.length === 0
   )
     return null;
-
-  const openTask = (task: BackgroundTask) =>
-    void navigate({
-      to: "/w/$slug/agents/task/$conversation/$task",
-      params: { slug, conversation: session.id, task: task.id },
-    });
 
   const going = subagents.filter((entry) => entry.working).length;
   const runningJobs = jobs.filter((task) => task.status === "running").length;
@@ -529,7 +517,8 @@ export function JobCapsules({
                 aria-hidden="true"
               />
             ),
-            onOpen: () => openTask(task),
+            onOpen: () =>
+              useSidePane.getState().openTask(slug, session.id, task),
           }))}
         />
       )}

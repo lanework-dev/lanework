@@ -2099,15 +2099,17 @@ test("FE-42: an agent's header counts its background tasks; a shell opens its co
       page.getByRole("button", { name: /^Run the tests, shell, / }),
     ).toContainText("failed, exit 1");
 
-    // A shell opens its own page: the command, then its output (D3).
+    // A shell opens in the side pane, the terminal beside it (FE-294): the
+    // command, then its output (D3).
     await page
       .getByRole("button", { name: "Run the gate, shell, running" })
       .click();
     const task = page.getByRole("region", {
       name: "Background task — Run the gate",
     });
+    await expect(sidePane(page).getByRole("tab")).toHaveText("Run the gate");
     await expect(
-      titlebar(page).getByRole("heading", { name: "Run the gate" }),
+      page.getByRole("region", { name: "Claude — Run the gate" }),
     ).toBeVisible();
     await expect(task.getByRole("region", { name: "Command" })).toContainText(
       "bun run gate",
@@ -2116,14 +2118,20 @@ test("FE-42: an agent's header counts its background tasks; a shell opens its co
     await expect(output).toContainText("running e2e…");
     // Escape codes stripped: the text, not the colours.
     await expect(output).not.toContainText("[32m");
-    await expect(task.getByTestId("task-meta")).toContainText("running");
+    // The command in its language's colours.
+    await expect(
+      task
+        .getByRole("region", { name: "Command" })
+        .locator("code span[style*=color]")
+        .first(),
+    ).toBeVisible();
+    await expect(task.getByTestId("task-meta")).toContainText("Running");
     await expect(shellRow).toHaveAttribute("aria-current", "page");
 
-    // An agent opens its transcript in the sub-agent viewer.
-    await page.goBack();
-    await expect(chip).toBeVisible();
-    await chip.click();
-    await page.getByRole("button", { name: "Finished (2)" }).click();
+    // An agent opens its transcript in the sub-agent viewer. By key: beside
+    // the pane the header is narrow, and the island lies over the chip.
+    // Its finished tasks still show, as they were left.
+    await chip.press("Enter");
     await page
       .getByRole("button", { name: "Explore the views, agent, completed" })
       .click();
@@ -2231,20 +2239,16 @@ test("FE-43: shell Stop confirms all entry points, cancels safely, reports races
       name: "Background task — Run the gate",
     });
     await setMode("error");
-    await titlebar(page)
-      .getByRole("button", { name: "Stop", exact: true })
-      .click();
+    await task.getByRole("button", { name: "Stop", exact: true }).click();
     await dialog.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByText(/Process inspection failed/)).toBeVisible();
     await page.getByRole("button", { name: "Dismiss notification" }).click();
     await setMode("success");
-    await titlebar(page)
-      .getByRole("button", { name: "Stop", exact: true })
-      .click();
+    await task.getByRole("button", { name: "Stop", exact: true }).click();
     await dialog.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect(task.getByTestId("task-meta")).toContainText("killed");
+    await expect(task.getByTestId("task-meta")).toContainText("Killed");
     await expect(
-      titlebar(page).getByRole("button", { name: "Stop", exact: true }),
+      task.getByRole("button", { name: "Stop", exact: true }),
     ).toHaveCount(0);
     expect(await calls()).toEqual(
       Array.from({ length: 3 }, () => ["ws-alpha", CLAUDE_BG_ID, "bgrun01"]),
@@ -2350,23 +2354,106 @@ test("FE-56: running shells and monitors show their pid, and a found monitor can
       )
       .toEqual([["ws-alpha", CLAUDE_BG_ID, "bgmon01"]]);
 
-    // The shell's page: its pid in the header, ready to copy.
+    // The shell in the side pane: its pid, ready to copy.
     await page
       .getByRole("button", {
         name: "Run the gate, a background shell of “Run the gate”. Open its output",
       })
       .click();
     await expect(
-      page.getByRole("region", {
-        name: "Background task — Run the gate",
-      }),
+      page
+        .getByRole("region", { name: "Background task — Run the gate" })
+        .getByRole("button", { name: "Copy pid 4242", exact: true }),
     ).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("FE-294: a background task opens in the side pane beside its chat, one tab each", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home, repo } = await seedProfile(plane.origin);
+  const agentHome = join(profile, "agent-home");
+  await seedAgentHome(agentHome, repo);
+  const tmp = await realpath(await mkdtemp(join(tmpdir(), "claude-lanew-")));
+  const { tasks } = await seedBackgroundTasks(agentHome, repo, tmp);
+  await endBackgroundTurn(agentHome, repo);
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+    LANEWORK_TERMINAL_AGENTS: "claude,codex",
+    LANEWORK_CLAUDE_BIN: await standIn(profile, "claude", "ran-%s-%s-%s"),
+  });
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    await pullAndOpenSessions(page);
+    const pane = sidePane(page);
+    const railRow = (name: string) =>
+      page.getByRole("button", { name: new RegExp(`^${name}, a background`) });
+    const chatRow = page.getByRole("button", { name: /^Open “Run the gate”/ });
+    const inChat = new RegExp(`/agents/chat/${CLAUDE_BG_ID}$`);
+
+    // From the issues list, the rail's row brings the chat too, and is lit
+    // in its stead.
+    await railRow("Run the gate").click();
+    await expect(page).toHaveURL(inChat);
+    await expect(pane.getByRole("tab")).toHaveText(["Run the gate"]);
+    await expect(railRow("Run the gate")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(chatRow).not.toHaveAttribute("aria-current", "page");
+
+    // Its output is followed; pressed again, it is the same tab.
+    const output = pane.getByTestId("task-output");
+    await expect(output).toContainText("running e2e…");
+    await appendFile(join(tasks, "bgrun01.output"), "one more line\n");
+    await expect(output).toContainText("one more line");
+    await railRow("Run the gate").click();
+    await expect(pane.getByRole("tab")).toHaveCount(1);
+
+    // Another task is another tab, and the lit row goes with it.
+    await railRow("Watch the log").click();
+    await expect(pane.getByRole("tab")).toHaveText([
+      "Run the gate",
+      "Watch the log",
+    ]);
+    await expect(railRow("Watch the log")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    // A monitor has no output file, which is no error.
     await expect(
-      titlebar(page).getByRole("button", {
-        name: "Copy pid 4242",
-        exact: true,
-      }),
+      sidePane(page).getByText(/^A monitor keeps no output/),
     ).toBeVisible();
+    await expect(sidePane(page).getByRole("alert")).toHaveCount(0);
+
+    // Closed, the chat's own capsule brings it back beside the same chat.
+    await pane.getByRole("tab", { name: "Run the gate" }).click();
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane.getByRole("tab")).toHaveText(["Watch the log"]);
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: /^Run the gate/ })
+      .last()
+      .click();
+    await expect(pane.getByRole("tab")).toHaveText([
+      "Watch the log",
+      "Run the gate",
+    ]);
+    await expect(page).toHaveURL(inChat);
+
+    // Settings has no project: the tabs are there again after it.
+    await page.getByRole("link", { name: "Settings" }).click();
+    await expect(pane).toHaveCount(0);
+    await page.goBack();
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expect(output).toContainText("one more line");
   } finally {
     await app.close();
     await plane.close();

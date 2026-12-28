@@ -26,8 +26,13 @@ import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamLead } from "#/../shared/orchestration";
 import type { AgentSession, TerminalSession } from "#/../shared/terminal";
+import { ShellTaskView } from "#/components/features/agents/shell-task-view";
 import { BrowserTab } from "#/components/features/browser/browser-tab";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
+import {
+  TASK_KIND_ICONS,
+  taskLabel,
+} from "#/components/shared/agents/background-tasks.utils";
 import { SubagentView } from "#/components/shared/agents/embedded-subagent";
 import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
@@ -55,11 +60,14 @@ import { SideChatView } from "./side-chat";
 import { SidePaneFile, useFileTabs } from "./side-pane.files";
 import { closeSidePaneTab } from "./side-pane.keys";
 import { SidePaneTabChip } from "./side-pane.tab";
+import { TaskTabsWatch, unreadTaskChats } from "./side-pane.tasks";
 
-function tabIcon(kind: SidePaneTab["kind"]) {
-  switch (kind) {
+function tabIcon(tab: SidePaneTab) {
+  switch (tab.kind) {
     case "subagent":
       return Robot02Icon;
+    case "task":
+      return TASK_KIND_ICONS[tab.task.kind];
     case "conversation":
     case "side-chat":
     case "reports":
@@ -97,6 +105,7 @@ function resolveTabTitle(
   if (tab.kind === "launcher") return tab.title || "New tab";
   if (tab.kind === "reports") return tab.conductor;
   if (tab.kind === "changes") return tab.title || "Changes";
+  if (tab.kind === "task") return taskLabel(tab.task);
   if (tab.kind === "browser") return "New page";
   if (tab.kind === "terminal") {
     const found = terminals?.find((entry) => entry.id === tab.sessionId)?.shell;
@@ -133,6 +142,7 @@ function isTabWorking(
   tab: SidePaneTab,
   sessions: AgentSession[] | undefined,
 ): boolean {
+  if (tab.kind === "task") return tab.task.status === "running";
   if (!sessions) return false;
   if (tab.kind === "conversation") {
     return sessions.find((entry) => entry.id === tab.id)?.working ?? false;
@@ -274,7 +284,7 @@ function SidePaneTabs({
                     />
                   ) : (
                     <HugeiconsIcon
-                      icon={agent ? CursorPointer01Icon : tabIcon(tab.kind)}
+                      icon={agent ? CursorPointer01Icon : tabIcon(tab)}
                       className="size-3.5"
                       strokeWidth={1.8}
                       aria-hidden="true"
@@ -393,7 +403,28 @@ function SidePaneContent({
         </Tooltip>
       </header>
 
+      {project &&
+        unreadTaskChats(tabs, activeTab).map((conversation) => (
+          <TaskTabsWatch
+            key={conversation}
+            slug={activeTab.slug}
+            project={project}
+            conversation={conversation}
+            session={sessions?.find(
+              (entry) => entry.agent === "claude" && entry.id === conversation,
+            )}
+          />
+        ))}
+
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {activeTab.kind === "task" && (
+          <ShellTaskView
+            key={activeTab.key}
+            slug={activeTab.slug}
+            conversation={activeTab.conversation}
+            last={activeTab.task}
+          />
+        )}
         {activeTab.kind === "subagent" && (
           <SubagentView
             key={activeTab.key}

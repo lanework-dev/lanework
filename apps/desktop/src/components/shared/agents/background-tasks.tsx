@@ -58,6 +58,7 @@ import {
 import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime, shortAge } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
+import { useSidePane } from "#/stores/side-pane";
 
 /** A value and the `project:conversation` it was set for. */
 type Tagged<T> = { identity: string; value: T };
@@ -302,8 +303,8 @@ export function WorkflowPhases({
 }
 
 /**
- * Where a task opens: a shell or monitor its own page, an agent its
- * transcript in the sub-agent viewer, a workflow's agent the same viewer
+ * Where a task opens: a shell, monitor or workflow in the side pane, an agent
+ * its transcript in the sub-agent viewer, a workflow's agent the same viewer
  * within its run.
  */
 export function useOpenBackgroundTask(slug: string, conversation: string) {
@@ -318,10 +319,7 @@ export function useOpenBackgroundTask(slug: string, conversation: string) {
       });
       return;
     }
-    void navigate({
-      to: "/w/$slug/agents/task/$conversation/$task",
-      params: { slug, conversation, task: task.id },
-    });
+    useSidePane.getState().openTask(slug, conversation, task);
   };
   const openAgent = (task: BackgroundTask, agent: WorkflowAgent) => {
     if (!task.workflow) return;
@@ -338,8 +336,8 @@ export function useOpenBackgroundTask(slug: string, conversation: string) {
  * One task: in the agent view's popover, and in a conductor chat's Sessions
  * panel.
  *
- * A shell or monitor opens its own page; an agent opens its transcript in the
- * sub-agent viewer.
+ * A shell, monitor or workflow opens in the side pane; an agent opens its
+ * transcript in the sub-agent viewer.
  */
 export function BackgroundTaskRow({
   task,

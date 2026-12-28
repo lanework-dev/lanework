@@ -138,7 +138,6 @@ export function currentViewedSession(
     terminalId?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
   },
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
 ): AgentSession | null {
@@ -150,7 +149,7 @@ export function currentViewedSession(
     sessions.find(
       (session) =>
         (onScreen?.resume === session.id && onScreen.kind === session.agent) ||
-        (params.conversation === session.id && !params.sub && !params.task),
+        (params.conversation === session.id && !params.sub),
     ) ?? null
   );
 }
@@ -202,7 +201,6 @@ export function cycleProjectSession(
     terminalId?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
   },
   navigate: ReturnType<typeof useNavigate>,
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
@@ -236,7 +234,6 @@ export function jumpToNextUnreadSession(
     terminalId?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
   },
   navigate: ReturnType<typeof useNavigate>,
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
@@ -293,14 +290,13 @@ export function useSyncActiveSessionKey(
   project: string | null,
   slug: string | undefined,
 ): void {
-  const { terminalId, conversation, lead, sub, task } = useParams({
+  const { terminalId, conversation, lead, sub } = useParams({
     strict: false,
   }) as {
     terminalId?: string;
     conversation?: string;
     lead?: string;
     sub?: string;
-    task?: string;
   };
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -323,7 +319,7 @@ export function useSyncActiveSessionKey(
           entry.id === onScreen.resume && entry.agent === onScreen.kind,
       );
     }
-  } else if (conversation && !sub && !task) {
+  } else if (conversation && !sub) {
     activeSession = all.find((entry) => entry.id === conversation);
   } else if (lead) {
     activeSession = all.find((entry) => entry.conductor === lead);
@@ -352,18 +348,17 @@ export function useSessionCycleKeys(
   const navigate = useNavigate();
   const leads = useTeamLeads(project);
   const runs = useOrchestrationRuns(project);
-  const { terminalId, conversation, sub, task } = useParams({
+  const { terminalId, conversation, sub } = useParams({
     strict: false,
   }) as {
     terminalId?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
   };
 
   useEffect(() => {
     if (!project || !slug) return;
-    const currentParams = { terminalId, conversation, sub, task };
+    const currentParams = { terminalId, conversation, sub };
     const options = { leads, runs };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.altKey) return;
@@ -432,15 +427,5 @@ export function useSessionCycleKeys(
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [
-    project,
-    slug,
-    terminalId,
-    conversation,
-    sub,
-    task,
-    navigate,
-    leads,
-    runs,
-  ]);
+  }, [project, slug, terminalId, conversation, sub, navigate, leads, runs]);
 }

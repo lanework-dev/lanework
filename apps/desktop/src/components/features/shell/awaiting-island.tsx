@@ -66,13 +66,11 @@ export function useAwaitingElsewhere(): Waiting[] {
     slug: viewingSlug,
     conversation: viewing,
     sub,
-    task,
     terminalId,
   } = useParams({ strict: false }) as {
     slug?: string;
     conversation?: string;
     sub?: string;
-    task?: string;
     terminalId?: string;
   };
   return useMemo(() => {
@@ -83,7 +81,7 @@ export function useAwaitingElsewhere(): Waiting[] {
       );
       if (!project) continue;
       if (project.slug === viewingSlug) {
-        if (viewing === entry.conversation && !sub && !task) continue;
+        if (viewing === entry.conversation && !sub) continue;
         const tab = terminalId
           ? terminals[entry.project]?.find((item) => item.id === terminalId)
           : undefined;
@@ -116,7 +114,6 @@ export function useAwaitingElsewhere(): Waiting[] {
     viewingSlug,
     viewing,
     sub,
-    task,
     terminalId,
   ]);
 }
