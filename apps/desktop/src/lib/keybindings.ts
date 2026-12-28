@@ -180,7 +180,7 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "electron/main/menu.ts",
   },
 
-  // FE-280: dev and the Preview only; a release has no Pick to list.
+  // FE-280, FE-297: dev and the Preview only; a release has neither to list.
   ...(__LW_PICK__
     ? [
         {
@@ -188,6 +188,12 @@ export const KEYBINDINGS: Keybinding[] = [
           keys: ["⇧⌘C"],
           when: "Always",
           where: "pick-session.ts",
+        },
+        {
+          command: "View: Measure Layout",
+          keys: ["⇧⌘L"],
+          when: "Always",
+          where: "measure-session.ts",
         },
       ]
     : []),

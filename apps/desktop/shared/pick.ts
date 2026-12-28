@@ -22,6 +22,8 @@ export interface PickHints {
   label?: string;
   /** Its own text, not its children's. */
   text?: string;
+  /** Its measurements, from Measure Layout (FE-297): see `layoutLine`. */
+  layout?: string;
   classes?: string;
   /** The page of Lanework it was on. */
   route?: string;
@@ -45,6 +47,7 @@ export const PICK_HINTS: readonly {
   { key: "slot", name: "Slot", max: 60 },
   { key: "label", name: "Label", max: 120 },
   { key: "text", name: "Text", max: 200 },
+  { key: "layout", name: "Layout", max: 200 },
   { key: "classes", name: "Classes", max: 400 },
   { key: "route", name: "Route", max: 200 },
   { key: "page", name: "Page", max: 300 },

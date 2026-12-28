@@ -4,8 +4,9 @@ import type { PickHints } from "#/../shared/pick";
 
 declare global {
   /**
-   * Whether this renderer has Pick (FE-280): the dev server and a Preview,
-   * set by `vite.config.ts`. A constant, so a release drops the code.
+   * Whether this renderer has Pick (FE-280) and Measure Layout (FE-297): the
+   * dev server and a Preview, set by `vite.config.ts`. A constant, so a
+   * release drops the code.
    */
   const __LW_PICK__: boolean;
 }

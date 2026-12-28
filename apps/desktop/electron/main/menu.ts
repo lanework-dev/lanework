@@ -41,7 +41,7 @@ function sendViewCommand(command: ViewCommand): void {
  *   menu on macOS, where people look for it, and in File elsewhere.
  * - Pick an Element (FE-280) sits under Developer Tools, in dev and the
  *   Preview only. The page takes ⇧⌘C first; the menu's key is for when the
- *   focus is outside it.
+ *   focus is outside it. Measure Layout (FE-297), ⇧⌘L, is the same.
  * - What's New (INF-11/D8) opens this version's release notes again, the
  *   ones shown once after an update. Beside About on macOS, in File
  *   elsewhere.
@@ -184,6 +184,12 @@ export function installMenu(): void {
                 label: "Pick an Element",
                 accelerator: "CommandOrControl+Shift+C",
                 click: () => sendViewCommand("pick-element"),
+              },
+              {
+                id: "measure-layout",
+                label: "Measure Layout",
+                accelerator: "CommandOrControl+Shift+L",
+                click: () => sendViewCommand("measure-layout"),
               },
             ]
           : []),

@@ -69,10 +69,14 @@ export const channels = {
 } as const;
 
 /**
- * What the View menu can ask of the window. `pick-element` (FE-280) is only
- * in dev's and the Preview's menu.
+ * What the View menu can ask of the window. `pick-element` (FE-280) and
+ * `measure-layout` (FE-297) are only in dev's and the Preview's menu.
  */
-export type ViewCommand = "toggle-sidebar" | "open-settings" | "pick-element";
+export type ViewCommand =
+  | "toggle-sidebar"
+  | "open-settings"
+  | "pick-element"
+  | "measure-layout";
 
 /**
  * Which appearance the window should follow.

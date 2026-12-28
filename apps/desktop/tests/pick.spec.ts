@@ -1,7 +1,7 @@
 // Pick (FE-280): an element of the window copied in dev and the Preview, and
 // pasted in any build. `dist` is the release's renderer (`bun run build`), so
 // the app case proves both: no Pick, and a paste that shows the element.
-import { mkdir, mkdtemp, readdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -27,11 +27,13 @@ import {
   waitForApp,
 } from "./auth-fixtures";
 import { electron } from "./electron";
+import { stamped } from "./pick-build";
 
 const HINTS: PickHints = {
   source: "apps/desktop/src/components/features/shell/app-shell.tsx:42",
   slot: "button",
   label: "Reports",
+  layout: "240×36, padding 8 12 8 12, gap 8 8 12, radius 8, text 13/20 500",
   classes: "@container size-6 bg-[url(x.png)]",
   route: "/w/alpha/issues",
 };
@@ -163,18 +165,6 @@ const projects: Project[] = [
     baseBranch: null,
   },
 ];
-
-/** Whether any file of the built renderer carries the source stamp. */
-async function stamped(): Promise<boolean> {
-  const client = join(process.cwd(), "dist/client");
-  for (const file of await readdir(client, { recursive: true }))
-    if (
-      /\.(js|html)$/.test(file) &&
-      (await readFile(join(client, file), "utf8")).includes("data-lw-src")
-    )
-      return true;
-  return false;
-}
 
 test("a release has no Pick, and a picked element pastes as a chip", async () => {
   // `node scripts/build.mjs --pick` makes the other renderer.
