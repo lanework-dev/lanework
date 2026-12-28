@@ -1,4 +1,8 @@
-import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import {
+  ArrowDown01Icon,
+  Robot02Icon,
+  SecurityCheckIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -30,6 +34,8 @@ import { TerminalKindIcon } from "#/components/shared/terminal/terminal-kind-ico
 import { TERMINAL_KIND_LABELS } from "#/components/shared/terminal/terminal-kind-icon.constants";
 import {
   AlertDialog,
+  AlertDialogAction,
+  AlertDialogAlternative,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -503,7 +509,7 @@ function TrustFolderDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
+      <AlertDialogContent icon={SecurityCheckIcon} className="sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>Trust this folder for {agent}?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -522,16 +528,15 @@ function TrustFolderDialog({
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button
-            variant="outline"
+          <AlertDialogAction disabled={busy} onClick={() => onAnswer(true)}>
+            {busy ? "Trusting…" : "Trust and start"}
+          </AlertDialogAction>
+          <AlertDialogAlternative
             disabled={busy}
             onClick={() => onAnswer(false)}
           >
             Start without trusting
-          </Button>
-          <Button disabled={busy} onClick={() => onAnswer(true)}>
-            {busy ? "Trusting…" : "Trust and start"}
-          </Button>
+          </AlertDialogAlternative>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -569,7 +574,7 @@ function AssignAgentDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
+      <AlertDialogContent icon={Robot02Icon} className="sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>
             Hand {name} to {agent}?
@@ -607,23 +612,29 @@ function AssignAgentDialog({
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          {!gate?.ready && (
-            <Button
-              variant={blocked.length ? "default" : "outline"}
+          {!gate?.ready && blocked.length ? (
+            <AlertDialogAction
               disabled={busy}
               onClick={() => onAnswer("review")}
             >
               Review in session
-            </Button>
-          )}
-          {(gate?.ready || !blocked.length) && (
-            <Button disabled={busy} onClick={() => onAnswer("work")}>
+            </AlertDialogAction>
+          ) : (
+            <AlertDialogAction disabled={busy} onClick={() => onAnswer("work")}>
               {busy
                 ? "Starting…"
                 : gate?.ready
                   ? "Try again"
                   : "Approve and start"}
-            </Button>
+            </AlertDialogAction>
+          )}
+          {!gate?.ready && !blocked.length && (
+            <AlertDialogAlternative
+              disabled={busy}
+              onClick={() => onAnswer("review")}
+            >
+              Review in session
+            </AlertDialogAlternative>
           )}
         </AlertDialogFooter>
       </AlertDialogContent>

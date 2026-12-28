@@ -263,7 +263,7 @@ function Archived({ project }: { project: Project }) {
         open={deleting !== null}
         onOpenChange={(open) => !open && !deleting?.busy && setDeleting(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete “{deleting?.entry.title}”?
@@ -286,7 +286,6 @@ function Archived({ project }: { project: Project }) {
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               disabled={deleting?.busy}
               onClick={(event) => {
                 // Kept open until main answers, so a refusal is shown here.

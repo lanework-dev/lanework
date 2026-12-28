@@ -1,4 +1,5 @@
 import {
+  Alert02Icon,
   BubbleChatDownload01Icon,
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
@@ -267,7 +268,7 @@ export function PullProblemDialog({ pull }: { pull: SessionsPull }) {
       open={pull.problem !== null}
       onOpenChange={(open) => !open && pull.clearProblem()}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Alert02Icon} tone="warning">
         <AlertDialogHeader>
           <AlertDialogTitle>{pull.problem?.title}</AlertDialogTitle>
           <AlertDialogDescription>

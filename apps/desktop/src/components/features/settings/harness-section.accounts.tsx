@@ -1,4 +1,8 @@
-import { MoreHorizontalIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
+import {
+  Delete02Icon,
+  MoreHorizontalIcon,
+  PlusSignIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AccountSignInButton } from "#/components/shared/accounts/account-sign-in-button";
@@ -271,7 +275,7 @@ export function useHarnessInstancesCard(
         open={removing !== null}
         onOpenChange={(open) => !open && close()}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {removing ? `Remove the ${removing.label} account?` : ""}
@@ -285,8 +289,6 @@ export function useHarnessInstancesCard(
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
               disabled={busy}
               onClick={async () => {
                 if (!removing) return;

@@ -1,7 +1,9 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  Delete02Icon,
   MoreHorizontalIcon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useMatchRoute, useNavigate, useParams } from "@tanstack/react-router";
@@ -499,11 +501,11 @@ export function ConductorsNav({
       open={stopping !== null}
       onOpenChange={(open) => !open && setStopping(null)}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={StopIcon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Stop {stopping?.lead.name}?</AlertDialogTitle>
           <AlertDialogDescription render={<div />}>
-            <ul className="mb-2 flex list-disc flex-col gap-0.5 ps-4">
+            <ul className="mx-auto mb-2 flex w-fit list-disc flex-col gap-0.5 ps-4">
               {stopping &&
                 stopLines(stopping.preview).map((line) => (
                   <li key={line}>{line}</li>
@@ -515,8 +517,6 @@ export function ConductorsNav({
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it running</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             onClick={() => {
               const target = stopping;
               setStopping(null);
@@ -834,19 +834,22 @@ export function ConductorsNav({
           open={deleting !== null}
           onOpenChange={(open) => !open && setDeleting(null)}
         >
-          <AlertDialogContent>
+          <AlertDialogContent
+            icon={Delete02Icon}
+            tone="destructive"
+            phrase={deleting?.name ?? ""}
+          >
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
               <AlertDialogDescription>
                 It is removed from this project. Its conversations stay, under
-                Agents, and runs already started under it keep going.
+                Agents, and runs already started under it keep going. This
+                cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                className="border-0"
                 onClick={() => {
                   const target = deleting;
                   setDeleting(null);

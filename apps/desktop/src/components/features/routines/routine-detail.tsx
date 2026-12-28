@@ -695,19 +695,17 @@ function DeleteDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {routine.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {error ??
-              "Its schedule and run history go. A run still going is stopped. Its conversations stay in Sessions."}
+              "Its schedule and run history go. A run still going is stopped. Its conversations stay in Sessions. This cannot be undone."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             disabled={busy}
             onClick={() => {
               setBusy(true);

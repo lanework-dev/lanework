@@ -1,4 +1,8 @@
-import { Add01Icon, ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import {
+  Add01Icon,
+  ArrowDown01Icon,
+  Delete02Icon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -227,7 +231,7 @@ export function DiffCommentsBar({
         </DropdownMenuContent>
       </DropdownMenu>
       <AlertDialog open={clearing} onOpenChange={setClearing}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>Clear {label}?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -237,7 +241,6 @@ export function DiffCommentsBar({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               onClick={() => {
                 remove(
                   slug,

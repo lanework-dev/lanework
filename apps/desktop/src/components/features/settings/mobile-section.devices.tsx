@@ -324,7 +324,7 @@ function RevokeDialog({
       open={target !== null}
       onOpenChange={(open) => (open ? null : onClose())}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Unlink02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {one ? `Revoke ${one.name}?` : "Revoke all devices?"}
@@ -338,8 +338,6 @@ function RevokeDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Keep</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             disabled={busy}
             onClick={(event) => {
               event.preventDefault();

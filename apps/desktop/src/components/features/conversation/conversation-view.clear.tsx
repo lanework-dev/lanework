@@ -1,3 +1,4 @@
+import { BubbleChatAddIcon } from "@hugeicons/core-free-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { TeamLead } from "#/../shared/orchestration";
@@ -83,7 +84,10 @@ export function useClearConversation({
 
   const dialog = (
     <AlertDialog open={asking} onOpenChange={setAsking}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        icon={BubbleChatAddIcon}
+        tone={running ? "destructive" : "default"}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>
             {conductor
@@ -100,8 +104,6 @@ export function useClearConversation({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant={running ? "destructive" : "default"}
-            className={running ? "border-0" : undefined}
             onClick={() => {
               setAsking(false);
               void clear();

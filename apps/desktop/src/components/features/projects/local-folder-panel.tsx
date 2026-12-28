@@ -1,3 +1,7 @@
+import {
+  CloudSavingDone01Icon,
+  CloudUploadIcon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import {
@@ -293,13 +297,13 @@ export function LocalFolderPanel({
         open={confirming === "run"}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={CloudUploadIcon}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               Send this project's issues to the cloud?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Your review files are read, not changed — nothing is moved or
+              Your review files are read, not changed: nothing is moved or
               deleted, and running this again is safe. An issue that already
               exists on the board is updated in place unless somebody edited it
               in the cloud, in which case it is reported instead of overwritten.
@@ -328,7 +332,7 @@ export function LocalFolderPanel({
         open={confirming === "seal"}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={CloudSavingDone01Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Make the cloud the source of truth?
@@ -336,14 +340,13 @@ export function LocalFolderPanel({
             <AlertDialogDescription>
               The board is checked against what the run reported first. After
               that, this app and your agents read and write issues in the cloud,
-              and the files under .agents/reviews are left alone — they stay on
+              and the files under .agents/reviews are left alone: they stay on
               disk so you can compare them, but nothing writes to them again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               onClick={() =>
                 void act("seal", async () => {
                   if (!boardApi || !projectId) return;

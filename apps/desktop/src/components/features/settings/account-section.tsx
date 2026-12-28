@@ -219,12 +219,12 @@ export function AccountSection() {
       {/* Controlled rather than trigger-driven: signing out is a request to the
           control plane, so the dialog has to stay up until that finishes. */}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={Logout01Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out of this machine?</AlertDialogTitle>
             <AlertDialogDescription>
               This revokes {machineName} on your lanework account. It is not
-              just a log out — signing back in opens your browser and needs a
+              just a log out: signing back in opens your browser and needs a
               fresh approval.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -233,12 +233,6 @@ export function AccountSection() {
               Keep this machine
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              // `border-0` for the row button's reason: without it the popup
-              // shows through as a 1px ring. It is a property of the registry
-              // button, and the next `shadcn add` overwrites `components/ui/`,
-              // so the fix belongs at each call site.
-              className="border-0"
               disabled={busy}
               onClick={async () => {
                 await signOut();

@@ -308,17 +308,21 @@ export function MergeControl({
           if (!open) setConfirming(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={methods[method].icon}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Confirm {methods[method].button.toLowerCase()}
+              Merge {detail.pull.headRef} into {detail.pull.baseRef}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Merge {detail.pull.headRef} into {detail.pull.baseRef} using{" "}
-              {methods[method].title.toLowerCase()}? This changes the base
-              branch.
+              {methods[method].description} Everyone who uses{" "}
+              {detail.pull.baseRef} gets the change.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {error && (
+            <p role="alert" className="text-destructive text-xs">
+              {error}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -333,11 +337,6 @@ export function MergeControl({
               {busy ? "Merging…" : "Confirm merge"}
             </AlertDialogAction>
           </AlertDialogFooter>
-          {error && (
-            <p role="alert" className="text-destructive text-xs">
-              {error}
-            </p>
-          )}
         </AlertDialogContent>
       </AlertDialog>
     </div>

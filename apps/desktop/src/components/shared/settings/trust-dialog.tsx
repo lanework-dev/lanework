@@ -1,3 +1,8 @@
+import {
+  SecurityBlockIcon,
+  SecurityCheckIcon,
+} from "@hugeicons/core-free-icons";
+import { useState } from "react";
 import type { TrustAgent } from "#/components/shared/settings/trust-dialog.constants";
 import { TRUST_NAME } from "#/components/shared/settings/trust-dialog.constants";
 import {
@@ -51,27 +56,34 @@ export function TrustDialog({
   onConfirm: (ask: TrustAsk) => void;
   onClose: () => void;
 }) {
-  const name = ask ? TRUST_NAME[ask.agent] : "";
+  // Kept from the last open, so nothing changes while the dialog closes.
+  const [shown, setShown] = useState(ask);
+  if (ask !== null && ask !== shown) setShown(ask);
+  const name = shown ? TRUST_NAME[shown.agent] : "";
   return (
     <AlertDialog
       open={ask !== null}
       onOpenChange={(open) => !open && onClose()}
     >
-      <AlertDialogContent>
+      <AlertDialogContent
+        icon={shown?.on === false ? SecurityBlockIcon : SecurityCheckIcon}
+        tone={shown?.on === false ? "destructive" : "default"}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {ask?.on
+            {shown?.on
               ? `Trust this folder for ${name}?`
               : `Stop trusting this folder for ${name}?`}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {ask?.on ? (
+            {shown?.on ? (
               <>
                 {name} will load this repository’s own config in{" "}
-                <span className="font-mono">{folder}</span>: {LOADS[ask.agent]}{" "}
-                run as you, with no prompt. Trust only a repository you know.
+                <span className="font-mono">{folder}</span>:{" "}
+                {LOADS[shown.agent]} run as you, with no prompt. Trust only a
+                repository you know.
               </>
-            ) : ask ? (
+            ) : shown ? (
               <>
                 {name} stops loading this repository’s own config in{" "}
                 <span className="font-mono">{folder}</span>. Your own settings
@@ -83,12 +95,8 @@ export function TrustDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant={ask?.on ? "default" : "destructive"}
-            className={ask?.on ? undefined : "border-0"}
-            onClick={() => ask && onConfirm(ask)}
-          >
-            {ask?.on ? "Trust folder" : "Untrust"}
+          <AlertDialogAction onClick={() => ask && onConfirm(ask)}>
+            {shown?.on ? "Trust folder" : "Untrust"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

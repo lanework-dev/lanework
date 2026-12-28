@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
+  Delete02Icon,
   File01Icon,
   FolderOpenIcon,
   Loading03Icon,
@@ -435,7 +436,7 @@ function McpActions({
         </DropdownMenuContent>
       </DropdownMenu>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {server.name}?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -446,8 +447,6 @@ function McpActions({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
               disabled={busy}
               onClick={() => void run("remove")}
             >

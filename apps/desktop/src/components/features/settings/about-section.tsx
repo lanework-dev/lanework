@@ -1,3 +1,4 @@
+import { RefreshIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useState } from "react";
 import {
   SETTINGS_BUTTON,
@@ -348,7 +349,7 @@ function RestartConfirm({
         if (!next && !busy) onCancel();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={RefreshIcon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Restart with work still running?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -359,14 +360,7 @@ function RestartConfirm({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            // `border-0`: without it the popup shows through as a 1px ring
-            // (see account-section's Sign out for why it lives here).
-            className="border-0"
-            disabled={busy}
-            onClick={onRestart}
-          >
+          <AlertDialogAction disabled={busy} onClick={onRestart}>
             {busy ? "Restarting…" : "Restart anyway"}
           </AlertDialogAction>
         </AlertDialogFooter>

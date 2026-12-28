@@ -4,6 +4,7 @@ import {
   Globe02Icon,
   PlugSocketIcon,
   Refresh01Icon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -321,7 +322,7 @@ function ProjectPorts({ project }: { project: string }) {
           if (!open && !stopping) setConfirming(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {target
@@ -347,11 +348,7 @@ function ProjectPorts({ project }: { project: string }) {
             <AlertDialogCancel disabled={stopping}>
               Keep it running
             </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={stopping}
-              onClick={() => void stop()}
-            >
+            <AlertDialogAction disabled={stopping} onClick={() => void stop()}>
               Stop
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -2605,7 +2605,7 @@ test("every issue is removed from settings, once the key is typed", async () => 
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toContainText("Remove all 3 issues in Cloud project?");
     const confirm = dialog.getByRole("button", {
-      name: "Remove 3 issues permanently",
+      name: "Remove 3 issues",
     });
     // ⚠️ The button stays off until the KEY is typed exactly — not the name,
     // and not something close. Nothing has been sent while it is off.

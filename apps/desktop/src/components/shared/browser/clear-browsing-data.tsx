@@ -1,3 +1,4 @@
+import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
 import {
   AlertDialog,
@@ -40,7 +41,7 @@ export function ClearBrowsingData({
         if (!clearing) onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Clear browsing data?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -50,11 +51,7 @@ export function ClearBrowsingData({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={clearing}
-            onClick={() => void clear()}
-          >
+          <AlertDialogAction disabled={clearing} onClick={() => void clear()}>
             Clear
           </AlertDialogAction>
         </AlertDialogFooter>

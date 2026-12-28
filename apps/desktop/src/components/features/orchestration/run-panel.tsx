@@ -8,6 +8,7 @@ import {
   GitCommitIcon,
   PlayIcon,
   RefreshIcon,
+  StopIcon,
   Target02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -448,7 +449,7 @@ function LeftoverList({ left }: { left: RunLeftovers }) {
     },
   ];
   return (
-    <div className="flex max-h-64 min-w-0 flex-col gap-2.5 overflow-y-auto">
+    <div className="flex max-h-64 min-w-0 flex-col gap-2.5 overflow-y-auto text-start">
       {groups.map((group) =>
         group.items.length ? (
           <section key={group.label} className="flex min-w-0 flex-col gap-1">
@@ -1571,6 +1572,8 @@ export function RunPanel({
       {surface && (
         <AlertDialog open={confirmStop} onOpenChange={setConfirmStop}>
           <AlertDialogContent
+            icon={StopIcon}
+            tone="destructive"
             // Kept running: back to Stop run. Stopped: that button is gone,
             // so the title takes the focus rather than the page.
             finalFocus={() => (liveRef.current ? true : headingRef.current)}
@@ -1597,10 +1600,6 @@ export function RunPanel({
                 {run.status === "paused" ? "Keep paused" : "Keep running"}
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                // `border-0`: without it the popup shows through as a 1px
-                // ring (see account-section.tsx).
-                className="border-0"
                 disabled={busy === "stop"}
                 onClick={async () => {
                   await act(
@@ -1625,7 +1624,7 @@ export function RunPanel({
             if (!open) setDiscarding(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={GitCommitIcon} tone="destructive">
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Discard the commits of {discarding?.title ?? "this worker"}?
@@ -1641,7 +1640,6 @@ export function RunPanel({
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
                 disabled={busy !== null}
                 onClick={async () => {
                   if (!discarding) return;
@@ -1667,7 +1665,7 @@ export function RunPanel({
             if (!open) setAdopting(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={CheckmarkCircle02Icon}>
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Mark {adopting?.title ?? "this worker"} done?
@@ -1717,6 +1715,8 @@ export function RunPanel({
       {surface && cleanable && (
         <AlertDialog open={confirmClean} onOpenChange={setConfirmClean}>
           <AlertDialogContent
+            icon={Delete02Icon}
+            tone="destructive"
             // Cleaned, that button is gone: the title takes the focus.
             finalFocus={() => headingRef.current}
           >
@@ -1749,9 +1749,6 @@ export function RunPanel({
                 Keep them
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                // `border-0`: see the Stop dialog above.
-                className="border-0"
                 disabled={busy === "clean" || left === null}
                 onClick={async () => {
                   await act(

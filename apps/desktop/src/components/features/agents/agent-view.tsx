@@ -341,7 +341,7 @@ export function AgentView() {
           mid-task throws away what it was doing; stopping an idle one costs
           nothing, since its conversation is on disk and resumes. */}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Stop {label} while it is working?
@@ -353,7 +353,7 @@ export function AgentView() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it running</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void end()}>
+            <AlertDialogAction onClick={() => void end()}>
               Stop
             </AlertDialogAction>
           </AlertDialogFooter>

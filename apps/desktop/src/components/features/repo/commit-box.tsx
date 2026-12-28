@@ -2,6 +2,7 @@ import {
   ArrowDown01Icon,
   Cancel01Icon,
   CloudDownloadIcon,
+  CloudUploadIcon,
   GitBranchIcon,
   GitCommitIcon,
 } from "@hugeicons/core-free-icons";
@@ -211,7 +212,11 @@ function SyncButton({
       )}
 
       <AlertDialog open={confirmForce} onOpenChange={setConfirmForce}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={CloudUploadIcon}
+          tone="destructive"
+          phrase={branch.name ?? ""}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Force push {branch.name}?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -223,8 +228,6 @@ function SyncButton({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
               onClick={() => {
                 setConfirmForce(false);
                 void sync("force-push");

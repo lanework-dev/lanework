@@ -6,6 +6,7 @@ import {
   ComputerTerminal01Icon,
   HelpCircleIcon,
   Robot02Icon,
+  StopIcon,
   TaskDaily01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
@@ -138,7 +139,7 @@ export function useStopBackgroundTask(
             if (!open && !pending) setConfirming(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={StopIcon} tone="destructive">
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Stop{" "}
@@ -162,11 +163,7 @@ export function useStopBackgroundTask(
               <AlertDialogCancel disabled={pending}>
                 Keep it running
               </AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                disabled={pending}
-                onClick={() => void stop()}
-              >
+              <AlertDialogAction disabled={pending} onClick={() => void stop()}>
                 Stop
               </AlertDialogAction>
             </AlertDialogFooter>

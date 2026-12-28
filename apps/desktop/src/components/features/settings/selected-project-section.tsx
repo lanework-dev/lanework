@@ -11,7 +11,7 @@ import {
   TaskRemove01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { FolderTrust } from "#/../shared/agent-setup";
 import { effortFor } from "#/../shared/conversation";
 import type { Project } from "#/../shared/projects";
@@ -57,7 +57,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
-import { Input } from "#/components/ui/input";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
@@ -484,9 +483,7 @@ export function SelectedProjectSection({
   const purgeIssues = useBoard((state) => state.purgeIssues);
   const [purging, setPurging] = useState(false);
   const [editingAvatar, setEditingAvatar] = useState(false);
-  const [typed, setTyped] = useState("");
   const [removed, setRemoved] = useState<number | null>(null);
-  const confirmId = useId();
 
   if (!project)
     return (
@@ -669,7 +666,6 @@ export function SelectedProjectSection({
               disabled={!id || working}
               title={id ? undefined : noId}
               onClick={() => {
-                setTyped("");
                 setPurging(true);
               }}
             >
@@ -709,7 +705,13 @@ export function SelectedProjectSection({
         open={purging}
         onOpenChange={(open) => !open && setPurging(false)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={TaskRemove01Icon}
+          tone="destructive"
+          // The service checks the same string, so what enables the button is
+          // what the request will be accepted with.
+          phrase={project.slug}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               Remove {count === null ? "every issue" : `all ${count} issues`} in{" "}
@@ -722,30 +724,12 @@ export function SelectedProjectSection({
               start again from 01. Review files on this machine are not touched.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5 text-[length:calc(13px*var(--lw-font-scale,1))]">
-            <label htmlFor={confirmId}>
-              Type <span className="font-mono font-medium">{project.slug}</span>{" "}
-              to confirm.
-            </label>
-            <Input
-              id={confirmId}
-              autoComplete="off"
-              spellCheck={false}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
-              // NOTE: The exact key, not a case-insensitive match. The service
-              // checks the same string, so what enables the button is what the
-              // request will be accepted with.
-              disabled={typed !== project.slug || !id}
+              disabled={!id}
               onClick={() => {
-                if (!id || typed !== project.slug) return;
+                if (!id) return;
                 setPurging(false);
                 onFailed(null);
                 setRemoved(null);
@@ -757,7 +741,7 @@ export function SelectedProjectSection({
             >
               {count === null
                 ? "Remove every issue"
-                : `Remove ${count} ${count === 1 ? "issue" : "issues"} permanently`}
+                : `Remove ${count} ${count === 1 ? "issue" : "issues"}`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

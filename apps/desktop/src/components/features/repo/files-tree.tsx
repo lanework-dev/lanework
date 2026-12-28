@@ -15,8 +15,10 @@
 // - The blank space below the rows is the top folder: a right click there
 //   offers New File, New Folder and Refresh, and a drop there moves to the
 //   top (the library itself has no drop target off a row).
+
 import {
   Cancel01Icon,
+  Delete02Icon,
   FileAddIcon,
   FolderAddIcon,
   RefreshIcon,
@@ -1276,7 +1278,6 @@ function DeleteDialog({
   onClose: () => void;
   onDelete: (targets: string[]) => void;
 }) {
-  const cancel = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(targets);
   if (targets !== null && targets !== shown) setShown(targets);
   const rows = targets ?? shown ?? [];
@@ -1297,9 +1298,9 @@ function DeleteDialog({
       open={targets !== null}
       onOpenChange={(open) => !open && onClose()}
     >
-      <AlertDialogContent initialFocus={cancel}>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
-          <AlertDialogTitle className="break-all">
+          <AlertDialogTitle>
             {single
               ? `Delete ${name}?`
               : `Delete ${rows.length.toLocaleString()} items?`}
@@ -1335,12 +1336,8 @@ function DeleteDialog({
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel ref={cancel}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            // As every destructive confirmation here: see
-            // `projects-section.tsx`.
-            className="border-0"
             onClick={() => targets !== null && onDelete(targets)}
           >
             Delete

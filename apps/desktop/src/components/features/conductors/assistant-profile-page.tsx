@@ -249,24 +249,23 @@ export function AboutYou() {
           if (!next && !busy) setClearing(false);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={Brain02Icon}
+          tone="destructive"
+          phrase="clear memory"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               Clear what the Assistant remembers?
             </AlertDialogTitle>
             <AlertDialogDescription>
               It forgets everything it kept about you, in every project. Its
-              notes on each project stay.
+              notes on each project stay. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              className="border-0"
-              disabled={busy}
-              onClick={() => void save("")}
-            >
+            <AlertDialogAction disabled={busy} onClick={() => void save("")}>
               Clear memory
             </AlertDialogAction>
           </AlertDialogFooter>

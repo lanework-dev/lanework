@@ -829,10 +829,18 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
         page.getByRole("menuitem", { name: item, exact: true }),
       ).toBeVisible();
     await page.getByRole("menuitem", { name: "Force Push" }).click();
-    await expect(page.getByRole("alertdialog")).toContainText(
-      "Force push main?",
-    );
-    await page.getByRole("button", { name: "Cancel" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Force push main?" });
+    // Armed only once the branch's name is typed, letter for letter (FE-295).
+    const force = ask.getByRole("button", { name: "Force Push" });
+    const field = ask.getByLabel("Type main to confirm.");
+    await expect(field).toBeFocused();
+    await expect(force).toBeDisabled();
+    await field.fill("Main");
+    await expect(force).toBeDisabled();
+    await field.fill("main");
+    await expect(force).toBeEnabled();
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
   } finally {
     await cleanup();
     await rm(repo, { recursive: true, force: true });

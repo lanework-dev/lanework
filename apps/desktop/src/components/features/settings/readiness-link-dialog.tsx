@@ -1,3 +1,4 @@
+import { Link01Icon } from "@hugeicons/core-free-icons";
 import { useState } from "react";
 import type { ReadinessCheck } from "#/../shared/readiness";
 import {
@@ -35,7 +36,7 @@ export function ReadinessLinkDialog({
       open={check !== null}
       onOpenChange={(open) => !busy && onOpenChange(open)}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Link01Icon}>
         <LinkConfirm
           slug={slug}
           from={check?.linkedTo}
