@@ -244,7 +244,11 @@ export type NotificationTarget =
   | { kind: "session"; slug: string; conversation: string }
   | { kind: "pull"; slug: string; number: number }
   /** A run (FE-136/D6): `conversation` is its lead's, `run` its id. */
-  | { kind: "run"; slug: string; conversation: string; run: string };
+  | { kind: "run"; slug: string; conversation: string; run: string }
+  /** A board card (FE-194), by its task id, else its own id. */
+  | { kind: "card"; slug: string; card: string }
+  /** One of a project's screens: where the menu bar's "N more" goes. */
+  | { kind: "screen"; slug: string; screen: "assistant" | "inbox" | "issues" };
 
 export const notificationChannels = {
   get: "notifications:get",

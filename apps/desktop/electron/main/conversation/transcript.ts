@@ -31,7 +31,10 @@ import {
   type UserTurn,
 } from "../../../shared/conversation";
 import type { TeamLead } from "../../../shared/orchestration";
-import { latestReadyProposal } from "../../../shared/orchestration-proposals";
+import {
+  latestPlan,
+  type ReadyPlan,
+} from "../../../shared/orchestration-proposals";
 import {
   type AgentCard,
   isAgentSessionId,
@@ -978,7 +981,11 @@ interface FoldedTranscript {
   /** The turns and facts of every line folded so far. */
   fold: RowFold;
   /** The rail's last answer and what it assumed; dropped when a line is folded. */
-  answer: { working: boolean; leads: string; id: string | null } | null;
+  answer: {
+    working: boolean;
+    leads: string;
+    plan: ReadyPlan | null | undefined;
+  } | null;
   /** The panel's last facts; dropped when a line is folded. */
   facts: ConversationFacts | null;
 }
@@ -1566,9 +1573,9 @@ export async function readToolOutput(
 // ─── The rail's latest proposal, from the same fold ─────────────────────────
 
 /**
- * The id of conversation `id`'s latest proposal when it waits on the user,
- * or null: what `deriveProposals` answers of the chat's turns
- * (`readConversation`), without reading the whole transcript each time.
+ * Conversation `id`'s latest proposal when it waits on the user: what
+ * `latestPlan` answers of the chat's turns (`readConversation`), without
+ * reading the whole transcript each time.
  *
  * NOTE: The chat's fold ({@link refreshFold}); the answer is kept too while
  * no line is folded, unless whether it works or `leads` changed.
@@ -1582,7 +1589,7 @@ export async function latestClaudeProposal(
   id: string,
   leads: readonly TeamLead[],
   max = CONVERSATION_READ_MAX,
-): Promise<string | null> {
+): Promise<ReadyPlan | null | undefined> {
   return latestFoldedProposal(
     transcriptPath(home, folder, id),
     folder,
@@ -1603,20 +1610,68 @@ export function latestFoldedProposal(
   leads: readonly TeamLead[],
   max: number,
   kind: FoldKind,
-): Promise<string | null> {
+): Promise<ReadyPlan | null | undefined> {
   return inTurn(file, async () => {
     const { entry, info } = await refreshFold(file, folder, max, kind);
     const working = await foldWorking(file, info, entry, kind);
     const key = JSON.stringify(leads);
     if (entry.answer?.working === working && entry.answer.leads === key)
-      return entry.answer.id;
-    const answer = latestReadyProposal(
-      shownTurns(entry.fold.peek(), working),
-      leads,
-    );
-    entry.answer = { working, leads: key, id: answer };
-    return answer;
+      return entry.answer.plan;
+    const plan = latestPlan(shownTurns(entry.fold.peek(), working), leads);
+    entry.answer = { working, leads: key, plan };
+    return plan;
   });
+}
+
+/** The most of a transcript's end {@link planAtEnd} reads. */
+const PLAN_TAIL_MAX = 8 * 1024 * 1024;
+
+/**
+ * The proposal the turn that just ended in `file` left waiting (FE-194),
+ * from its end: `latestPlan` of the last turns.
+ *
+ * NOTE: Asked after every turn of every conductor, on screen or not, so
+ * never a whole read. A fold the chat keeps is brought up to date (the new
+ * lines only); without one, or one too far behind, the last
+ * {@link PLAN_TAIL_MAX} bytes are folded for this answer alone, and nothing
+ * is kept: a conductor nobody looks at must not push a chat's fold out.
+ *
+ * @returns undefined when no proposal is in what was read.
+ * @throws When the file is gone.
+ */
+export function planAtEnd(
+  file: string,
+  folder: string,
+  leads: readonly TeamLead[],
+  kind: FoldKind,
+): Promise<ReadyPlan | null | undefined> {
+  return inTurn(file, async () => {
+    const info = await stat(file);
+    const known = folded.get(file);
+    const near =
+      known !== undefined &&
+      known.folder === folder &&
+      info.size >= known.size &&
+      info.size - known.size <= PLAN_TAIL_MAX &&
+      info.size - known.start <= known.max + known.max / 4;
+    if (near) {
+      const { entry } = await refreshFold(file, folder, known.max, kind);
+      return latestPlan(shownTurns(entry.fold.peek(), false), leads);
+    }
+    const entry = await beginFold(file, kind, folder, info, PLAN_TAIL_MAX);
+    await foldNew(file, entry, info.size);
+    return latestPlan(shownTurns(entry.fold.peek(), false), leads);
+  });
+}
+
+/** {@link planAtEnd} of Claude conversation `id`. */
+export function claudePlanAtEnd(
+  home: string,
+  folder: string,
+  id: string,
+  leads: readonly TeamLead[],
+): Promise<ReadyPlan | null | undefined> {
+  return planAtEnd(transcriptPath(home, folder, id), folder, leads, claude);
 }
 
 // ─── The panel's small facts, from the same fold ────────────────────────────

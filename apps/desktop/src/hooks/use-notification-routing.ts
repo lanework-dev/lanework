@@ -1,6 +1,13 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+/** Where the menu bar's "N more" goes (FE-194). */
+const SCREENS = {
+  assistant: "/w/$slug/assistant",
+  inbox: "/w/$slug/inbox",
+  issues: "/w/$slug/issues",
+} as const;
+
 /**
  * The window's half of OS notifications.
  *
@@ -28,6 +35,16 @@ export function useNotificationRouting(): void {
           void navigate({
             to: "/w/$slug/agents/chat/$conversation",
             params: { slug: target.slug, conversation: target.conversation },
+          });
+        else if (target.kind === "card")
+          void navigate({
+            to: "/w/$slug/issues/$taskId",
+            params: { slug: target.slug, taskId: target.card },
+          });
+        else if (target.kind === "screen")
+          void navigate({
+            to: SCREENS[target.screen],
+            params: { slug: target.slug },
           });
         else
           void navigate({

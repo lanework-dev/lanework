@@ -42,18 +42,9 @@ import type { DesktopWorktreeApi } from "./worktree";
 export const attentionChannels = {
   /** Renderer → main: the run's report was opened, so it stops counting. */
   markReportSeen: "attention:mark-report-seen",
-  /** Renderer → main: the proposals now awaiting approval, replacing the last. */
-  setProposals: "attention:set-proposals",
+  /** Renderer → main: the proposals cancelled on their cards, all of them. */
+  setCancelledPlans: "attention:set-cancelled-plans",
 } as const;
-
-/** A proposal card waiting for the user's approval, in its lead's chat. */
-export interface AttentionProposal {
-  id: string;
-  project: string;
-  /** The lead's conversation, where the card is. */
-  conversation: string;
-  title: string;
-}
 
 export interface DesktopAttentionApi {
   /**
@@ -61,8 +52,12 @@ export interface DesktopAttentionApi {
    * Call it when the user opens the run.
    */
   markReportSeen: (project: string, runId: string) => Promise<void>;
-  /** Tell main which proposals await approval; an empty list clears them. */
-  setProposals: (proposals: AttentionProposal[]) => Promise<void>;
+  /**
+   * Tell main which proposals were cancelled on their cards, by id, replacing
+   * the last list: main finds the plans that wait, but a cancel is kept in
+   * this window's storage.
+   */
+  setCancelledPlans: (ids: string[]) => Promise<void>;
 }
 
 export const channels = {

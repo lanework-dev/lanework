@@ -4,13 +4,19 @@
 // and folded tool groups across lines, attachments, usage per turn, an open
 // turn.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import type { AssistantTurn, UserTurn } from "../../../shared/conversation";
 import { claudeProjectDir } from "../terminal/agent-sessions";
-import { readConversation, readSentImage } from "./transcript";
+import { claudePlanAtEnd, readConversation, readSentImage } from "./transcript";
 
 const home = mkdtempSync(join(tmpdir(), "lanework-fe62-"));
 const folder = "/Users/someone/project";
@@ -404,5 +410,85 @@ describe("readConversation", () => {
 
   test("refuses an id that is not a UUID", async () => {
     await assert.rejects(readConversation(home, folder, "../etc/passwd"));
+  });
+});
+
+describe("the plan at a conversation's end (FE-194)", () => {
+  /** What a conductor is sent, and the plan `id` it answers with. */
+  const asked = (id: string) =>
+    user(
+      `<lanework_conductor id="${id}" lead="planner" context="abc">\n<user_request>\nPlan it\n</user_request>\n</lanework_conductor>`,
+    );
+  const planned = (id: string, title: string) =>
+    assistant(
+      `m-${id}`,
+      [
+        {
+          type: "text",
+          text: `<lanework_proposal>${JSON.stringify({
+            title,
+            summary: "One step.",
+            tasks: [
+              {
+                id: "one",
+                title: "One",
+                prompt: "Do it",
+                agent: "claude",
+                model: null,
+                effort: null,
+                files: ["README.md"],
+                dependsOn: [],
+              },
+            ],
+          })}</lanework_proposal>`,
+        },
+      ],
+      usage(1, 1, 0),
+      "end_turn",
+    );
+  const read = () => claudePlanAtEnd(home, folder, ID, []);
+  const append = (rows: object[]) =>
+    appendFileSync(
+      join(
+        home,
+        ".claude",
+        "projects",
+        claudeProjectDir(folder),
+        `${ID}.jsonl`,
+      ),
+      `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+    );
+
+  test("is the latest one, read past 8 MB of older turns", async () => {
+    const old = Array.from({ length: 10 }, (_, index) =>
+      user(`${index} ${"x".repeat(1024 * 1024)}`),
+    );
+    write([asked("p0"), planned("p0", "Old"), ...old]);
+    // Too far back: nothing to say, which is not "no plan is ready".
+    assert.equal(await read(), undefined);
+    append([asked("p1"), planned("p1", "New")]);
+    assert.deepEqual(await read(), { id: "p1", title: "New" });
+  });
+
+  test("follows what is written after the chat's own read", async () => {
+    write([user("hi"), assistant("m-hi", [], usage(1, 1, 0), "end_turn")]);
+    await readConversation(home, folder, ID);
+    assert.equal(await read(), undefined);
+    append([asked("p2"), planned("p2", "Second")]);
+    assert.deepEqual(await read(), { id: "p2", title: "Second" });
+  });
+
+  test("is gone once its approval is in the chat, whichever app had it", async () => {
+    write([asked("p3"), planned("p3", "Third")]);
+    assert.deepEqual(await read(), { id: "p3", title: "Third" });
+    append([
+      user(
+        "<lanework_orchestration>\nThe user approved orchestration run p3. Its workers are already queued below; do not delegate them again.\n</lanework_orchestration>",
+      ),
+      assistant("m-run", [], usage(1, 1, 0), "end_turn"),
+    ]);
+    assert.equal(await read(), null);
+    append([asked("p4"), planned("p4", "Fourth")]);
+    assert.deepEqual(await read(), { id: "p4", title: "Fourth" });
   });
 });

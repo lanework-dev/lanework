@@ -303,8 +303,8 @@ const worktree: DesktopWorktreeApi = {
 const attention: DesktopAttentionApi = {
   markReportSeen: (project, runId) =>
     ipcRenderer.invoke(attentionChannels.markReportSeen, project, runId),
-  setProposals: (proposals) =>
-    ipcRenderer.invoke(attentionChannels.setProposals, proposals),
+  setCancelledPlans: (ids) =>
+    ipcRenderer.invoke(attentionChannels.setCancelledPlans, ids),
 };
 
 /** Settings → Notifications, and where a clicked one leads. */

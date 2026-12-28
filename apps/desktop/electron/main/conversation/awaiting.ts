@@ -30,14 +30,19 @@ interface Open {
  * conversation.
  *
  * @param now The clock, for `since`.
+ * @param changed Called when a request came or went (FE-194: the Dock and
+ *   the menu bar), never for an event that changed nothing.
  */
-export function createAwaitingLedger(now: () => number = Date.now) {
+export function createAwaitingLedger(
+  now: () => number = Date.now,
+  changed: () => void = () => {},
+) {
   const open = new Map<string, Open>();
   const keyOf = (project: string, conversation: string) =>
     `${project}\0${conversation}`;
 
   function clear(project: string, conversation: string): void {
-    open.delete(keyOf(project, conversation));
+    if (open.delete(keyOf(project, conversation))) changed();
   }
 
   return {
@@ -64,15 +69,17 @@ export function createAwaitingLedger(now: () => number = Date.now) {
       if (event.type === "state") {
         if (
           event.engine.state !== "running" &&
-          event.engine.state !== "starting"
+          event.engine.state !== "starting" &&
+          open.delete(key)
         )
-          open.delete(key);
+          changed();
         return null;
       }
       if (event.type === "permission-done") {
         const entry = open.get(key);
-        entry?.requests.delete(event.id);
-        if (entry && entry.requests.size === 0) open.delete(key);
+        if (!entry?.requests.delete(event.id)) return null;
+        if (entry.requests.size === 0) open.delete(key);
+        changed();
         return null;
       }
       if (event.type !== "permission") return null;
@@ -96,6 +103,7 @@ export function createAwaitingLedger(now: () => number = Date.now) {
         question: request.questions?.[0]?.question ?? null,
         at: now(),
       });
+      changed();
       return request;
     },
 

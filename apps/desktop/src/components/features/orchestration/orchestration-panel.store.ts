@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import type { ProposedTask } from "#/../shared/orchestration";
 import { readStored, writeStored } from "#/lib/stored";
+import { findDesktopSurface } from "#/server/desktop";
 
 export interface ProposalEdits {
   /** The tasks as the user edited them; absent: the lead's, untouched. */
@@ -46,6 +47,18 @@ function save(edits: Record<string, ProposalEdits>) {
   writeStored(KEY, JSON.stringify(edits));
 }
 
+/**
+ * Tell main which cards are cancelled (FE-194): it lists the plans waiting
+ * for approval in the menu bar, and only this window's storage knows of a
+ * cancel. The whole list each time, so nothing missed stays wrong.
+ */
+function tellCancelled(edits: Record<string, ProposalEdits>) {
+  if (typeof window === "undefined") return;
+  void findDesktopSurface("attention")
+    ?.setCancelledPlans(Object.keys(edits).filter((id) => edits[id]?.cancelled))
+    .catch(() => undefined);
+}
+
 interface EditsState {
   edits: Record<string, ProposalEdits>;
   patch: (id: string, patch: Partial<Omit<ProposalEdits, "at">>) => void;
@@ -73,8 +86,11 @@ export const useProposalEdits = create<EditsState>((set, get) => ({
     const next = Object.fromEntries(kept);
     save(next);
     set({ edits: next });
+    if (patch.cancelled !== undefined) tellCancelled(next);
   },
 }));
+
+tellCancelled(useProposalEdits.getState().edits);
 
 /**
  * The run a proposal's approval started, by id; undefined while none did.

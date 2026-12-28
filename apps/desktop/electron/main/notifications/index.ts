@@ -94,10 +94,18 @@ export function windowLocation(): string | null {
 /** The path a target opens, as the renderer's router spells it. */
 function targetPath(target: NotificationTarget): string {
   const slug = encodeURIComponent(target.slug);
-  // A run opens its lead's chat, where the run panel lives (FE-136/D6).
-  return target.kind === "pull"
-    ? `/w/${slug}/inbox/pulls/${target.number}`
-    : `/w/${slug}/agents/chat/${encodeURIComponent(target.conversation)}`;
+  switch (target.kind) {
+    case "pull":
+      return `/w/${slug}/inbox/pulls/${target.number}`;
+    case "card":
+      return `/w/${slug}/issues/${encodeURIComponent(target.card)}`;
+    case "screen":
+      return `/w/${slug}/${target.screen}`;
+    // A run opens its lead's chat, where the run panel lives (FE-136/D6).
+    case "session":
+    case "run":
+      return `/w/${slug}/agents/chat/${encodeURIComponent(target.conversation)}`;
+  }
 }
 
 /** Delivered notifications, kept alive so their click listeners survive GC. */

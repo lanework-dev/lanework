@@ -3,27 +3,28 @@ import { APP_DISPLAY_NAME } from "../channel";
 import { onQuit } from "../quit";
 import { menuBarIcon } from "./icon";
 
-/** One thing that needs the person, listed above Open (FE-136/D6). */
-export interface MenuBarItem {
-  label: string;
-  open: () => void;
+/**
+ * One kind of thing that needs the person, listed above Open (FE-136/D6): a
+ * header, then its rows (FE-194).
+ */
+export interface MenuBarSection {
+  header: string;
+  rows: { label: string; open: () => void }[];
 }
 
 let tray: Tray | null = null;
 let openWindow: () => void = () => {};
-let items: MenuBarItem[] = [];
+let sections: MenuBarSection[] = [];
 /** The mobile gateway's row, or null while it is off (BE-42). */
 let mobileRow: string | null = null;
 
 function buildMenu(): Menu {
   return Menu.buildFromTemplate([
-    ...(items.length
-      ? [
-          { label: "Needs you", enabled: false },
-          ...items.map((item) => ({ label: item.label, click: item.open })),
-          { type: "separator" as const },
-        ]
-      : []),
+    ...sections.flatMap((section) => [
+      { label: section.header, enabled: false },
+      ...section.rows.map((row) => ({ label: row.label, click: row.open })),
+      { type: "separator" as const },
+    ]),
     { label: "Open Lanework", click: openWindow },
     ...(mobileRow ? [{ label: mobileRow, enabled: false }] : []),
     { type: "separator" },
@@ -43,8 +44,8 @@ export function setMobileRow(label: string | null): void {
 }
 
 /** Replace the list of what needs the person. */
-export function setAttentionItems(next: MenuBarItem[]): void {
-  items = next;
+export function setAttentionSections(next: MenuBarSection[]): void {
+  sections = next;
   tray?.setContextMenu(buildMenu());
 }
 
@@ -57,7 +58,8 @@ export function setAttentionItems(next: MenuBarItem[]): void {
  *
  * NOTE: It used to list what ran in every project, polled every 5s. That
  * read every Claude transcript of every project for its background tasks,
- * which kept main at a full core.
+ * which kept main at a full core. What it lists now is told to it, on a
+ * change (`notifications/attention.ts`).
  */
 export function installMenuBar(showWindow: () => void): void {
   if (process.platform !== "darwin") return;

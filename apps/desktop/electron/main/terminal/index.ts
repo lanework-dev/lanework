@@ -2350,7 +2350,8 @@ export function registerTerminal(devUrl?: string): void {
       if (args.length !== 3)
         throw new Error("A project and a conversation are required");
       const { project, key: mark } = markable(args);
-      releaseConductor(sessionStore(), mark);
+      // Told, for the plan it may have left waiting (FE-194).
+      if (releaseConductor(sessionStore(), mark)) touchRail(project);
       return agentSessionsOf(project);
     },
   );

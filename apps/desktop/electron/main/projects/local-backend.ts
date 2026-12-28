@@ -17,6 +17,7 @@ import {
   type BoardCardPatch,
   type BoardChanges,
   type BoardChecklistDraft,
+  type BoardColumn,
   type BoardGroupPage,
   type BoardPlacement,
   type BoardQuery,
@@ -387,6 +388,26 @@ export class LocalBoard {
       groups,
       head: this.store.dataVersion(),
     };
+  }
+
+  /**
+   * The board's lanes, and every card in a review or an active one with its
+   * checklist: what the menu bar's list is made from (FE-194).
+   */
+  waiting(): { columns: BoardColumn[]; cards: BoardCard[] } {
+    const { columns } = this.#config();
+    const cards = columns.flatMap((column) => {
+      if (column.role !== "review" && column.role !== "active") return [];
+      const listed = this.store.listWorkItems(this.project.id, {
+        column: column.key,
+      });
+      // A review card waits whatever its boxes say; only an active one's
+      // decisions are read.
+      return column.role === "review"
+        ? listed.map(cardOf)
+        : listed.map((card) => this.card(card.id));
+    });
+    return { columns, cards };
   }
 
   stats(query: BoardQuery): { stats: BoardStats; total: number } {

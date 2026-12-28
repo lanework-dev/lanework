@@ -127,7 +127,8 @@ import {
 } from "../../../shared/orchestration";
 import {
   deriveProposals,
-  latestReadyProposal,
+  latestPlan,
+  type ReadyPlan,
   readConductorEnvelope,
   readEnvelope,
 } from "../../../shared/orchestration-proposals";
@@ -138,6 +139,7 @@ import {
   isCardRef,
   SESSION_AGENTS,
   type SessionLauncher,
+  terminalChannels,
 } from "../../../shared/terminal";
 import { controlCliPath } from "../../control/install";
 import { sessionKey } from "../../session-store";
@@ -179,7 +181,14 @@ import { fileCommits } from "../git/file-history";
 import { setAntigravityModelSource } from "../harness/antigravity-ipc";
 import { assertHarnessEnabled, isHarnessEnabled } from "../harness/enabled";
 import { belowMinimumNow } from "../harness/minimums";
-import { broadcast, handle, hearInMain, sendTo, windowContents } from "../ipc";
+import {
+  broadcast,
+  handle,
+  hearInMain,
+  onBroadcast,
+  sendTo,
+  windowContents,
+} from "../ipc";
 import { openLink } from "../links/open";
 import { latestPerWindow } from "../lwk-search";
 import { setLwkMode } from "../lwk-serve";
@@ -190,6 +199,11 @@ import {
   suggestRule,
 } from "../memory/rules";
 import { notify } from "../notifications";
+import {
+  setWaitingChats,
+  type WaitingChat,
+  waitingPlans,
+} from "../notifications/attention";
 import {
   controlEndpoint,
   isWorkerConversation,
@@ -205,6 +219,7 @@ import {
 } from "../orchestration/engine-tap";
 import {
   createConductor,
+  isTeamLeadKept,
   leadsMain,
   onTeamLeadsChanged,
   teamLeadOf,
@@ -272,6 +287,7 @@ import { claudeJsonFor, isClaudeTrusted } from "./claude-trust";
 import { createCodexModels } from "./codex-models";
 import {
   codexFacts,
+  codexPlanAtEnd,
   codexRolloutPath,
   latestCodexProposal,
   readCodexConversation,
@@ -356,6 +372,7 @@ import {
 import { contentOf, isMessageId, sendRequest } from "./outgoing";
 import { reportOf } from "./peer-report";
 import { createPhoneTurns, isEnvelope } from "./phone-turn";
+import { followPlans } from "./plans";
 import {
   appCompactWindow,
   idleLimitMs,
@@ -375,6 +392,7 @@ import {
 import { indexTurns, readThread, type ThreadSession } from "./thread-read";
 import {
   claudeFacts,
+  claudePlanAtEnd,
   latestClaudeProposal,
   readConversation,
   readSentImage,
@@ -2165,7 +2183,7 @@ export function registerConversation(
   ]);
   // FE-97: what every engine waits on the person for, followed from the
   // same events the page gets.
-  const awaiting = createAwaitingLedger();
+  const awaiting = createAwaitingLedger(Date.now, () => tellWaiting());
   /**
    * The conductor each conversation was seen running for, by project and
    * id. A Reset lets a conversation go from its conductor, not its engine:
@@ -2603,7 +2621,58 @@ export function registerConversation(
         void notifyAsked(entry.project, entry.conversation, request);
     }
   };
-  onTeamLeadsChanged((project) => notifyHandedBack(project));
+  onTeamLeadsChanged((project) => {
+    notifyHandedBack(project);
+    // Its sessions are the user's now, and its own chat's name is the lead's.
+    tellWaiting();
+  });
+  let waitingTold = 0;
+  let untitled = false;
+  /**
+   * Tell the Dock and the menu bar which chats wait on the user (FE-194),
+   * from the ledger. A session its conductor manages waits on that conductor,
+   * and a run's worker is its run's to count.
+   */
+  const readWaiting = async (): Promise<void> => {
+    const mine = ++waitingTold;
+    let unnamed = false;
+    const chats: WaitingChat[] = [];
+    for (const entry of awaiting.list()) {
+      const { project, conversation } = entry;
+      if (isWorkerConversation(project, conversation)) continue;
+      if (await managerOfConversation(conversation)) continue;
+      const title = await chatName(project, conversation).catch(() => null);
+      unnamed ||= title === null;
+      chats.push({
+        project,
+        conversation,
+        title: title ?? AGENT_LABELS[entry.agent],
+        asking: (entry.requests[0]?.question ?? null) !== null,
+      });
+    }
+    // A newer change overtook this one while it looked things up.
+    if (mine !== waitingTold) return;
+    untitled = unnamed;
+    setWaitingChats(chats);
+  };
+  // NOTE: The session store refuses a read once the app quits, and the
+  // engines' last events come after that.
+  const tellWaiting = () => void readWaiting().catch(() => undefined);
+  // A chat that asked before the rail listed it goes by its title once it has
+  // one.
+  onBroadcast((channel) => {
+    if (untitled && channel === terminalChannels.railChanged) tellWaiting();
+  });
+  /** What a chat is called: its conductor's name, else its own title. */
+  const chatName = async (
+    project: string,
+    conversation: string,
+    conductor = true,
+  ): Promise<string | null> => {
+    const id = conductor ? await conductorNow(project, conversation) : null;
+    const lead = id ? await teamLeadOf(project, id).catch(() => null) : null;
+    return lead?.name ?? sessionTitleOf(handoffs.now.headOf(conversation));
+  };
   // Usage limits: a turn refused for one stops every running turn of that
   // agent, and an opted-in conversation continues once it resets.
   /**
@@ -2837,6 +2906,7 @@ export function registerConversation(
     // hears from `setSessionUserAccess`, the desktop notification here.
     accessChanged: (project, session, userAccess) => {
       if (userAccess) notifyHandedBack(project, session);
+      tellWaiting();
     },
     // NOTE: The page's own gate (`assertUserMayAct`), so a request is the
     // user's or the conductor's to answer, never both or neither.
@@ -2948,6 +3018,59 @@ export function registerConversation(
     )
       agentTurnEnded(handoffs.now.headOf(event.conversation));
   });
+  // FE-194: the plans waiting for approval, for the menu bar and the Dock.
+  const plans = followPlans({
+    plans: waitingPlans,
+    headOf: (id) => handoffs.now.headOf(id),
+    conductorOf: async (project, head) => {
+      for (const agent of SESSION_AGENTS) {
+        const own = await conductorOfConversation(project, agent, head);
+        if (own) return own;
+      }
+      return null;
+    },
+    kept: isTeamLeadKept,
+    leads: async (project) => (await leadsMain.list(project)).leads,
+    read: async (project, conversation, leads) => {
+      const folder = await runFolderOf(project, conversation);
+      switch (await agentOf(folder, conversation)) {
+        case "claude":
+          return claudePlanAtEnd(agentHome(), folder, conversation, leads);
+        case "codex":
+          return codexPlanAtEnd(agentHome(), folder, conversation, leads);
+        case "opencode":
+          return latestPlan(
+            (
+              await readOpenCodeConversation(
+                opencodeData(),
+                folder,
+                conversation,
+              )
+            ).turns,
+            leads,
+          );
+        case "antigravity":
+          return latestPlan(
+            (await readAntigravityConversation(folder, conversation)).turns,
+            leads,
+          );
+        default:
+          return undefined;
+      }
+    },
+  });
+  onConversationEvent(plans.onEvent);
+  const recheckPlans = (project: string | null, deleted: boolean) =>
+    void plans.recheck(project, deleted).catch(() => undefined);
+  onTeamLeadsChanged((project) => recheckPlans(project, true));
+  onBroadcast((channel, payload) => {
+    if (channel === terminalChannels.railChanged)
+      recheckPlans(typeof payload === "string" ? payload : null, false);
+  });
+  void handoffs
+    .ready()
+    .then(() => recheckPlans(null, true))
+    .catch(() => undefined);
   onAgentsAllowed(() => void engines.restartAll());
   setChainSteps((project, id) => conductors.isChainStep(project, id));
   setRailEngines(engines.doing);
@@ -5575,50 +5698,59 @@ export function registerConversation(
       if (args.length !== 2 && args.length !== 3)
         throw new Error("A project and a conversation are required");
       const { project, conversation } = conversationOf(args);
-      const leads = proposalLeads(args[2]);
-      // NOTE: A thread's proposals may be planned in one session and run in
-      // the next: read stitched (no per-transcript fold for it).
-      if ((await threadOf(project, conversation)).chain.length)
-        return latestReadyProposal(
-          (await readWhole(project, conversation)).turns,
-          leads,
-        );
-      const folder =
-        workerFolderOf(project, conversation) ??
-        routineFolderOf(conversation) ??
-        (await folderOf(project));
-      const agent = await agentOf(folder, conversation);
-      const pending = engines.pending(project, conversation);
-      // BE-57: no transcript yet (a new chat, a reserved conductor): no
-      // proposal waits, rather than the fold's "no transcript" error.
-      if (!agent)
-        return pending ? latestReadyProposal(pending.turns, leads) : null;
-      switch (agent) {
-        case "opencode": {
-          const read = await readOpenCodeConversation(
-            opencodeData(),
-            folder,
-            conversation,
-          );
-          return latestReadyProposal(
-            pending?.working ? withLive(read.turns, pending.turns) : read.turns,
-            leads,
-          );
-        }
-        case "antigravity": {
-          const read = await readAntigravityConversation(folder, conversation);
-          return latestReadyProposal(
-            pending?.working ? withLive(read.turns, pending.turns) : read.turns,
-            leads,
-          );
-        }
-        case "codex":
-          return latestCodexProposal(agentHome(), folder, conversation, leads);
-        default:
-          return latestClaudeProposal(agentHome(), folder, conversation, leads);
-      }
+      const plan = await waitingPlanOf(
+        project,
+        conversation,
+        proposalLeads(args[2]),
+      );
+      // The menu bar takes the same answer (FE-194), after the page.
+      void plans.answered(project, conversation, plan).catch(() => undefined);
+      return plan?.id ?? null;
     },
   );
+  const waitingPlanOf = async (
+    project: string,
+    conversation: string,
+    leads: readonly TeamLead[],
+  ): Promise<ReadyPlan | null | undefined> => {
+    // NOTE: A thread's proposals may be planned in one session and run in
+    // the next: read stitched (no per-transcript fold for it).
+    if ((await threadOf(project, conversation)).chain.length)
+      return latestPlan((await readWhole(project, conversation)).turns, leads);
+    const folder =
+      workerFolderOf(project, conversation) ??
+      routineFolderOf(conversation) ??
+      (await folderOf(project));
+    const agent = await agentOf(folder, conversation);
+    const pending = engines.pending(project, conversation);
+    // BE-57: no transcript yet (a new chat, a reserved conductor): no
+    // proposal waits, rather than the fold's "no transcript" error.
+    if (!agent) return pending ? latestPlan(pending.turns, leads) : undefined;
+    switch (agent) {
+      case "opencode": {
+        const read = await readOpenCodeConversation(
+          opencodeData(),
+          folder,
+          conversation,
+        );
+        return latestPlan(
+          pending?.working ? withLive(read.turns, pending.turns) : read.turns,
+          leads,
+        );
+      }
+      case "antigravity": {
+        const read = await readAntigravityConversation(folder, conversation);
+        return latestPlan(
+          pending?.working ? withLive(read.turns, pending.turns) : read.turns,
+          leads,
+        );
+      }
+      case "codex":
+        return latestCodexProposal(agentHome(), folder, conversation, leads);
+      default:
+        return latestClaudeProposal(agentHome(), folder, conversation, leads);
+    }
+  };
 
   handle(
     conversationChannels.start,
@@ -6655,11 +6787,7 @@ export function registerConversation(
       awaiting.list().filter((entry) => !managedNow(entry.conversation)),
     headOf: handoffs.now.headOf,
     isWorker: isWorkerConversation,
-    titleOf: async (project, conversation, conductor) => {
-      const id = conductor ? await conductorNow(project, conversation) : null;
-      const lead = id ? await teamLeadOf(project, id).catch(() => null) : null;
-      return lead?.name ?? sessionTitleOf(handoffs.now.headOf(conversation));
-    },
+    titleOf: chatName,
     backgroundSeen: (agent, conversation) =>
       (sessionStore().getSession(sessionKey(agent, conversation))?.background
         .running ?? 0) > 0,

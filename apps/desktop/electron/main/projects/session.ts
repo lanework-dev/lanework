@@ -290,6 +290,25 @@ export async function knownProject(
 }
 
 /**
+ * Whether this window may read boards at all: a credential on disk, or local
+ * mode. From the two files alone, so it asks the service nothing.
+ */
+export async function mayReadBoards(): Promise<boolean> {
+  return Boolean(await readRecord()) || (await readLocalMode());
+}
+
+/**
+ * The projects this process already knows: the list the last `load` read,
+ * and the local boards. Asks the service nothing; empty when signed out.
+ */
+export async function projectsInHand(): Promise<Project[]> {
+  if (!(await mayReadBoards())) return [];
+  const record = await readRecord();
+  const cloud = record ? (cachedList(record) ?? []) : [];
+  return [...cloud, ...(await localList())];
+}
+
+/**
  * The account's projects, for native surfaces.
  *
  * Never reuses another account's list.

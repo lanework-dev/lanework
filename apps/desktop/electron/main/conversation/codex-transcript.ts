@@ -25,6 +25,7 @@ import {
   type UserTurn,
 } from "../../../shared/conversation";
 import type { TeamLead } from "../../../shared/orchestration";
+import type { ReadyPlan } from "../../../shared/orchestration-proposals";
 import { type AgentCard, isAgentSessionId } from "../../../shared/terminal";
 import {
   codexRole,
@@ -44,6 +45,7 @@ import {
   inputText,
   type LineSpan,
   latestFoldedProposal,
+  planAtEnd,
   type RowFold,
   readFolded,
 } from "./transcript";
@@ -636,8 +638,8 @@ export async function readCodexConversation(
 }
 
 /**
- * The id of Codex conversation `id`'s latest proposal when it waits on the
- * user, or null: {@link latestClaudeProposal}, for a rollout.
+ * Codex conversation `id`'s latest proposal when it waits on the user:
+ * `latestClaudeProposal`, for a rollout.
  *
  * @throws When the conversation has no transcript.
  */
@@ -647,7 +649,7 @@ export async function latestCodexProposal(
   id: string,
   leads: readonly TeamLead[],
   max = CONVERSATION_READ_MAX,
-): Promise<string | null> {
+): Promise<ReadyPlan | null | undefined> {
   return latestFoldedProposal(
     await rolloutOf(home, folder, id),
     folder,
@@ -655,6 +657,16 @@ export async function latestCodexProposal(
     max,
     codex,
   );
+}
+
+/** `planAtEnd` of Codex conversation `id`. */
+export async function codexPlanAtEnd(
+  home: string,
+  folder: string,
+  id: string,
+  leads: readonly TeamLead[],
+): Promise<ReadyPlan | null | undefined> {
+  return planAtEnd(await rolloutOf(home, folder, id), folder, leads, codex);
 }
 
 /**
