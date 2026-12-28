@@ -2041,7 +2041,11 @@ export const SESSION_HELP: Record<SessionAction, string> = {
   "browser.look": `  browser.look {"picture":false,"waitFor":"Saved","gone":false}
             The outline of your page now. "waitFor" waits up to 15 s for
             that text to show, or with "gone":true to go. "picture" also
-            answers a screenshot, never of a page with a filled password.`,
+            answers a screenshot, never of a page with a filled password,
+            and "refs":true draws the refs on it. "ref":"e40" reads only
+            that control, or that part of a page too long to list whole.
+            "errors":true lists what the page's console and requests
+            reported since you last asked.`,
   "browser.act": `  browser.act {"do":"press|type|key|choose|scroll","ref":"e12","text":"..."}
             One act on your page, and what it changed: press; type (replaces
             the field's text, never a password's); key (Enter, Escape,

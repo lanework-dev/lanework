@@ -27,6 +27,10 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AssistantAskPlan } from "../../../shared/assistant";
 import {
+  BROWSER_ONE_STEP,
+  BROWSER_TOOLS_ENV,
+} from "../../../shared/browser-agent";
+import {
   CREATE_CONDUCTOR_HINT,
   SESSIONS_ENV,
 } from "../../../shared/conductor-sessions";
@@ -633,6 +637,8 @@ export class CodexEngine implements ConversationEngine {
       ...(own ? { conductor: own } : {}),
     };
     const env = agentEnv(cli.env, target);
+    // Its card does not list a call's steps (`cardListsSteps`).
+    if (env[BROWSER_TOOLS_ENV]) env[BROWSER_TOOLS_ENV] = BROWSER_ONE_STEP;
     // FE-155: the conductor tools only on a conductor's process.
     const asConductor = conductor && Boolean(env[SESSIONS_ENV.token]);
     // FE-172: a routine run's process lists its schedule_* tools.

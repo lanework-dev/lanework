@@ -28,6 +28,7 @@ import {
 } from "../../../shared/mobile-settings";
 import { settingSlot } from "../app-db/settings";
 import { encryptionAvailable } from "../auth/store";
+import { toldControl } from "../browser/agent";
 import { remoteBridge } from "../conversation";
 import { handle, sendTo, windowContents } from "../ipc";
 import { setMobileRow } from "../menu-bar";
@@ -210,6 +211,7 @@ const rpc = createRpc({
   bridge: remoteBridge,
   device: getDevice,
   projects: async () => gatewayProjectsOf(await menuBarProjects()),
+  pageControl: toldControl,
   board: {
     view: boardForPhone,
     card: boardCardForPhone,

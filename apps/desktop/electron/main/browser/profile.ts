@@ -66,6 +66,23 @@ export function onPageRequest(
   mayLoad = ask;
 }
 
+/** A request of a page that failed (BE-81): nothing of its headers or body. */
+export type FailedRequest = Pick<
+  Electron.OnCompletedListenerDetails,
+  "method" | "url" | "resourceType" | "frame"
+> & {
+  /** The status, or the network's error. */
+  outcome: string;
+};
+
+let requestFailed: (contents: number, request: FailedRequest) => void =
+  () => {};
+
+/** Hear of each request of a page that failed, whoever has the page. */
+export function onRequestFailed(listener: typeof requestFailed): void {
+  requestFailed = listener;
+}
+
 /** The profile's session, guarded before its first page. */
 export function browserProfile(): Session {
   if (profile) return profile;
@@ -94,6 +111,21 @@ export function browserProfile(): Session {
       );
     },
   );
+  const failed = (
+    details: Omit<FailedRequest, "outcome"> & { webContentsId?: number },
+    outcome: string,
+  ) => {
+    const { webContentsId: id, method, url, resourceType, frame } = details;
+    if (id !== undefined)
+      requestFailed(id, { method, url, resourceType, frame, outcome });
+  };
+  ses.webRequest.onCompleted((details) => {
+    if (details.statusCode >= 400) failed(details, String(details.statusCode));
+  });
+  // One that was called off did not fail.
+  ses.webRequest.onErrorOccurred((details) => {
+    if (details.error !== "net::ERR_ABORTED") failed(details, details.error);
+  });
   // A project's own pages (FE-290), in this session and in no other: elsewhere
   // the scheme has no handler. Each request is asked who makes it, whatever
   // its kind; `onBeforeRequest` has one listener, and that one is taken.

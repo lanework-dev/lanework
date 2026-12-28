@@ -293,6 +293,12 @@ export function parseArgs(args: readonly string[]): Parsed {
     if (!input || typeof input !== "object" || Array.isArray(input))
       throw new UsageError("Input must be a JSON object");
   }
+  // A permission card for a shell command shows the command: steps from a file
+  // would be acts nobody read (BE-81).
+  if (action === "browser.act" && Object.hasOwn(input as object, "steps"))
+    throw new UsageError(
+      "Several steps cannot go through this command: its permission card does not list them. Use the browser_act tool, or act one at a time: do, with its ref and text.",
+    );
   try {
     if (isSessionAction(action)) parseSessionInput(action, input);
     else parseControlInput(action, input);

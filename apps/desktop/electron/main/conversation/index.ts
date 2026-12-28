@@ -22,6 +22,7 @@ import {
   isAssistantLead,
   reportsToAssistant,
 } from "../../../shared/assistant";
+import { cardListsSteps } from "../../../shared/browser-agent";
 import {
   type ChainInfo,
   chainChannels,
@@ -181,6 +182,8 @@ import {
 import { routineToolCall } from "../assistant/routine-tools";
 import { assistantPolicyOf } from "../autonomy/service";
 import {
+  actAnswered,
+  actAsked,
   agentsAllowed,
   agentTurnEnded,
   browserCall,
@@ -2828,6 +2831,8 @@ export function registerConversation(
   onConversationEvent(activity.onEvent);
   const engines = createEngines({
     cli: claudeCli,
+    allowed: (conversation, id) =>
+      actAnswered(handoffs.now.headOf(conversation), id, true),
     activity,
     noteUsage: (_project, conversation, reply) => {
       const usage = readContextUsage(reply);
@@ -3098,6 +3103,7 @@ export function registerConversation(
             title: sessionTitleOf(head) ?? "",
             // The one that calls: its engine runs while it does.
             agent: engines.agentOf(project, conversation) ?? "claude",
+            listsSteps: cardListsSteps(engines.agentOf(project, conversation)),
           },
           action,
           input,
@@ -3129,12 +3135,16 @@ export function registerConversation(
   // BE-77: a page is a turn's to use. What waits on one ends with it, however
   // it ended; and a moved switch counts from each process's next start.
   onConversationEvent((event) => {
+    const head = handoffs.now.headOf(event.conversation);
+    // BE-81: an act is for the page its card came up for.
+    if (event.type === "permission") actAsked(head, event.request);
+    if (event.type === "permission-done") actAnswered(head, event.id, false);
     if (
       event.type === "state" &&
       event.engine.state !== "running" &&
       event.engine.state !== "starting"
     )
-      agentTurnEnded(handoffs.now.headOf(event.conversation));
+      agentTurnEnded(head);
   });
   // FE-194: the plans waiting for approval, for the menu bar and the Dock.
   const plans = followPlans({

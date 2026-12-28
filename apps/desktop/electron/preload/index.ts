@@ -1719,8 +1719,8 @@ const browser: DesktopBrowserApi = {
   watch: (tab, still) => ipcRenderer.invoke(browserChannels.watch, tab, still),
   control: (tab, taken) =>
     ipcRenderer.invoke(browserChannels.control, tab, taken),
-  refName: (conversation, ref) =>
-    ipcRenderer.invoke(browserChannels.refName, conversation, ref),
+  refName: (conversation, ref, card) =>
+    ipcRenderer.invoke(browserChannels.refName, conversation, ref, card),
   agentsAllowed: () => ipcRenderer.invoke(browserChannels.agentsAllowed),
   allowAgents: (on) => ipcRenderer.invoke(browserChannels.allowAgents, on),
   onPage: (listener) =>

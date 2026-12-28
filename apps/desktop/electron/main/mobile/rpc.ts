@@ -110,6 +110,7 @@ import {
   type SessionsUnsubscribeParams,
 } from "@lanework/contracts";
 import type { WebSocket } from "ws";
+import type { ToldControl } from "../../../shared/browser-control";
 import type {
   RemoteAnswer,
   RemoteConversationBridge,
@@ -281,6 +282,12 @@ export interface RpcDeps {
    * wire name them, `key` as the chat and the rail do (`gatewayProjectsOf`).
    */
   projects: () => Promise<{ id: string; name: string; key: string }[]>;
+  /** What the control `ref` is on the card `card`, or null (`toldControl`). */
+  pageControl?: (
+    conversation: string,
+    ref: string,
+    card: string,
+  ) => ToldControl | null;
   /**
    * The board, read only. `view` reads the lanes and the cards of `lane` (or
    * the first of each lane) of the project filed under `key`; `card` reads
@@ -988,7 +995,13 @@ export function createRpc(deps: RpcDeps): Rpc {
         // No preview: the card shows its command alone.
       }
     }
-    return cardViewOf(project, card, adds);
+    return cardViewOf(
+      project,
+      card,
+      adds,
+      (ref) =>
+        deps.pageControl?.(card.conversation, ref, card.request.id) ?? null,
+    );
   }
 
   /**

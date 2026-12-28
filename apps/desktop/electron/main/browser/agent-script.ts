@@ -6,15 +6,30 @@
 // element, what covers it, whether it holds a password) still holds when it
 // reads or acts. A frame is never entered, whatever its origin.
 
-/** A request, with the origin main checked before it sent it. */
+import type { PageControl } from "../../../shared/browser-control";
+
+/**
+ * A request, with the origin main checked before it sent it. A `look` with a
+ * `ref` reads only that control or part of the page (BE-81).
+ */
 export type PageRequest = {
   origin: string;
   /** The number the next ref takes in a document that has none yet. */
   first: number;
+  /** Only while the page is at this `PageLook.address`: "moved" otherwise. */
+  address?: string;
+  /** Only while the control `ref` is still called this (`LookControl.called`). */
+  called?: string;
+  /** Only while a person still sees these words on it (`PageControl.seen`). */
+  seen?: string;
+  /** Only while these are still around it (`LookControl.row`). */
+  row?: string;
 } & (
-  | { op: "look" }
+  | { op: "look"; ref?: string }
   | { op: "has"; text: string }
-  | { op: "clean"; text: string }
+  | { op: "clean"; texts: string[]; max: number }
+  // Where the controls `refs` are drawn, for the numbers on a picture.
+  | { op: "boxes"; refs: string[] }
   | { op: "hidden-frames" }
   | { op: "quiet"; ms: number; max: number }
   | { op: "press" | "scroll-to"; ref: string }
@@ -33,20 +48,58 @@ export interface PagePoint {
   height: number;
 }
 
+/** A control on screen: its corner and size, as shares of the page's size. */
+export interface PageBox {
+  ref: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A control of a look, for main: the agent is told of the outline alone. */
+export interface LookControl extends PageControl {
+  /** Its role and name in the outline. */
+  called: string;
+  /**
+   * What a person reads around it, up to the next one the outline calls the
+   * same: a list's row. "" when nothing is there, or it is the only one.
+   */
+  row: string;
+}
+
 /** What a look answers. Every text is cleaned and capped. */
 export interface PageLook {
   title: string;
   /** The path, without a query's values. */
   path: string;
+  /** The whole address, for main alone: a query's values may be secret. */
+  address: string;
+  /** The document that answered, by its loader; main fills it in. */
+  document: string;
   lines: string[];
-  /** Lines left out: only what is on screen is listed then. */
+  /** The ref of each line that is a control's, "" of another. */
+  refs: string[];
+  /** Every control of the page in its order, whatever `lines` has of them. */
+  controls: LookControl[];
+  /** Whether they are all there; only those of `refs` otherwise. */
+  counted: boolean;
+  /** Lines left out: of a whole page, only what is on screen is listed then. */
   more: number;
+  /** The parts to ask for by ref when lines were left out, a line each. */
+  parts: string[];
+  /** The page is too large to be read to its end, by parts either. */
+  endless: boolean;
+  /** What a dev server's own error overlay says. */
+  overlay: string;
   /** The first number no ref has taken. */
   next: number;
   /** Filled password fields, and one more when the page repeats a password. */
   secrets: number;
   /** How far the page is scrolled, in %; null when all of it shows. */
   scrolled: number | null;
+  /** A browser draws it on its dark canvas, not on the white one. */
+  dark: boolean;
 }
 
 export type PageAnswer =
@@ -61,6 +114,9 @@ export type PageAnswer =
       note?: string;
       /** The page's own words that go with `note` or `error`. */
       said?: string;
+      /** What `clean` was given, cleaned. */
+      texts?: string[];
+      boxes?: PageBox[];
     }
   | { ok: false; error: string; said?: string };
 
@@ -75,17 +131,42 @@ export function agentPage(
     secret: WeakSet<Element>;
     /** What such fields held: a page can still repeat it once they are empty. */
     held: Set<string>;
+    /** The parts a long page was cut in (BE-81): where one starts and ends. */
+    parts: Map<string, { from: Anchor; to: Anchor | null }>;
+    partIds: WeakMap<Element, Map<number, string>>;
+    /** What stood around a control when there were others called the same. */
+    rows: WeakMap<Element, WeakRef<Element>>;
   }
   type Field = HTMLInputElement | HTMLTextAreaElement;
+  /** A line of the outline: the `nth` that `el` has. */
+  interface Anchor {
+    el: WeakRef<Element>;
+    nth: number;
+  }
+  interface Found {
+    line: string;
+    el: Element;
+    ref?: string;
+  }
 
   const LINES_MAX = 150;
   const CHARS_MAX = 7_000;
+  const PARTS_MAX = 20;
   const NAME_MAX = 100;
   const TEXT_MAX = 240;
   const VISITS_MAX = 20_000;
+  const CONTROLS_MAX = 2_000;
 
   if (location.origin !== request.origin)
     return { ok: false, error: "elsewhere" };
+  // A hash that is no route only scrolls.
+  const address =
+    location.origin +
+    location.pathname +
+    location.search +
+    (/^#!?\//.test(location.hash) ? location.hash : "");
+  if (request.address !== undefined && request.address !== address)
+    return { ok: false, error: "moved" };
 
   const isField = (el: Element | null): el is Field =>
     el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
@@ -100,6 +181,9 @@ export function agentPage(
       next: request.first,
       secret: new WeakSet(),
       held: new Set(),
+      parts: new Map(),
+      partIds: new WeakMap(),
+      rows: new WeakMap(),
     };
     world.__agent = made;
     // "Show password" turns the field into a plain one.
@@ -309,11 +393,227 @@ export function agentPage(
     (el as HTMLButtonElement).disabled === true ||
     attr(el, "aria-disabled") === "true" ||
     el.closest("fieldset:disabled") !== null;
-  const describe = (el: Element, role: string): string => {
-    const parts = [role];
+  const calledOf = (el: Element, role = roleOf(el)): string => {
     const name = nameOf(el);
-    if (name) parts.push(`"${name}"`);
-    parts.push(`[${refOf(el)}]`);
+    return [role ?? "no control", ...(name ? [`"${name}"`] : [])].join(" ");
+  };
+
+  // ── What the user is told of a control (BE-81) ──
+  //
+  // An outline has the name the page gives a control, which may say one thing
+  // while the control shows another. The user reads what is on the screen.
+
+  const VALUED = /^(?:textbox|searchbox|combobox|slider|spinbutton)$/;
+  const isEditable = (el: Element) =>
+    el instanceof HTMLElement && el.isContentEditable;
+  /** Whether its own text is what it holds, and so never its name. */
+  const holdsValue = (el: Element) =>
+    isField(el)
+      ? !/^(?:button|submit|reset|image|checkbox|radio)$/.test(el.type)
+      : el instanceof HTMLSelectElement ||
+        isEditable(el) ||
+        VALUED.test(roleOf(el) ?? "");
+  /** Words for a screen reader alone, or drawn too small or clear to read. */
+  const isUnseen = (el: Element) => {
+    if (!isShown(el)) return true;
+    const style = getComputedStyle(el);
+    if (style.opacity === "0" || Number.parseFloat(style.fontSize) < 2)
+      return true;
+    const box = el.getBoundingClientRect();
+    return (
+      style.overflow !== "visible" &&
+      style.display !== "contents" &&
+      (box.width <= 1 || box.height <= 1)
+    );
+  };
+  /**
+   * The words of `root`, without what a field in it holds: only those drawn
+   * within it, or with `all` those for a screen reader too.
+   */
+  const wordsIn = (root: Element, all = false): string => {
+    const frame = root.getBoundingClientRect();
+    const framed = frame.width > 0 && frame.height > 0;
+    // A label may be hidden and name its control all the same.
+    const isLeftOut = all
+      ? isShown(root)
+        ? (node: Element) => !isShown(node)
+        : () => false
+      : isUnseen;
+    const range = document.createRange();
+    let text = "";
+    let chars = 0;
+    let visits = 0;
+    const walk = (node: Node): void => {
+      if (chars > 200 || visits > 1_000) return;
+      // Whatever comes after this many is not read, and the name says so.
+      if (++visits > 1_000) {
+        text += "…";
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        const { data } = node as Text;
+        if (!data.trim()) {
+          text += " ";
+          return;
+        }
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        const drawn =
+          all ||
+          (box.width > 0 &&
+            box.height > 0 &&
+            (!framed ||
+              (box.right > frame.left &&
+                box.left < frame.right &&
+                box.bottom > frame.top &&
+                box.top < frame.bottom)));
+        if (!drawn) return;
+        // An icon font's letters are no words.
+        const words = data.replace(/[\p{Co}\s]+/gu, " ");
+        text += words;
+        chars += words.length;
+        return;
+      }
+      if (!(node instanceof Element) || SKIP.has(node.tagName)) return;
+      if (node !== root && (holdsValue(node) || isLeftOut(node))) return;
+      const inline = /^(?:inline|contents)$/.test(
+        getComputedStyle(node).display,
+      );
+      if (!inline) text += " ";
+      const children = node.shadowRoot
+        ? node.shadowRoot.childNodes
+        : node instanceof HTMLSlotElement && node.assignedNodes().length
+          ? node.assignedNodes({ flatten: true })
+          : node.childNodes;
+      for (const child of children) walk(child);
+      if (!inline) text += " ";
+    };
+    walk(root);
+    return text;
+  };
+  /** The words an `<input>` button shows, null for anything else. */
+  const captionOf = (el: Element) =>
+    el instanceof HTMLInputElement && /^(?:button|submit|reset)$/.test(el.type)
+      ? el.value || el.type
+      : null;
+  /** The elements that name `el`: never one whose text is what it holds. */
+  const namersOf = (el: Element) => {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const named = attr(el, "aria-labelledby")
+      .split(/\s+/)
+      .flatMap((id) => (id && root.getElementById?.(id)) || []);
+    const labels = [...((el as HTMLInputElement).labels ?? [])];
+    const isNamer = (one: Element) => one !== el && !holdsValue(one);
+    return { named: named.filter(isNamer), labels: labels.filter(isNamer) };
+  };
+  /** The words a person sees on `el`, or on the label of a field or a box. */
+  const seenOf = (el: Element): string => {
+    const field = isField(el) || holdsValue(el);
+    const own = captionOf(el) ?? (field ? "" : wordsIn(el));
+    // A button drawn as a picture is not what a text elsewhere says it is.
+    if (!field && !/^(?:checkbox|radio|switch)$/.test(roleOf(el) ?? ""))
+      return clean(own, NAME_MAX);
+    const { named, labels } = namersOf(el);
+    const label = [...new Set([...labels, ...named])]
+      .filter((one) => !isUnseen(one))
+      .map((one) => wordsIn(one))
+      .join(" ");
+    return (
+      clean(own, NAME_MAX) ||
+      clean(label, NAME_MAX) ||
+      // Even once it is filled: it is the same field then.
+      clean(attr(el, "placeholder"), NAME_MAX)
+    );
+  };
+  /** What the page calls `el` for a screen reader. */
+  const givenOf = (el: Element): string => {
+    const { named, labels } = namersOf(el);
+    const field = isField(el) || holdsValue(el);
+    const all = (from: Element[]) =>
+      clean(from.map((one) => wordsIn(one, true)).join(" "), NAME_MAX);
+    const by = (name: string) => clean(attr(el, name), NAME_MAX);
+    const within = (find: string, name: string) =>
+      clean(el.querySelector(find)?.getAttribute(name), NAME_MAX);
+    return (
+      all(named) ||
+      by("aria-label") ||
+      clean(captionOf(el), NAME_MAX) ||
+      all(labels) ||
+      by("alt") ||
+      (field
+        ? by("placeholder") || by("title") || by("name")
+        : all([el]) ||
+          by("title") ||
+          within("[alt]", "alt") ||
+          within("[aria-label]", "aria-label") ||
+          clean(el.querySelector("svg title")?.textContent, NAME_MAX))
+    );
+  };
+  /** `el` and all it is in, out of shadow roots too. */
+  const chainOf = (el: Element): Element[] => {
+    const chain: Element[] = [];
+    let at: Element | null = el;
+    while (at) {
+      chain.push(at);
+      const root: Node = at.getRootNode();
+      at = at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return chain;
+  };
+  /**
+   * What each of `alike` stands in and no other one does. By the page's
+   * order and not by its tags: a list may be made of any.
+   */
+  const keepRows = (alike: Element[]) => {
+    if (alike.length < 2) return;
+    const chains = alike.map(chainOf);
+    chains.forEach((chain, at) => {
+      const near = new Set([
+        ...(chains[at - 1] ?? []),
+        ...(chains[at + 1] ?? []),
+      ]);
+      const end = chain.findIndex((one) => near.has(one));
+      const row = chain[Math.max(0, end - 1)] as Element;
+      state.rows.set(alike[at] as Element, new WeakRef(row));
+    });
+  };
+  const ROW_MAX = 160;
+  /** The words around `el`; for the last one left, in what it stood in. */
+  const rowOf = (el: Element): string => {
+    const row = state.rows.get(el)?.deref();
+    return row && row !== el && chainOf(el).includes(row)
+      ? clean(wordsIn(row), ROW_MAX)
+      : "";
+  };
+  const controlsOf = (found: Found[]): LookControl[] => {
+    const all = found.flatMap(({ el, ref, line }) =>
+      ref ? [{ el, ref, called: line.split(` [${ref}]`)[0] ?? "" }] : [],
+    );
+    const alike = new Map<string, Element[]>();
+    for (const { el, called } of all) {
+      const own = alike.get(called) ?? [];
+      own.push(el);
+      alike.set(called, own);
+    }
+    for (const els of alike.values()) keepRows(els);
+    const plain = (text: string) => text.replace(/[\s:*…]+/g, "").toLowerCase();
+    return all.map(({ el, ref, called }) => {
+      const [seen, given] = [seenOf(el), givenOf(el)];
+      return {
+        ref,
+        role: roleOf(el) ?? "control",
+        seen,
+        labelled: plain(given) === plain(seen) ? "" : given,
+        called,
+        row: rowOf(el),
+      };
+    });
+  };
+  /** A clock ticks: `0:12` is `0:13` a moment later. */
+  const still = (text: string) =>
+    text.replace(/(?<![\d:])\d{1,3}(?::[0-5]\d){1,2}(?![\d:])/g, "0:00");
+  const describe = (el: Element, role: string): string => {
+    const parts = [calledOf(el, role), `[${refOf(el)}]`];
     if (isOff(el)) parts.push("disabled");
     if (
       (el as HTMLInputElement).checked === true ||
@@ -374,13 +674,14 @@ export function agentPage(
   );
   const FRAMES = new Set(["IFRAME", "FRAME", "FENCEDFRAME", "PORTAL"]);
 
-  const look = (): PageLook => {
-    const found: { line: string; el: Element }[] = [];
+  /** Every line of `root`, with what it is of. */
+  const outlineOf = (root: Element) => {
+    const found: Found[] = [];
     let text = "";
     let mark = "";
     let visits = 0;
-    const add = (line: string, el: Element) => {
-      if (found.at(-1)?.line !== line) found.push({ line, el });
+    const add = (line: string, el: Element, ref?: string) => {
+      if (found.at(-1)?.line !== line) found.push({ line, el, ref });
     };
     const flush = (el: Element) => {
       const line = clean(text.replace(/^[\s|]+|[\s|]+$/g, ""), TEXT_MAX);
@@ -415,7 +716,7 @@ export function agentPage(
         const group =
           node.querySelector(CONTROLS) !== null &&
           !/^(?:select|link|button)$/.test(role);
-        add(describe(node, role), node);
+        add(describe(node, role), node, refOf(node));
         if (!group) return;
       } else if (node.tagName === "IMG" || attr(node, "role") === "img") {
         const name = nameOf(node);
@@ -451,26 +752,136 @@ export function agentPage(
       if (!inline) flush(within);
       mark = before;
     };
+    walk(root, root);
+    flush(root);
+    return { found, endless: visits > VISITS_MAX };
+  };
+
+  // ── Parts of a long page (BE-81) ──
+  //
+  // A part is a run of the outline's lines, held by the elements they are of:
+  // a page need not have elements of a fitting size for it.
+
+  const size = (all: { line: string }[]) =>
+    all.reduce((sum, { line }) => sum + line.length + 1, 0);
+  const fits = (all: Found[]) =>
+    all.length <= LINES_MAX && size(all) <= CHARS_MAX;
+  /** `found` in runs that fit, broken at a heading where one is near the end. */
+  const cut = (found: Found[]): Found[][] => {
+    const runs: Found[][] = [];
+    let rest = found;
+    while (rest.length && runs.length < PARTS_MAX - 1 && !fits(rest)) {
+      let end = 0;
+      for (let chars = 0; end < Math.min(rest.length, LINES_MAX); end += 1) {
+        chars += (rest[end] as Found).line.length + 1;
+        if (chars > CHARS_MAX) break;
+      }
+      let at = end;
+      while (at > end / 2 && !rest[at]?.line.startsWith("# ")) at -= 1;
+      if (at <= end / 2) at = Math.max(1, end);
+      runs.push(rest.slice(0, at));
+      rest = rest.slice(at);
+    }
+    // The last one may not fit: read by its ref, it is cut again.
+    if (rest.length) runs.push(rest);
+    return runs;
+  };
+  /** Each line's place among those of its own element. */
+  const places = (found: Found[]) => {
+    const counts = new Map<Element, number>();
+    return found.map(({ el }) => {
+      const nth = counts.get(el) ?? 0;
+      counts.set(el, nth + 1);
+      return nth;
+    });
+  };
+  /** The runs `named` of `all` as lines, each with a ref to read it by. */
+  const partsOf = (all: Found[], named: Found[][]): string[] => {
+    const nths = places(all);
+    const anchor = (one: Found | undefined): Anchor | null =>
+      one
+        ? { el: new WeakRef(one.el), nth: nths[all.indexOf(one)] ?? 0 }
+        : null;
+    return named.map((run) => {
+      const first = run[0] as Found;
+      const from = anchor(first) as Anchor;
+      const ids = state.partIds.get(first.el) ?? new Map<number, string>();
+      state.partIds.set(first.el, ids);
+      const id = ids.get(from.nth) ?? `e${state.next++}`;
+      ids.set(from.nth, id);
+      const last = all.indexOf(run.at(-1) as Found);
+      state.parts.set(id, { from, to: anchor(all[last + 1]) });
+      const name = (
+        run.slice(0, 20).find(({ line }) => line.startsWith("# ")) ?? first
+      ).line.replace(/ \[e\d+\]/g, "");
+      return `part [${id}] ${run.length} lines, from: ${name.length > 80 ? `${name.slice(0, 79)}…` : name}`;
+    });
+  };
+
+  const STALE = "That ref is no longer on the page. Call browser_look again.";
+  /** The page's outline, or that of the control or part `ref`; or why not. */
+  const look = (ref?: string): PageLook | string => {
     // An open modal is all a person could use.
     const modals = [
       ...document.querySelectorAll("dialog:modal,[aria-modal=true]"),
     ].filter(isShown);
     const root = modals.at(-1) ?? document.body ?? document.documentElement;
-    if (root) {
-      walk(root, root);
-      flush(root);
+    const part = ref ? state.parts.get(ref) : undefined;
+    const only = ref && !part ? state.refs.get(ref)?.deref() : undefined;
+    if (ref && !part) {
+      if (!only?.isConnected) return STALE;
+      if (!isShown(only)) return "It is not shown now.";
     }
-    let lines = found.map(({ line }) => line);
-    const size = (all: string[]) =>
-      all.reduce((sum, line) => sum + line.length + 1, 0);
-    const total = lines.length;
-    if (lines.length > LINES_MAX || size(lines) > CHARS_MAX) {
-      lines = found
-        .filter(({ el }) => onScreen(el))
-        .map(({ line }) => line)
-        .slice(0, LINES_MAX);
-      while (size(lines) > CHARS_MAX) lines.pop();
+    const { found: all, endless } = outlineOf(only ?? root);
+    let found = all;
+    if (part) {
+      const nths = places(all);
+      const indexOf = (one: Anchor | null) => {
+        const el = one?.el.deref();
+        return el
+          ? all.findIndex((line, at) => line.el === el && nths[at] === one?.nth)
+          : -1;
+      };
+      const from = indexOf(part.from);
+      if (from < 0) return STALE;
+      const to = indexOf(part.to);
+      found = all.slice(from, to > from ? to : undefined);
     }
+    let shown = found;
+    let parts: string[] = [];
+    if (!fits(found)) {
+      const runs = cut(found);
+      if (ref) {
+        shown = runs[0] ?? [];
+        while (size(shown) > CHARS_MAX && shown.length > 1)
+          shown = shown.slice(0, -1);
+        parts = partsOf(all, runs.slice(1));
+      } else {
+        shown = found.filter(({ el }) => onScreen(el)).slice(0, LINES_MAX);
+        while (size(shown) > CHARS_MAX) shown.pop();
+        parts = partsOf(all, runs);
+      }
+    }
+    const lines = shown.map(({ line }) => line);
+    // One control read by itself is still one of the page's. Behind a modal it
+    // is none, and a page with no end, or thousands of them, is not counted.
+    const { found: whole, endless: cutOff } = only
+      ? outlineOf(root)
+      : { found: all, endless };
+    const refs = new Set(whole.flatMap(({ ref }) => ref ?? []));
+    const isCounted =
+      !cutOff &&
+      refs.size <= CONTROLS_MAX &&
+      shown.every(({ ref }) => !ref || refs.has(ref));
+    const overlays = [
+      ...document.querySelectorAll("vite-error-overlay,nextjs-portal"),
+    ].flatMap((el) =>
+      [...(el.shadowRoot?.children ?? [])].map((child) =>
+        child instanceof HTMLElement && child.tagName !== "STYLE"
+          ? child.innerText
+          : "",
+      ),
+    );
     const doc = document.scrollingElement ?? document.documentElement;
     const rest = doc.scrollHeight - doc.clientHeight;
     const shownText = `${document.title} ${document.body?.innerText ?? ""}`;
@@ -484,12 +895,36 @@ export function agentPage(
           (/^#!?\//.test(location.hash) ? location.hash : ""),
         200,
       ),
+      address,
+      document: "",
       lines,
-      more: total - lines.length,
+      refs: shown.map(({ ref }) => ref ?? ""),
+      controls: controlsOf(isCounted ? whole : shown),
+      counted: isCounted,
+      more: found.length - lines.length,
+      parts,
+      endless,
+      overlay: clean(overlays.join(" "), 4_000),
       next: state.next,
       secrets: filled.length + (redact(shownText) === shownText ? 0 : 1),
       scrolled: rest > 4 ? Math.round((doc.scrollTop / rest) * 100) : null,
+      dark: isDark(),
     };
+  };
+  /** Whether the page asks for the dark scheme, and gets it. */
+  const isDark = (): boolean => {
+    const own = getComputedStyle(document.documentElement).colorScheme;
+    const scheme =
+      own && own !== "normal"
+        ? own
+        : (document
+            .querySelector<HTMLMetaElement>("meta[name=color-scheme]")
+            ?.content.toLowerCase() ?? "");
+    return (
+      /\bdark\b/.test(scheme) &&
+      (!/\blight\b/.test(scheme) ||
+        matchMedia("(prefers-color-scheme: dark)").matches)
+    );
   };
 
   // ── Acts ──
@@ -562,13 +997,13 @@ export function agentPage(
     return deepActive() === el;
   };
 
-  /** Where a press on `el` lands: a point of it that nothing covers. */
-  const pressPoint = (el: Element) => {
-    show(el);
+  /** A point of `el` as it stands that nothing covers, or what does. */
+  const openPoint = (el: Element) => {
     const boxes = [...el.getClientRects()].filter(
       (box) => box.width > 0 && box.height > 0,
     );
-    let point: { x: number; y: number; hit: Element } | null = null;
+    let point: { x: number; y: number; hit: Element; box: DOMRect } | null =
+      null;
     let cover: Element | null = null;
     for (const box of boxes.slice(0, 3))
       for (const [fx, fy] of [
@@ -583,11 +1018,39 @@ export function agentPage(
         const hit = at(x, y);
         if (point || !hit) continue;
         if (holds(el, hit) || hit.closest("label")?.control === el)
-          point = { x, y, hit };
+          point = { x, y, hit, box };
         else cover ??= hit;
       }
     return { point, cover };
   };
+  /** Where a press on `el` lands, once it is on screen. */
+  const pressPoint = (el: Element) => {
+    show(el);
+    return openPoint(el);
+  };
+  /** What a person sees of each control `refs`; none for one that is covered. */
+  const boxesOf = (refs: string[]): PageBox[] =>
+    refs.flatMap((ref) => {
+      const el = state.refs.get(ref)?.deref();
+      if (!el?.isConnected || !isShown(el)) return [];
+      const { point } = openPoint(el);
+      if (!point) return [];
+      const { box } = point;
+      const from = seenAt(Math.max(0, box.left), Math.max(0, box.top));
+      const to = seenAt(
+        Math.min(innerWidth, box.right),
+        Math.min(innerHeight, box.bottom),
+      );
+      return [
+        {
+          ref,
+          x: from.x / innerWidth,
+          y: from.y / innerHeight,
+          width: (to.x - from.x) / innerWidth,
+          height: (to.y - from.y) / innerHeight,
+        },
+      ];
+    });
 
   const press = (el: Element): PageAnswer => {
     if (el instanceof HTMLInputElement && el.type === "file")
@@ -851,7 +1314,11 @@ export function agentPage(
       : { ok: true };
   };
 
-  if (request.op === "look") return { ok: true, look: look() };
+  if (request.op === "look") {
+    const seen = look(request.ref);
+    return typeof seen === "string" ? no(seen) : { ok: true, look: seen };
+  }
+  if (request.op === "boxes") return { ok: true, boxes: boxesOf(request.refs) };
   if (request.op === "hidden-frames")
     return {
       ok: true,
@@ -863,7 +1330,10 @@ export function agentPage(
       ).length,
     };
   if (request.op === "clean")
-    return { ok: true, said: clean(request.text, 200) };
+    return {
+      ok: true,
+      texts: request.texts.map((text) => clean(text, request.max)),
+    };
   if (request.op === "has")
     return {
       ok: true,
@@ -899,8 +1369,35 @@ export function agentPage(
   const el = request.ref ? state.refs.get(request.ref)?.deref() : null;
   if (request.ref) {
     if (!el?.isConnected)
-      return no("That ref is no longer on the page. Call browser_look again.");
+      return no(
+        state.parts.has(request.ref)
+          ? "That ref is a part of the page, to read with browser_look."
+          : STALE,
+      );
     if (!isShown(el)) return no("It is not shown now.");
+    // A page may use one element for another thing: a list's row, "Save" that
+    // is "Saving…". What was read is what the act is for.
+    if (request.called !== undefined && request.called !== calledOf(el))
+      return no(
+        "That ref is called something else now than when you read it. Call browser_look, then go on. It is now:",
+        calledOf(el),
+      );
+    // Nor may it show the user other words than they said yes to. A clock may
+    // tick, and a field's label may go once something is in it.
+    if (request.seen !== undefined) {
+      const seen = seenOf(el);
+      const gone = !seen && (isField(el) || holdsValue(el));
+      if (!gone && still(request.seen) !== still(seen))
+        return no(
+          "That ref shows other words now than when you read it. Call browser_look, then go on. It now shows:",
+          seen || "nothing",
+        );
+    }
+    // Main found it to be the one it was (`isSameControl`), a moment ago.
+    if (request.row) {
+      const row = rowOf(el);
+      if (row && still(row) !== still(request.row)) return no("other");
+    }
     if (
       isOff(el) &&
       request.op !== "scroll-to" &&

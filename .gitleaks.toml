@@ -38,3 +38,9 @@ description = "A board UUID in the mobile wire test that the generic-api-key rul
 condition = "AND"
 paths = ['''apps/desktop/electron/main/mobile/wire\.test\.ts''']
 regexes = ['''01a27e82-8f54-7d11-a83b-ea6468f6aee1''']
+
+[[allowlists]]
+description = "Made-up JWT the browser errors test puts in a path to prove shownPath() hides it (BE-81)"
+condition = "AND"
+paths = ['''apps/desktop/electron/main/browser/agent-errors\.test\.ts''']
+regexes = ['''eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmN''']

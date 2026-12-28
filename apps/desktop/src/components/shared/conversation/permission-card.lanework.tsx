@@ -2,6 +2,7 @@
 // summary comes from `laneworkPrompt`, long text is folded (never dropped),
 // and the raw input stays under the card's ⋯ menu.
 import { useEffect, useState } from "react";
+import { unnamed } from "#/../shared/browser-steps";
 import { Badge } from "#/components/ui/badge";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
@@ -106,33 +107,104 @@ function MessageBlock({ text }: { text: string }) {
   );
 }
 
-/** The control an act is for, in the page's own words: a ref says nothing. */
+/**
+ * The control an act is for, as the page showed it when the card `card` came
+ * up: `the button "Save"`. Its ref until main has said, and where no page was
+ * read.
+ */
 export function PageControl({
   conversation,
+  card,
   control,
+  inline = false,
 }: {
   conversation: string | null;
+  card: string;
   control: string;
+  /** Inside a sentence. */
+  inline?: boolean;
 }) {
   const { maskText } = useBroadcast();
-  const [name, setName] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ of: string; name: string | null }>();
+  // Another card in this place never shows the name of the one before it.
+  const of = `${card} ${control}`;
   useEffect(() => {
     if (!conversation) return;
     let disposed = false;
     void findDesktopSurface("browser")
-      ?.refName(conversation, control)
-      .then((said) => {
-        if (!disposed) setName(said);
+      ?.refName(conversation, control, card)
+      .then((name) => {
+        if (!disposed) setSaid({ of, name });
       })
       .catch(() => {});
     return () => {
       disposed = true;
     };
-  }, [conversation, control]);
-  return name ? maskText(name) : `Control ${control}`;
+  }, [conversation, control, card, of]);
+  const words = (said?.of === of && said.name) || unnamed(control);
+  return maskText(
+    inline ? words : words.charAt(0).toUpperCase() + words.slice(1),
+  );
 }
 
-export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
+/** Every step one Allow is for (BE-81), what is typed whole under its own. */
+function Steps({
+  steps,
+  conversation,
+  card,
+}: {
+  steps: LanePrompt["steps"];
+  conversation: string | null;
+  card: string;
+}) {
+  return (
+    <ol className="flex flex-col gap-2 text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-snug">
+      {steps.map((step, index) => (
+        <li
+          // biome-ignore lint/suspicious/noArrayIndexKey: steps of one fixed call, never reordered.
+          key={index}
+          className="flex min-w-0 items-start gap-2"
+        >
+          <span className="text-muted-foreground min-w-3 shrink-0 text-end tabular-nums">
+            {index + 1}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="[overflow-wrap:anywhere]">
+              {step.does}
+              {step.ref && (
+                <>
+                  {" "}
+                  <PageControl
+                    conversation={conversation}
+                    card={card}
+                    control={step.ref}
+                    inline
+                  />
+                </>
+              )}
+            </span>
+            {step.text && (
+              <div className="bg-foreground/[0.04] text-foreground/90 rounded-md px-2 py-1">
+                <Clamp text={step.text} />
+              </div>
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function LanePromptBody({
+  prompt,
+  conversation,
+  card,
+}: {
+  prompt: LanePrompt;
+  conversation: string | null;
+  /** The request's id. */
+  card: string;
+}) {
   return (
     <>
       {prompt.warning && (
@@ -161,6 +233,9 @@ export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
       )}
       {prompt.checklist && <Checklist checklist={prompt.checklist} />}
       {prompt.message && <MessageBlock text={prompt.message} />}
+      {prompt.steps.length > 0 && (
+        <Steps steps={prompt.steps} conversation={conversation} card={card} />
+      )}
       <LaneworkBody row={prompt} clamp />
     </>
   );

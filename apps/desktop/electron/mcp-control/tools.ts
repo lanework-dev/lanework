@@ -459,7 +459,8 @@ const RULE_TOOLS: ControlToolContract[] = [
 ];
 
 // BE-77: in every conversation's prompt too, so three tools and few words. What
-// a page says comes back marked as content; the limits are main's.
+// a page says comes back marked as content; the limits are main's, and so are
+// the lengths and which fields go together (`BROWSER_PARSERS`): not said here.
 const BROWSER_TOOLS: ControlToolContract[] = [
   {
     name: "browser_open" as ControlToolContract["name"],
@@ -489,9 +490,11 @@ const BROWSER_TOOLS: ControlToolContract[] = [
         type: "boolean",
         description: "Also a screenshot, when layout or colour matters",
       },
+      refs: { type: "boolean", description: "Draw the refs on it" },
+      ref: { type: "string", description: "Read only this part" },
+      errors: { type: "boolean", description: "List its errors instead" },
       waitFor: {
         type: "string",
-        maxLength: 200,
         description: "Wait up to 15 s for this text to show",
       },
       gone: { type: "boolean", description: "Wait for it to go instead" },
@@ -509,15 +512,22 @@ const BROWSER_TOOLS: ControlToolContract[] = [
         type: "string",
         enum: ["press", "type", "key", "choose", "scroll"],
       },
-      ref: { type: "string", maxLength: 8, description: "Such as e12" },
+      ref: { type: "string", description: "Such as e12" },
       text: {
         type: "string",
-        maxLength: 2000,
         description:
           "type: the field's new text, never a password. key: Enter, Escape, Meta+k. choose: the option's name. scroll without ref: up, down, top, bottom",
       },
+      steps: {
+        type: "object[]",
+        description: "Instead of do: up to 8 in order",
+        properties: {
+          do: { type: "string" },
+          ref: { type: "string" },
+          text: { type: "string" },
+        },
+      },
     },
-    required: ["do"],
   },
 ];
 
@@ -554,18 +564,30 @@ function served(tool: ControlToolContract): ControlToolContract {
   return out;
 }
 
+/** The browser tools for an agent whose card cannot list steps: none told of. */
+const BROWSER_TOOLS_ONE_STEP = BROWSER_TOOLS.map((tool) => {
+  const { steps, ...properties } = tool.properties;
+  return steps ? { ...tool, properties, required: ["do"] } : tool;
+});
+
 /**
  * {@link controlToolsFor}, as this app serves each tool; with `browser`, the
- * browser tools too (BE-77).
+ * browser tools too (BE-77), without `steps` when that is `"one-step"`.
  */
 export function desktopControlToolsFor(
-  roles: Parameters<typeof controlToolsFor>[0] & { browser?: boolean },
+  roles: Parameters<typeof controlToolsFor>[0] & {
+    browser?: boolean | "one-step";
+  },
 ): ControlToolContract[] {
   return [
     ...controlToolsFor(roles).map(served),
     FILE_HISTORY,
     ...RULE_TOOLS,
-    ...(roles.browser === true ? BROWSER_TOOLS : []),
+    ...(roles.browser === true
+      ? BROWSER_TOOLS
+      : roles.browser
+        ? BROWSER_TOOLS_ONE_STEP
+        : []),
     ...(roles.assistant === true ? ROUTINE_TOOLS : []),
   ];
 }

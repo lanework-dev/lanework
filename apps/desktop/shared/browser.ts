@@ -145,8 +145,15 @@ export interface DesktopBrowserApi {
   watch: (tab: string | null, still: boolean) => Promise<void>;
   /** Take the page from the agent that uses the tab, or hand it back. */
   control: (tab: string, taken: boolean) => Promise<void>;
-  /** What a chat's page calls the control `ref`, such as `button "Save"`. */
-  refName: (conversation: string, ref: string) => Promise<string | null>;
+  /**
+   * What the control `ref` was as the permission card `card` came up, such as
+   * `the button "Save"`; null when no page was read to say.
+   */
+  refName: (
+    conversation: string,
+    ref: string,
+    card: string,
+  ) => Promise<string | null>;
   /** Whether agents may use this project's own pages (BE-77). */
   agentsAllowed: () => Promise<boolean>;
   allowAgents: (on: boolean) => Promise<void>;

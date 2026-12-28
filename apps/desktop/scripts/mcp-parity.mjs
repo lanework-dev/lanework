@@ -400,6 +400,14 @@ async function controlParity(home) {
       roles: { conductor: false, lead: false, browser: true },
     },
     {
+      label: "sessions token, browser one step at a time",
+      env: {
+        [SESSIONS_TOKEN]: "parity-sessions",
+        [CONTROL_BROWSER]: "one-step",
+      },
+      roles: { conductor: false, lead: false, browser: "one-step" },
+    },
+    {
       label: "control token, browser on",
       env: { [CONTROL_TOKEN]: "parity-control", [CONTROL_BROWSER]: "1" },
       roles: { conductor: false, lead: true },

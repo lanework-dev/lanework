@@ -11,7 +11,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import { writeFolders } from "../electron/main/projects/store";
 import type { DesktopApi } from "../shared/desktop";
@@ -118,6 +124,7 @@ process.stdin.on("end", () => process.exit(0));
 `;
 
 interface Setup {
+  app: ElectronApplication;
   page: Page;
   /** The card in front, once the calls are asked for. */
   front: Locator;
@@ -217,6 +224,7 @@ async function asking(
     // A card just come forward ignores presses for a moment.
     await page.waitForTimeout(500);
     await run({
+      app,
       page,
       front,
       folder,
@@ -331,6 +339,128 @@ test("a tool with no readable form shows its raw input at once, alone or spread 
       const cards = page.getByRole("region", { name: /^Permission for / });
       await expect(cards.nth(0)).toContainText("Checkout fails");
       await expect(cards.nth(1)).toContainText('"number"');
+    },
+  );
+});
+
+test("BE-81: an act too long for a card to list is refused, and no card shows", async () => {
+  test.setTimeout(60_000);
+  const act = "mcp__lanework_control__browser_act";
+  const type = (text: string) => ({ do: "type", ref: "e1", text });
+  await asking(
+    [
+      [act, { steps: Array(4).fill(type("Long text. ".repeat(180))) }],
+      // Past the most a card is given, whatever makes it so.
+      [act, { steps: Array(8).fill(type('"'.repeat(2_000))) }],
+      [act, { note: "x".repeat(20_000), do: "press", ref: "e4" }],
+    ],
+    async ({ page, front, answers }) => {
+      await expect(front.getByRole("heading")).toHaveText(
+        "Take 4 steps on the page",
+      );
+      await expect(front).not.toContainText("pending");
+      // A long text is folded, and its step stays.
+      await expect(front.getByRole("listitem")).toHaveCount(4);
+      await expect(button(front, "Show more")).toHaveCount(4);
+      const shots = process.env.BE81_SHOTS;
+      if (shots) await page.screenshot({ path: `${shots}/steps-long.png` });
+      const given = await answers();
+      expect(given.map(({ index }) => index).sort()).toEqual([1, 2]);
+      for (const { behavior, message } of given) {
+        expect(behavior).toBe("deny");
+        expect(message).toContain("too long for a permission card");
+      }
+    },
+  );
+});
+
+test("BE-81: one card lists every step an agent takes on a page, and what it types", async () => {
+  test.setTimeout(60_000);
+  const act = "mcp__lanework_control__browser_act";
+  const note =
+    "Please leave it with the neighbour at number 12 when nobody is in.";
+  await asking(
+    [
+      [act, { do: "press", ref: "e4" }],
+      [
+        act,
+        {
+          steps: [
+            { do: "type", ref: "e1", text: "Ada Lovelace" },
+            { do: "choose", ref: "e2", text: "Large" },
+            { do: "type", ref: "e3", text: note },
+            { do: "key", text: "Tab" },
+            { do: "scroll", text: "down" },
+            { do: "press", ref: "e4" },
+          ],
+        },
+      ],
+    ],
+    async ({ app, page, front, answers }) => {
+      await expect(front.getByRole("heading")).toHaveText(
+        "Take 6 steps on the page",
+      );
+      const steps = front.getByRole("listitem");
+      await expect(steps).toHaveCount(6);
+      for (const [at, text] of [
+        "Ada Lovelace",
+        "Large",
+        note,
+        "Tab",
+        "down",
+      ].entries())
+        await expect(steps.nth(at)).toContainText(text);
+      await expect(front).not.toContainText('"do"');
+
+      const shots = process.env.BE81_SHOTS;
+      const size = (width: number, height: number) =>
+        app.evaluate(
+          ({ BrowserWindow }, [width, height]) => {
+            const [window] = BrowserWindow.getAllWindows();
+            window?.setContentSize(width ?? 0, height ?? 0);
+          },
+          [width, height],
+        );
+      for (const theme of ["light", "dark"] as const) {
+        await app.evaluate(({ nativeTheme }, theme) => {
+          nativeTheme.themeSource = theme;
+        }, theme);
+        await page.waitForTimeout(300);
+        if (shots)
+          await page.screenshot({ path: `${shots}/steps-${theme}.png` });
+      }
+      // The smallest window, with the Browser tab beside the chat.
+      await size(900, 560);
+      await page.getByRole("button", { name: "Toggle side panel" }).click();
+      await page.waitForTimeout(500);
+      if (shots) await page.screenshot({ path: `${shots}/steps-narrow.png` });
+      // Nothing runs off its side, and the answers stay in reach.
+      expect(
+        await front.evaluate((card) => card.scrollWidth - card.clientWidth),
+      ).toBeLessThanOrEqual(0);
+      await expect(button(front, "Allow")).toBeInViewport({ ratio: 1 });
+      await size(1280, 800);
+      await page.waitForTimeout(500);
+
+      // The same standing answer as a single act has, and one No for all.
+      const always = async () => {
+        await button(front, "More ways to allow").click();
+        const items = page.getByRole("menuitem");
+        await expect(items.first()).toBeVisible();
+        const words = await items.allInnerTexts();
+        await page.keyboard.press("Escape");
+        await expect(items).toHaveCount(0);
+        return words;
+      };
+      const many = await always();
+      expect(many).toContain("Always allow…");
+      await button(front, "Deny").click();
+      await expect(front.getByRole("heading")).toHaveText("Press on the page");
+      await page.waitForTimeout(500);
+      expect(await always()).toEqual(many);
+      expect(await answers()).toMatchObject([
+        { index: 1, behavior: "deny", message: USER_DENIED },
+      ]);
     },
   );
 });

@@ -25,6 +25,8 @@
 import { type ChildProcess, spawn as spawnChild } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { AssistantAskPlan } from "../../../shared/assistant";
+import { browserTool } from "../../../shared/browser-agent";
+import { ACT_TOO_LONG, isWholeAct } from "../../../shared/browser-steps";
 import {
   CREATE_CONDUCTOR_HINT,
   SESSIONS_ENV,
@@ -141,6 +143,8 @@ interface EngineDeps {
    * variables are in the env; none for a default instance.
    */
   cli: (instance?: string | null) => Promise<ClaudeCli>;
+  /** Hears that card `id` is allowed, before the CLI does (BE-81). */
+  allowed?: (conversation: string, id: string) => void;
   /** The `codex` binary, for a Codex conversation; `instance` as for `cli`. */
   codexCli?: (instance?: string | null) => Promise<ClaudeCli>;
   /**
@@ -1387,6 +1391,11 @@ export class Engine implements ConversationEngine {
         tool === "AskUserQuestion" ? askQuestions(request.input) : null,
     };
     this.inputs.set(id, request.input ?? {});
+    // BE-81: a card is never shown for a page act it cannot list whole.
+    if (browserTool(tool) === "act" && !isWholeAct(input)) {
+      this.respond(id, { behavior: "deny", message: ACT_TOO_LONG });
+      return;
+    }
     const subject = claudeSubject(tool, request.input);
     noteSubject(permission, subject);
     const show = () => {
@@ -2633,6 +2642,7 @@ export function createEngines(input: EngineDeps) {
     ): void {
       const engine = engines.get(keyOf(project, conversation));
       if (!engine) throw new Error("That request was already answered.");
+      if (answer.behavior === "allow") deps.allowed?.(conversation, id);
       engine.answer(id, answer);
     },
 

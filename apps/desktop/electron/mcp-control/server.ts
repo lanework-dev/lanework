@@ -28,6 +28,7 @@
 import { randomUUID } from "node:crypto";
 import type { ControlToolContract } from "@lanework/contracts";
 import {
+  BROWSER_ONE_STEP,
   BROWSER_TOOLS_ENV,
   type BrowserToolResult,
   isBrowserAction,
@@ -106,8 +107,11 @@ export interface ControlEnv {
    * conductors.
    */
   assistant: boolean;
-  /** Settings lets agents use the project's pages (BE-77). */
-  browser: boolean;
+  /**
+   * Settings lets agents use the project's pages (BE-77); `one-step` where
+   * the agent's permission card cannot list several steps (BE-81).
+   */
+  browser: boolean | typeof BROWSER_ONE_STEP;
 }
 
 /** {@link ControlEnv} from `env`; an empty value counts as unset. */
@@ -120,7 +124,10 @@ export function controlEnvOf(env: NodeJS.ProcessEnv): ControlEnv {
     conductor: env.LANEWORK_CONTROL_AS === "conductor",
     routine: env.LANEWORK_CONTROL_AS === "routine",
     assistant: env.LANEWORK_CONTROL_AS === "assistant",
-    browser: env[BROWSER_TOOLS_ENV] === "1",
+    browser:
+      env[BROWSER_TOOLS_ENV] === BROWSER_ONE_STEP
+        ? BROWSER_ONE_STEP
+        : env[BROWSER_TOOLS_ENV] === "1",
   };
 }
 
@@ -143,7 +150,7 @@ export function controlRolesOf(env: ControlEnv): {
   lead: boolean;
   routine: boolean;
   assistant: boolean;
-  browser: boolean;
+  browser: ControlEnv["browser"];
 } | null {
   if (env.sessionsToken === null && env.controlToken === null) return null;
   const lead = env.controlToken !== null;

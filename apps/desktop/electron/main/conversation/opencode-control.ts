@@ -28,7 +28,10 @@ import {
   ASSISTANT_ACTION_RULES,
   type AssistantAskPlan,
 } from "../../../shared/assistant";
-import { BROWSER_TOOLS_ENV } from "../../../shared/browser-agent";
+import {
+  BROWSER_ONE_STEP,
+  BROWSER_TOOLS_ENV,
+} from "../../../shared/browser-agent";
 import {
   OPENCODE_CONTROL,
   SESSIONS_ENV,
@@ -301,7 +304,10 @@ export class OpenCodeControl {
       // and the app checks each call against the caller.
       [CONTROL_ROLE_ENV]: "assistant",
       ...(cli ? { [SESSIONS_ENV.cli]: cli } : {}),
-      ...(this.deps.browser?.() ? { [BROWSER_TOOLS_ENV]: "1" } : {}),
+      // Its card does not list a call's steps (`cardListsSteps`).
+      ...(this.deps.browser?.()
+        ? { [BROWSER_TOOLS_ENV]: BROWSER_ONE_STEP }
+        : {}),
     };
     try {
       // Replacing it ends the process OpenCode ran for the one before.

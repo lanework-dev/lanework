@@ -557,9 +557,10 @@ function ToolPermissionCard({
                   </p>
                 )}
                 {lane.control && (
-                  <p className="text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4] [overflow-wrap:anywhere]">
+                  <p className="text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-snug [overflow-wrap:anywhere]">
                     <PageControl
                       conversation={conversation}
+                      card={request.id}
                       control={lane.control}
                     />
                   </p>
@@ -605,7 +606,13 @@ function ToolPermissionCard({
                 }
               />
             )}
-            {lane && <LanePromptBody prompt={lane} />}
+            {lane && (
+              <LanePromptBody
+                prompt={lane}
+                conversation={conversation}
+                card={request.id}
+              />
+            )}
             {editing && <EditBlock preview={edit} />}
             {open && (
               <pre className="bg-foreground/[0.04] max-h-64 overflow-auto rounded-lg p-3 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] leading-relaxed whitespace-pre-wrap break-all">

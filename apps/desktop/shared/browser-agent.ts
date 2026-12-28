@@ -5,8 +5,12 @@ import { isLocalPage, isPageUrl, parseAddress } from "./browser";
 import type { ConversationAgent } from "./conversation";
 import { ControlInputError } from "./orchestration";
 
-/** Env: `1` on a process whose lanework-control offers the browser tools. */
+/**
+ * Env: `1` on a process whose lanework-control offers the browser tools;
+ * {@link BROWSER_ONE_STEP} where `browser_act` takes no list of steps.
+ */
 export const BROWSER_TOOLS_ENV = "LANEWORK_CONTROL_BROWSER";
+export const BROWSER_ONE_STEP = "one-step";
 
 export const BROWSER_ACTION_NAMES = [
   "browser.open",
@@ -34,10 +38,48 @@ export const TYPE_MAX = 2_000;
 /** The longest text a look waits for. */
 export const WAIT_TEXT_MAX = 200;
 
+/** The most steps one `browser.act` takes (BE-81). */
+export const STEPS_MAX = 8;
+
+/**
+ * The most characters all steps of a call are as the pretty JSON a permission
+ * card gets, which is cut at `TOOL_TEXT_MAX`: past that no card could list
+ * them all.
+ */
+export const STEPS_CHARS_MAX = 12_000;
+
+/**
+ * Whether the permission card of `agent` lists the steps of a call, so that
+ * one Allow is for what the user read (BE-81/D3a). Only Claude Code's request
+ * has the tool's arguments: Codex asks with a sentence and an empty form,
+ * OpenCode with the tool's name, and Antigravity was never seen to send them.
+ */
+export function cardListsSteps(agent: ConversationAgent | null): boolean {
+  return agent === "claude";
+}
+
+/** One thing done to a page. */
+export interface PageStep {
+  do: PageAct;
+  ref?: string;
+  text?: string;
+}
+
 export interface BrowserToolInputs {
   "browser.open": { url: string };
-  "browser.look": { picture: boolean; waitFor?: string; gone: boolean };
-  "browser.act": { do: PageAct; ref?: string; text?: string };
+  "browser.look": {
+    picture: boolean;
+    /** The picture has each control's ref drawn on it. */
+    refs: boolean;
+    /** Only this control or part of the page. */
+    ref?: string;
+    /** The page's errors, in place of its outline. */
+    errors: boolean;
+    waitFor?: string;
+    gone: boolean;
+  };
+  /** One step as it is, or several under `steps`, one after the other. */
+  "browser.act": PageStep | { steps: PageStep[] };
 }
 
 /** What every browser action answers. */
@@ -90,6 +132,64 @@ function flag(value: unknown, name: string): boolean {
 
 type Raw = Record<string, unknown>;
 
+function refIn(value: unknown): string {
+  if (typeof value !== "string" || !/^e\d{1,7}$/.test(value))
+    fail("ref must be one browser_look gave, such as e12");
+  return value;
+}
+
+/** One step, alone or in a list, once checked: both forms ask the same. */
+function parseStep(input: Raw): PageStep {
+  const act = input.do as PageAct;
+  if (!PAGE_ACTS.includes(act))
+    fail(`do must be one of ${PAGE_ACTS.join(", ")}`);
+  const out: PageStep = { do: act };
+  if (input.ref !== undefined) out.ref = refIn(input.ref);
+  else if (act === "press" || act === "type" || act === "choose")
+    fail(`${act} needs a ref from browser_look`);
+  if (input.text !== undefined) {
+    if (typeof input.text !== "string") fail("text must be a string");
+    if (input.text.length > TYPE_MAX)
+      fail(`text is longer than ${TYPE_MAX} characters`);
+    out.text = input.text;
+  } else if (act === "type" || act === "choose" || act === "key")
+    fail(`${act} needs text`);
+  if (act === "key" && !isAgentKey(out.text ?? ""))
+    fail(
+      "text must be one key, such as Enter, Escape, ArrowDown or Meta+k. Use do: type for text.",
+    );
+  if (
+    act === "scroll" &&
+    !out.ref &&
+    !["up", "down", "top", "bottom"].includes(out.text ?? "")
+  )
+    fail("scroll needs a ref, or text: up, down, top or bottom");
+  return out;
+}
+
+function parseSteps(value: unknown): PageStep[] {
+  if (!Array.isArray(value) || !value.length || value.length > STEPS_MAX)
+    fail(`steps must be a list of 1 to ${STEPS_MAX}`);
+  const size = JSON.stringify({ steps: value }, null, 2).length;
+  if (size > STEPS_CHARS_MAX)
+    fail(
+      `These steps are ${size} characters as JSON, and ${STEPS_CHARS_MAX} is the most one permission card can list. Send fewer of them in a call.`,
+    );
+  const steps: PageStep[] = [];
+  for (const [at, step] of (value as unknown[]).entries()) {
+    if (typeof step !== "object" || step === null || Array.isArray(step))
+      fail(`Step ${at + 1} must be an object`);
+    if (Object.keys(step).some((key) => !["do", "ref", "text"].includes(key)))
+      fail(`Step ${at + 1} takes do, ref and text only`);
+    try {
+      steps.push(parseStep(step as Raw));
+    } catch (error) {
+      fail(`Step ${at + 1}: ${(error as Error).message}`);
+    }
+  }
+  return steps;
+}
+
 /** The fields each action takes, and its input once checked. */
 export const BROWSER_PARSERS: {
   [A in BrowserToolAction]: {
@@ -109,12 +209,17 @@ export const BROWSER_PARSERS: {
     },
   },
   "browser.look": {
-    fields: ["picture", "waitFor", "gone"],
+    fields: ["picture", "refs", "ref", "errors", "waitFor", "gone"],
     parse: (input) => {
+      const refs = flag(input.refs, "refs");
       const out: BrowserToolInputs["browser.look"] = {
-        picture: flag(input.picture, "picture"),
+        // Refs are drawn on a picture: asking for them asks for one.
+        picture: flag(input.picture, "picture") || refs,
+        refs,
+        errors: flag(input.errors, "errors"),
         gone: flag(input.gone, "gone"),
       };
+      if (input.ref !== undefined) out.ref = refIn(input.ref);
       if (input.waitFor !== undefined) {
         if (typeof input.waitFor !== "string" || !input.waitFor.trim())
           fail("waitFor must be a text of the page");
@@ -126,36 +231,12 @@ export const BROWSER_PARSERS: {
     },
   },
   "browser.act": {
-    fields: ["do", "ref", "text"],
+    fields: ["do", "ref", "text", "steps"],
     parse: (input) => {
-      const act = input.do as PageAct;
-      if (!PAGE_ACTS.includes(act))
-        fail(`do must be one of ${PAGE_ACTS.join(", ")}`);
-      const out: BrowserToolInputs["browser.act"] = { do: act };
-      if (input.ref !== undefined) {
-        if (typeof input.ref !== "string" || !/^e\d{1,7}$/.test(input.ref))
-          fail("ref must be one browser_look gave, such as e12");
-        out.ref = input.ref;
-      } else if (act === "press" || act === "type" || act === "choose")
-        fail(`${act} needs a ref from browser_look`);
-      if (input.text !== undefined) {
-        if (typeof input.text !== "string") fail("text must be a string");
-        if (input.text.length > TYPE_MAX)
-          fail(`text is longer than ${TYPE_MAX} characters`);
-        out.text = input.text;
-      } else if (act === "type" || act === "choose" || act === "key")
-        fail(`${act} needs text`);
-      if (act === "key" && !isAgentKey(out.text ?? ""))
-        fail(
-          "text must be one key, such as Enter, Escape, ArrowDown or Meta+k. Use do: type for text.",
-        );
-      if (
-        act === "scroll" &&
-        !out.ref &&
-        !["up", "down", "top", "bottom"].includes(out.text ?? "")
-      )
-        fail("scroll needs a ref, or text: up, down, top or bottom");
-      return out;
+      if (input.steps === undefined) return parseStep(input);
+      if (["do", "ref", "text"].some((key) => input[key] !== undefined))
+        fail("Give do, or steps, not both");
+      return { steps: parseSteps(input.steps) };
     },
   },
 };

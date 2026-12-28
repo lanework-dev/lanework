@@ -8,6 +8,7 @@
 // below repeats it. A card's title and a lane's name come from the board the
 // app already holds (`BoardNames`): text from a card, shown beside the id and
 // never in its place.
+import { type StepWords, stepsIn, visibly } from "#/../shared/browser-steps";
 import {
   boardRow,
   controlRow,
@@ -58,6 +59,8 @@ export interface LanePrompt {
   message: string;
   /** The control of a page it acts on (BE-77), by its ref; main names it. */
   control: string | null;
+  /** The steps it takes on a page, in order (BE-81); empty for a single act. */
+  steps: StepWords[];
   fields: LaneworkField[];
 }
 
@@ -136,14 +139,21 @@ const CONTROL_TOOLS: Record<string, TitleOf> = {
   chain_start: (input) => `Start chain ${str(input.title)}`,
   chain_continue: (input) => `Continue chain ${shortId(str(input.chainId))}`,
   chain_stop: (input) => `Stop chain ${shortId(str(input.chainId))}`,
-  browser_act: (input) =>
-    ({
-      press: "Press on the page",
-      type: "Type in the page",
-      key: "Press a key on the page",
-      choose: "Choose on the page",
-      scroll: "Scroll the page",
-    })[str(input.do)] ?? "Act on the page",
+  browser_act: (input) => {
+    const steps = stepsIn(input)?.length;
+    if (steps)
+      return `Take ${steps} ${steps > 1 ? "steps" : "step"} on the page`;
+    return (
+      {
+        press: "Press on the page",
+        type:
+          input.text === "" ? "Empty a field on the page" : "Type in the page",
+        key: "Press a key on the page",
+        choose: "Choose on the page",
+        scroll: "Scroll the page",
+      }[str(input.do)] ?? "Act on the page"
+    );
+  },
 };
 
 /** The input keys a tool's title, layout or summariser fields show. */
@@ -470,6 +480,7 @@ export function laneworkPrompt(
     checklist: null,
     message: "",
     control: null,
+    steps: [],
     fields: [],
   };
   // What the summariser says, less what the title or this layout says.
@@ -524,15 +535,21 @@ export function laneworkPrompt(
       ];
       break;
     case "browser_act":
+      prompt.steps = stepsIn(input) ?? [];
       prompt.control = str(input.ref) || null;
-      fields = field(ACT_TEXT[str(input.do)] ?? "Text", input.text, {
-        block: true,
-      });
+      fields = field(
+        ACT_TEXT[str(input.do)] ?? "Text",
+        typeof input.text === "string" ? visibly(input.text) : input.text,
+        { block: true },
+      );
       break;
     default:
       break;
   }
-  prompt.fields = [...fields, ...leftovers(name, input)];
+  // A list of steps that reads as none stays below as it was sent.
+  const { steps: _, ...rest } = input;
+  const left = act && prompt.steps.length ? rest : input;
+  prompt.fields = [...fields, ...leftovers(name, left)];
   return prompt;
 }
 
@@ -545,6 +562,7 @@ export function hasContent(prompt: LanePrompt): boolean {
       prompt.prose ||
       prompt.checklist ||
       prompt.message ||
+      prompt.steps.length ||
       prompt.fields.length,
   );
 }

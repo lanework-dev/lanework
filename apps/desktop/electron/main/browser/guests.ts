@@ -35,9 +35,11 @@ import { reloadInPlace } from "./page-scroll";
 import { watchPageFiles } from "./page-watch";
 import {
   browserProfile,
+  type FailedRequest,
   notePress,
   onDownloadRefused,
   onPageRequest,
+  onRequestFailed,
   pressedWithin,
   spendPress,
 } from "./profile";
@@ -50,6 +52,8 @@ export interface GuestAgent {
   mayGo: (url: string) => boolean;
   /** As `mayGo`, before each request for the page itself is sent. */
   mayLoad: (url: string) => Promise<boolean>;
+  /** A request of the page's top document failed (BE-81). */
+  requestFailed: (request: FailedRequest) => void;
   /** The page is gone. */
   closed: () => void;
 }
@@ -102,6 +106,34 @@ export function onNamed(listener: (guest: Guest) => void): void {
 onPageRequest(
   async (id, url) => (await guests.get(id)?.agent?.mayLoad(url)) ?? true,
 );
+
+/** Whether `frame` is the top one of `contents`; one gone since is not. */
+function isTopFrame(
+  contents: WebContents,
+  frame: Electron.WebFrameMain | null | undefined,
+): boolean {
+  try {
+    return (
+      !!frame &&
+      !contents.isDestroyed() &&
+      frame.frameTreeNodeId === contents.mainFrame.frameTreeNodeId
+    );
+  } catch {
+    // Electron throws of a frame that went away.
+    return false;
+  }
+}
+
+onRequestFailed((id, request) => {
+  const guest = guests.get(id);
+  if (
+    guest?.agent &&
+    (request.resourceType === "mainFrame" ||
+      (request.resourceType !== "subFrame" &&
+        isTopFrame(guest.contents, request.frame)))
+  )
+    guest.agent.requestFailed(request);
+});
 
 /** Every open page. */
 export function allGuests(): Guest[] {

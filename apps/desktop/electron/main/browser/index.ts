@@ -10,7 +10,12 @@ import {
 } from "../../../shared/browser";
 import { broadcast, handle } from "../ipc";
 import { arity } from "../ipc-args";
-import { agentsAllowed, allowAgents, refName, setUserControl } from "./agent";
+import {
+  agentsAllowed,
+  allowAgents,
+  setUserControl,
+  toldControl,
+} from "./agent";
 import {
   allGuests,
   type Guest,
@@ -105,8 +110,9 @@ export function registerBrowser(devUrl?: string): void {
     setUserControl(guest(tab, sender).tab ?? "", taken);
   });
   handle(browserChannels.refName, devUrl, (args) => {
-    const [conversation, ref] = arity(args, 2);
-    return refName(name(conversation), name(ref));
+    const [conversation, ref, card] = arity(args, 3);
+    const told = toldControl(name(conversation), name(ref), name(card));
+    return told?.words ?? null;
   });
   handle(browserChannels.agentsAllowed, devUrl, (args) => {
     arity(args, 0);
