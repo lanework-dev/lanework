@@ -5,7 +5,9 @@ import { FileViewIcon, UndoIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "cn";
 import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
+import { isPageFile } from "#/../shared/browser";
 import { isOpenableUrl } from "#/../shared/conversation";
+import { OpenPageButton } from "#/components/shared/browser/open-page-button";
 import {
   type LinkRenderer,
   MarkdownBody,
@@ -70,12 +72,14 @@ function basename(path: string): string {
 }
 
 function FileHeader({
+  slug,
   path,
   status,
   markdown,
   size,
   floating,
 }: {
+  slug: string;
   path: string;
   status: WorktreeFileStatus | undefined;
   markdown: boolean;
@@ -88,6 +92,7 @@ function FileHeader({
   const toggleRendered = useFiles((state) => state.toggleRendered);
   const dirty = useFiles((state) => state.buffers[path]?.dirty === true);
   const revert = useFiles((state) => state.revert);
+  const folder = useFiles((state) => state.folder);
 
   return (
     <div
@@ -160,6 +165,9 @@ function FileHeader({
             {rendered ? "Show the source" : "Preview the Markdown"}
           </TooltipContent>
         </Tooltip>
+      )}
+      {size !== null && isPageFile(path) && (
+        <OpenPageButton slug={slug} file={{ folder, path }} />
       )}
       {size !== null && (
         <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
@@ -478,6 +486,7 @@ export function FileView({
 
   const header = (
     <FileHeader
+      slug={slug}
       path={active}
       status={status}
       markdown={markdown && view?.kind === "text"}

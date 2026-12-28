@@ -11,6 +11,7 @@ import {
   BROWSER_PARTITION,
   type BrowserAppKey,
   type BrowserAttach,
+  type BrowserFile,
   type BrowserPage,
   type BrowserProblem,
   browserChannels,
@@ -18,6 +19,20 @@ import {
 } from "../../../shared/browser";
 import { plainLine } from "../../../shared/pick";
 import { sendTo } from "../ipc";
+import type { Watch } from "../watch";
+import {
+  dropGrant,
+  fileAt,
+  type Grant,
+  grantFile,
+  grantOf,
+  isGrantFrame,
+  isPageScheme,
+  PageFileError,
+  type PageFrame,
+} from "./page-files";
+import { reloadInPlace } from "./page-scroll";
+import { watchPageFiles } from "./page-watch";
 import {
   browserProfile,
   notePress,
@@ -58,6 +73,12 @@ export interface Guest {
   cancelPick: (() => void) | null;
   /** The agent whose tab this is; null for the user's own. */
   agent: GuestAgent | null;
+  /** The project's file the tab is about to show (FE-290); null once it did. */
+  file: BrowserFile | null;
+  /** Whether the tab's file was asked for: a tab opens one only once. */
+  asked: boolean;
+  /** What lets the page be served; null until `file` was found. */
+  grant: Grant | null;
 }
 
 /** Every page main admitted, by its `webContents.id`. */
@@ -96,9 +117,19 @@ const TITLE_MAX = 120;
 
 export function pageOf(guest: Guest): BrowserPage {
   const { contents, problem, failedUrl } = guest;
+  const url = failedUrl ?? contents.getURL();
+  const file =
+    fileAt(url) ?? (!url || url === "about:blank" ? guest.file : null);
+  const title = contents.getTitle();
   return {
-    url: failedUrl ?? contents.getURL(),
-    title: problem ? "" : plainLine(contents.getTitle(), TITLE_MAX),
+    // What a file is served at is main's own.
+    url: file ? "" : url,
+    file,
+    // A page with no title goes by its address.
+    title:
+      problem || (file && (title === url || isPageScheme(title)))
+        ? ""
+        : plainLine(title, TITLE_MAX),
     loading: contents.isLoadingMainFrame(),
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
@@ -147,9 +178,16 @@ const PREFERENCES = {
   disableHtmlFullscreenWindowResize: true,
 } as const satisfies WebPreferences;
 
-/** Where a tab may be: an address, or the blank page one can write itself. */
-function isTabUrl(value: string): boolean {
-  return value === "about:blank" || isPageUrl(value);
+/**
+ * Where `guest`'s tab may be: an address, the blank page one can write itself,
+ * or a file of the project the user opened in this very tab.
+ */
+function isTabUrl(guest: Guest, value: string): boolean {
+  return (
+    value === "about:blank" ||
+    isPageUrl(value) ||
+    (guest.grant !== null && grantOf(value) === guest.grant)
+  );
 }
 
 /** Where a frame inside a page may go: also what a page writes itself. */
@@ -195,6 +233,9 @@ function admit(host: WebContents, contents: WebContents): void {
     failedUrl: null,
     cancelPick: null,
     agent: null,
+    file: null,
+    asked: false,
+    grant: null,
   };
   guests.set(id, guest);
   const changed = () => report(guest);
@@ -203,16 +244,28 @@ function admit(host: WebContents, contents: WebContents): void {
   // the element, so what gets past it is stopped as it starts.
   const mayGo = (url: string, isMainFrame: boolean) =>
     isMainFrame
-      ? isTabUrl(url) && (guest.agent?.mayGo(url) ?? true)
+      ? isTabUrl(guest, url) && (guest.agent?.mayGo(url) ?? true)
       : isFrameUrl(url);
+  // To a project's file, only from a page of the same grant (FE-290). A web
+  // page that has the address, one in a frame of that very page too, may not.
+  const isOwnLink = (url: string, from: PageFrame | null | undefined) =>
+    guest.grant !== null &&
+    grantOf(url) === guest.grant &&
+    isGrantFrame(from, guest.grant);
   let toStop: string | null = null;
   contents.on("will-frame-navigate", (event) => {
-    if (mayGo(event.url, event.isMainFrame)) return;
+    const may = isPageScheme(event.url)
+      ? isOwnLink(event.url, event.initiator) &&
+        (!event.isMainFrame || mayGo(event.url, true))
+      : mayGo(event.url, event.isMainFrame);
+    if (may) return;
     event.preventDefault();
     toStop = null;
   });
   contents.on("will-redirect", (event) => {
-    if (!mayGo(event.url, event.isMainFrame)) event.preventDefault();
+    // No server sends a tab on to a file.
+    if (isPageScheme(event.url) || !mayGo(event.url, event.isMainFrame))
+      event.preventDefault();
   });
   contents.on("did-start-navigation", (event) => {
     if (!event.isMainFrame) return;
@@ -231,6 +284,7 @@ function admit(host: WebContents, contents: WebContents): void {
     guest.cancelPick?.();
     guest.problem = null;
     guest.failedUrl = null;
+    guest.grant?.used.clear();
     changed();
   });
   // A page may not hold on to its tab with a "Leave?" it draws nowhere.
@@ -241,6 +295,14 @@ function admit(host: WebContents, contents: WebContents): void {
     if (isPageUrl(url) && pressedWithin(contents, 2_000) && guest.slug) {
       spendPress(contents);
       sendTo(host, browserChannels.openTab, [guest.slug, url]);
+    } else if (
+      // Another of the project's files opens in this tab, which has the grant.
+      // Who asked is not said here, so no frame may be a web page's.
+      pressedWithin(contents, 2_000) &&
+      contents.mainFrame.framesInSubtree.every((frame) => isOwnLink(url, frame))
+    ) {
+      spendPress(contents);
+      go(guest, url);
     }
     return { action: "deny" };
   });
@@ -268,12 +330,15 @@ function admit(host: WebContents, contents: WebContents): void {
   contents.on("did-fail-load", (_event, code, name, url, isMainFrame) => {
     // -3 is a load another one replaced, or Stop.
     if (!isMainFrame || code === -3) return;
-    guest.problem = {
-      // Chromium's certificate errors are -200 to -299.
-      kind: code <= -200 && code > -300 ? "certificate" : "failed",
-      code: name || String(code),
-    };
-    guest.failedUrl = isPageUrl(url) ? url : null;
+    const grant = grantOf(url);
+    guest.problem = grant
+      ? { kind: "file", code: grant.problem }
+      : {
+          // Chromium's certificate errors are -200 to -299.
+          kind: code <= -200 && code > -300 ? "certificate" : "failed",
+          code: name || String(code),
+        };
+    guest.failedUrl = grant || isPageUrl(url) ? url : null;
     changed();
   });
   contents.on("render-process-gone", (_event, { reason }) => {
@@ -284,9 +349,15 @@ function admit(host: WebContents, contents: WebContents): void {
   });
   contents.on("did-start-loading", changed);
   contents.on("did-stop-loading", changed);
+  let blank = false;
   contents.on("did-navigate", (_event, url) => {
+    // The blank page a file's tab starts with is nowhere to go back to.
+    if (blank && grantOf(url)) contents.navigationHistory.clear();
+    blank = url === "about:blank";
+    // Once somewhere, the tab is what it shows, not the file it was opened for.
+    if (!blank) guest.file = null;
     // Stopped too late: a tab with such a page is closed, whatever it is.
-    if (isTabUrl(url)) changed();
+    if (isTabUrl(guest, url)) changed();
     else setImmediate(() => contents.isDestroyed() || contents.close());
   });
   contents.on("did-navigate-in-page", changed);
@@ -324,6 +395,7 @@ function admit(host: WebContents, contents: WebContents): void {
     guests.delete(id);
     guest.cancelPick?.();
     guest.agent?.closed();
+    letGo(guest);
     // The keys were going to the page: they are the window's again.
     if (focused && !host.isDestroyed()) host.focus();
   });
@@ -365,11 +437,89 @@ function takeKey(guest: Guest, input: Electron.Input): boolean {
   return true;
 }
 
+/** The folder of a project a file is in; see `pageRoot`. */
+type FindRoot = (slug: string, file: BrowserFile) => Promise<string>;
+
+let findRoot: FindRoot = async () => {
+  throw new PageFileError("missing");
+};
+
+/** Main's answer to where a project's files are: set once, as the app starts. */
+export function setPageRoot(find: FindRoot): void {
+  findRoot = find;
+}
+
+/** The watch of each file's folder: as long as its tab. */
+const watches = new WeakMap<Guest, Watch>();
+
+function letGo(guest: Guest): void {
+  watches.get(guest)?.close();
+  watches.delete(guest);
+  if (guest.grant) dropGrant(guest.grant.id);
+  guest.grant = null;
+}
+
+/**
+ * Show a file of the tab's project (FE-290), found and checked here.
+ *
+ * Only for a tab the user opened it in from the app: this is what makes a
+ * grant, and nothing a page or an agent does gets here.
+ */
+export async function openFile(guest: Guest, file: BrowserFile): Promise<void> {
+  const { contents } = guest;
+  guest.file = file;
+  guest.asked = true;
+  try {
+    if (guest.slug === null) throw new PageFileError("missing");
+    const root = await findRoot(guest.slug, file);
+    const { grant, url } = await grantFile(root, file, contents.id);
+    await started(contents);
+    if (contents.isDestroyed()) return dropGrant(grant.id);
+    letGo(guest);
+    guest.grant = grant;
+    const watch = watchPageFiles(grant, () => refresh(guest, grant));
+    if (watch) watches.set(guest, watch);
+    go(guest, url);
+  } catch (error) {
+    if (contents.isDestroyed()) return;
+    // No folder to look in reads the same: the file is not there.
+    guest.problem = {
+      kind: "file",
+      code: error instanceof PageFileError ? error.problem : "missing",
+    };
+    report(guest);
+  }
+}
+
+/**
+ * Wait for a new tab's blank page: it is still on its way when the tab is
+ * named, and a load begun before it is there may be dropped for it.
+ */
+async function started(contents: WebContents): Promise<void> {
+  if (contents.isDestroyed() || !contents.isLoading()) return;
+  await new Promise<void>((resolve) => {
+    contents.once("did-stop-loading", () => resolve());
+    contents.once("destroyed", () => resolve());
+  });
+}
+
+/** A file of the page was written: show it, unless the tab is elsewhere. */
+function refresh(guest: Guest, grant: Grant): void {
+  const { contents, failedUrl, problem } = guest;
+  if (contents.isDestroyed() || problem?.kind === "crashed") return;
+  if (grantOf(failedUrl ?? contents.getURL()) !== grant) return;
+  // A new page would end the Pick in the user's hand.
+  if (guest.cancelPick) setTimeout(() => refresh(guest, grant), 500);
+  else reload(guest);
+}
+
 /** Load the page again; one that never loaded, from its address. */
 export function reload(guest: Guest, fresh = false): void {
   const { contents, failedUrl } = guest;
-  if (failedUrl) void contents.loadURL(failedUrl).catch(() => {});
+  if (guest.file && !guest.grant) void openFile(guest, guest.file);
+  else if (failedUrl) void contents.loadURL(failedUrl).catch(() => {});
   else if (fresh) contents.reloadIgnoringCache();
+  else if (grantOf(contents.getURL())) void reloadInPlace(contents);
   else contents.reload();
 }
 

@@ -7,8 +7,11 @@ import type { ImagePreview } from "#/../shared/conversation";
  * Only the chat provides one, since it alone knows the project a path is
  * relative to, so every other reader's badges stay plain.
  */
-/** Opens `path`; `line` (1-based) scrolls to it (`file.ts:42`, FE-257/D5). */
-type FileOpener = (path: string, line?: number) => void;
+/**
+ * Opens `path`; `line` (1-based) scrolls to it (`file.ts:42`, FE-257/D5). An
+ * .html file opens as a page (FE-290), but as its code with a line or `"code"`.
+ */
+type FileOpener = (path: string, line?: number, as?: "code") => void;
 
 export const FileOpenerContext = createContext<FileOpener | null>(null);
 

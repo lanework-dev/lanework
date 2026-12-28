@@ -1524,7 +1524,7 @@ function ChangesGroup({
     if (changed) {
       focusFile(changed.path);
       void navigate({ to: "/w/$slug/changes", params: { slug } });
-    } else openInFiles?.(touch.path);
+    } else openInFiles?.(touch.path, undefined, "code");
   };
 
   return (

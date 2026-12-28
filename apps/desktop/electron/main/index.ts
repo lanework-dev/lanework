@@ -49,7 +49,8 @@ import { registerAutonomy } from "./autonomy";
 import { registerBroadcast } from "./broadcast";
 import { registerBrowser } from "./browser";
 import { endAgents, setPortOwner } from "./browser/agent";
-import { guardGuests } from "./browser/guests";
+import { guardGuests, setPageRoot } from "./browser/guests";
+import { PAGE_SCHEME, PAGE_SCHEME_PRIVILEGES } from "./browser/page-files";
 import { flushProfile } from "./browser/profile";
 import {
   APP_CHANNEL,
@@ -76,6 +77,7 @@ import { savedLwkMode } from "./conversation/power";
 import { registerDictation } from "./dictation";
 import { readLinkedOpenPulls, registerGit } from "./git";
 import { loginPath } from "./git/login-path";
+import { pageRoot } from "./git/worktree-ipc";
 import { registerHandoff } from "./handoff";
 import { registerHarness } from "./harness";
 import { registerInstructions } from "./instructions";
@@ -512,6 +514,8 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
     },
   },
+  // FE-290: served in the Browser tab's session alone (`browser/profile.ts`).
+  { scheme: PAGE_SCHEME, privileges: PAGE_SCHEME_PRIVILEGES },
 ]);
 const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 if (devUrl && new URL(devUrl).origin !== "http://127.0.0.1:5175")
@@ -862,6 +866,7 @@ app
     registerLinks(devUrl);
     // FE-286: the web pages of the side panel's Browser tabs.
     registerBrowser(devUrl);
+    setPageRoot(pageRoot);
     // BE-77: never this app's own ports, whichever of its processes listens,
     // nor the dev server its window comes from.
     const devPort = devUrl ? Number(new URL(devUrl).port) : null;

@@ -193,6 +193,7 @@ test("main refuses a webview of any other profile, scheme or preload", async () 
     for (const src of [
       "file:///etc/passwd",
       "app://lanework/",
+      "lanework-page://p0/index.html",
       "data:text/html,x",
       "https://user:pass@example.com/",
     ])
@@ -280,6 +281,7 @@ test("a page reaches no Lanework channel, file, app page or device", async () =>
     for (const to of [
       "file:///etc/passwd",
       "app://lanework/",
+      "lanework-page://p0/index.html",
       "data:text/html,x",
       "mailto:a@example.com",
     ]) {
@@ -323,7 +325,21 @@ test("the address bar takes addresses only, and shows the real host", async () =
     await expect(page.getByText(/^Not an address/)).toBeVisible();
     expect(await pages(application)).toEqual([]);
 
-    await go(page, base.replace("http://", ""));
+    // What was typed is gone the moment the address at rest is drawn over it.
+    const bar = page.getByTestId("browser-address");
+    await bar.fill(base.replace("http://", ""));
+    const typed = await bar.evaluate(
+      (field: HTMLInputElement) =>
+        new Promise<string>((done) => {
+          const look = () =>
+            field.nextElementSibling
+              ? done(getComputedStyle(field).color)
+              : requestAnimationFrame(look);
+          field.form?.requestSubmit();
+          look();
+        }),
+    );
+    expect(typed).toBe("rgba(0, 0, 0, 0)");
     await expect(page.getByTestId("browser-address-resting")).toHaveText(
       base.replace("http://", ""),
     );

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { BrowserFile } from "#/../shared/browser";
 import type { ConversationAgent, PeerTurn } from "#/../shared/conversation";
 import { readStored, writeStored } from "#/lib/stored";
 
@@ -91,6 +92,11 @@ export type SidePaneItem =
       slug: string;
       id: string;
       url: string | null;
+      /**
+       * The project's file it opens with instead (FE-290), its `url` then
+       * blank. Never the address main serves it at, which ends with the app.
+       */
+      file?: BrowserFile | null;
       title?: string;
     };
 
@@ -238,6 +244,8 @@ interface SidePaneState {
   openReports: (slug: string, conductor: string, turns: PeerTurn[]) => void;
   /** Shows a web page in a new tab; an empty one with no `url`. */
   openBrowser: (slug: string, url: string | null, replaceKey?: string) => void;
+  /** Shows a project's file as a page in a new tab (FE-290). */
+  openBrowserFile: (slug: string, file: BrowserFile) => void;
   /**
    * Adds an agent's Browser tab (BE-77), blank, to `slug`'s panel. It is shown
    * at once only in a panel that is open on that project and that the user is
@@ -245,7 +253,7 @@ interface SidePaneState {
    */
   addAgentTab: (slug: string, id: string) => void;
   /** Opens a Browser tab with another page the next time it has none. */
-  setBrowserUrl: (key: string, url: string) => void;
+  setBrowserPage: (key: string, page: string | BrowserFile) => void;
   selectTab: (key: string) => void;
   /** Puts a tab at `to` in the strip; past either end, nothing moves. */
   moveTab: (key: string, to: number) => void;
@@ -577,6 +585,13 @@ export const useSidePane = create<SidePaneState>((set) => ({
         replaceKey,
       );
     }),
+  openBrowserFile: (slug, file) =>
+    set((state) => {
+      const id = crypto.randomUUID();
+      const key = browserTabKey(slug, id);
+      const url = "about:blank";
+      return openIn(state, slug, { kind: "browser", slug, id, url, file, key });
+    }),
   addAgentTab: (slug, id) =>
     set((state) => {
       const key = browserTabKey(slug, id);
@@ -609,11 +624,15 @@ export const useSidePane = create<SidePaneState>((set) => ({
         activeId: busy ? (state.activeId ?? key) : key,
       };
     }),
-  setBrowserUrl: (key, url) =>
+  setBrowserPage: (key, page) =>
     set((state) => {
+      const next =
+        typeof page === "string"
+          ? { url: page, file: null }
+          : { url: "about:blank", file: page };
       const change = (tabs: SidePaneTab[]) =>
         tabs.map((tab) =>
-          tab.key === key && tab.kind === "browser" ? { ...tab, url } : tab,
+          tab.key === key && tab.kind === "browser" ? { ...tab, ...next } : tab,
         );
       return {
         tabs: change(state.tabs),

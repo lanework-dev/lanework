@@ -77,3 +77,35 @@ not in the agent's picture, and a press goes through it.
   password. Nor is one the user sent from a page, when the next page repeats it.
 - Another debugger on the same page: the call is refused until it lets go. An
   open DevTools window is no hindrance.
+
+## A project's .html file as a page (FE-290)
+
+The user can open an `.html` or `.htm` file of the project in the Browser tab:
+a press on its name in a chat (a name with a line, `index.html:40`, opens the
+code), **Open in Browser** in a file's menu, or the globe on its code. No agent
+can: the three tools take `localhost` only, and an agent's tab gets no file.
+
+`file:` stays refused. `page-files.ts` serves the page on `lanework-page:`,
+registered in the Browser's session alone.
+
+- **Grant:** the host of an address is a random id main makes as the user opens
+  a file, for that file's folder and that tab. It ends with the tab. The window
+  names a project, a folder and a path, and is never told the address.
+- **Served:** files in the page's folder and below, of the types a page loads,
+  whose real path is in there too. Never a name that starts with a dot below
+  that folder. The file is checked after it is opened, so a link swapped in
+  between is refused.
+- **Who may ask:** a document of the same grant, in the same tab (`mayAsk`, and
+  `initiator` in `guests.ts`). A web page that has the address, in a tab or in a
+  frame of the page itself, gets the same failed load for every file.
+- **What its scripts read:** no other file. Every answer has a CSP `sandbox`
+  without `allow-same-origin`, so the origin is opaque, and the scheme has
+  neither `corsEnabled` nor `supportFetchAPI`. Never add those: with
+  `corsEnabled` alone, XHR and `import()` read every file of the grant.
+- **The internet** is open to the page, as in Chrome.
+- **Following the file:** `page-watch.ts` loads the page again once a file it
+  asked for is written, and `page-scroll.ts` keeps its place. Not during a Pick.
+
+What does not work in such a page, for the same reason: `<script type="module">`
+and `@font-face` with a file beside it (from the internet or inline they work),
+`fetch` of a file beside it, and storage, for it and for a site it embeds.

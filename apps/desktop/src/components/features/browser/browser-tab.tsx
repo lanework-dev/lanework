@@ -10,9 +10,11 @@ import {
   Globe02Icon,
   MoreHorizontalIcon,
   Refresh01Icon,
+  SourceCodeIcon,
   UserIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
+import { useRouter } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -54,7 +56,13 @@ import {
 } from "#/components/ui/tooltip";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
-import { navigateTab, pageHost, pickInto, useBrowser } from "#/stores/browser";
+import {
+  navigateTab,
+  openPageCode,
+  pageHost,
+  pickInto,
+  useBrowser,
+} from "#/stores/browser";
 import type { SidePaneBrowserTab } from "#/stores/side-pane";
 
 function ToolButton({
@@ -123,7 +131,32 @@ function RestingAddress({ url }: { url: string }) {
   );
 }
 
-function AddressBar({ tab, url }: { tab: string; url: string }) {
+/** A project's file at rest: its name whole, its folder as far as it fits. */
+function RestingPath({ path }: { path: string }) {
+  const at = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      {at > 0 && (
+        <span className="text-muted-foreground min-w-0 truncate">
+          {path.slice(0, at)}
+        </span>
+      )}
+      <span className="max-w-full shrink-0 truncate">{path.slice(at)}</span>
+    </>
+  );
+}
+
+/** Where the page is: `path` for a project's file, whose `url` is empty. */
+function AddressBar({
+  tab,
+  url: address,
+  path,
+}: {
+  tab: string;
+  url: string;
+  path: string | null;
+}) {
+  const url = path ?? address;
   const field = useRef<HTMLInputElement>(null);
   // Null while the bar only says where the page is.
   const [draft, setDraft] = useState<string | null>(null);
@@ -137,6 +170,11 @@ function AddressBar({ tab, url }: { tab: string; url: string }) {
       className="relative min-w-0 flex-1"
       onSubmit={(event) => {
         event.preventDefault();
+        if (path !== null && (draft ?? path) === path) {
+          // Not an address to go to: `report.html` would read as a site.
+          field.current?.blur();
+          return useBrowser.setState({ focusing: tab });
+        }
         const address = parseAddress(draft ?? url);
         if (!address) return setRefused(true);
         setDraft(null);
@@ -173,7 +211,11 @@ function AddressBar({ tab, url }: { tab: string; url: string }) {
           // Back to the page, as in any browser.
           useBrowser.setState({ focusing: tab });
         }}
-        className={cn("h-7", draft === null && url && "text-transparent")}
+        // The text must not fade: it would show through the address at rest.
+        className={cn(
+          "h-7 transition-[border-color,background-color]",
+          draft === null && url && "text-transparent",
+        )}
       />
       {draft === null && url && (
         <span
@@ -181,7 +223,11 @@ function AddressBar({ tab, url }: { tab: string; url: string }) {
           data-testid="browser-address-resting"
           className="pointer-events-none absolute inset-0 flex items-center overflow-hidden px-2 text-xs/relaxed whitespace-nowrap"
         >
-          <RestingAddress url={url} />
+          {path === null ? (
+            <RestingAddress url={url} />
+          ) : (
+            <RestingPath path={path} />
+          )}
         </span>
       )}
       {refused && (
@@ -218,6 +264,17 @@ function said(
       title: "This connection is not private",
       description: `The certificate of ${host} cannot be trusted, so the page was not opened (${code}).`,
     };
+  if (kind === "file")
+    return code === "refused"
+      ? {
+          title: "This file cannot open as a page",
+          description:
+            "Only .html files open here, with the pictures, styles and scripts in their folder.",
+        }
+      : {
+          title: "The file is gone",
+          description: "It was moved or deleted.",
+        };
   if (kind === "crashed")
     return {
       title: "This page crashed",
@@ -292,7 +349,9 @@ function PageSlot({ tab, page }: { tab: string; page?: BrowserPage }) {
   return (
     <Notice icon={Alert02Icon} title={title} description={description}>
       <Button variant="outline" size="sm" onClick={() => act("reload")}>
-        {problem.kind === "crashed" ? "Reload" : "Try again"}
+        {problem.kind === "crashed" || problem.kind === "file"
+          ? "Reload"
+          : "Try again"}
       </Button>
     </Notice>
   );
@@ -351,7 +410,17 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
   const [clearing, setClearing] = useState(false);
   // A page has no address of its own until it starts to load.
   // An agent's tab is blank until main has it (BE-77).
-  const url = page?.url || tab.url || "";
+  const file = (page ? page.file : tab.file) ?? null;
+  const url = file ? "" : page?.url || tab.url || "";
+  const router = useRouter();
+  const showCode = () => {
+    if (!file) return;
+    const inMain = router.matchRoute({
+      to: "/w/$slug/files",
+      params: { slug: tab.slug },
+    });
+    void openPageCode(tab.slug, file, Boolean(inMain)).catch(() => {});
+  };
   const act = (action: BrowserAction) =>
     void findDesktopSurface("browser")?.act(tab.key, action);
 
@@ -418,7 +487,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
           />
         )}
         <div className="mx-1 flex min-w-0 flex-1">
-          <AddressBar tab={tab.key} url={url} />
+          <AddressBar tab={tab.key} url={url} path={file?.path ?? null} />
         </div>
         <ToolButton
           label={picking ? "Stop picking" : "Pick an element for the chat"}
@@ -445,18 +514,32 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
               aria-hidden="true"
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem
-              disabled={!isPageUrl(url)}
-              onClick={() =>
-                void findDesktopSurface("links")
-                  ?.openOutside(url)
-                  .catch(() => {})
-              }
-            >
-              <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.8} />
-              Open in {outside}
-            </DropdownMenuItem>
+          {/* Over the page, white as often as not: the menus' glass would
+              turn grey under light text in the dark. */}
+          <DropdownMenuContent align="end" className="dark:bg-popover/90 w-56">
+            {/* No way out for a file: main hands no .html to another app
+                (`DOCUMENT_TYPES`), as its default one runs the scripts. */}
+            {file ? (
+              <DropdownMenuItem
+                disabled={page?.problem?.code === "missing"}
+                onClick={showCode}
+              >
+                <HugeiconsIcon icon={SourceCodeIcon} strokeWidth={1.8} />
+                View code
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                disabled={!isPageUrl(url)}
+                onClick={() =>
+                  void findDesktopSurface("links")
+                    ?.openOutside(url)
+                    .catch(() => {})
+                }
+              >
+                <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.8} />
+                Open in {outside}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => setClearing(true)}>
               <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.8} />
               Clear browsing data
@@ -465,7 +548,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
         </DropdownMenu>
       </div>
       <AgentBar tab={tab.key} />
-      {url ? (
+      {url || file ? (
         <PageSlot tab={tab.key} page={page} />
       ) : (
         <Notice

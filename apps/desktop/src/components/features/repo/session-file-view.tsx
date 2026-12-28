@@ -5,7 +5,9 @@
 import type { CodeViewItem } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { isPageFile } from "#/../shared/browser";
 import type { FileView } from "#/../shared/worktree";
+import { OpenPageButton } from "#/components/shared/browser/open-page-button";
 import {
   FloatingFoot,
   FOOT_BAR,
@@ -200,6 +202,12 @@ export function SessionFileView({
               differ from the one in your project's folder.
             </TooltipContent>
           </Tooltip>
+          {view && view.kind !== "missing" && isPageFile(path) && (
+            <OpenPageButton
+              slug={slug}
+              file={{ folder: "session", conversation, path }}
+            />
+          )}
           {view && view.kind !== "missing" && (
             <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
               {fileSize(view.size)}

@@ -6,6 +6,7 @@ import { type BrowserPick, isPageUrl } from "../../../shared/browser";
 import { type PickRect, parsePickHints } from "../../../shared/pick";
 import { pngOf, windowRect } from "../pick/picture";
 import type { Guest } from "./guests";
+import { fileAt } from "./page-files";
 import { pickScript } from "./pick-script";
 
 /** Ours alone: 0 is the page's world and 999 is a preload's. */
@@ -16,8 +17,13 @@ function run(guest: Guest, code: string): Promise<unknown> {
   return guest.contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]);
 }
 
-/** The page's address without what may hold a secret: its query and hash. */
+/**
+ * Where the page is: its address without what may hold a secret, its query and
+ * hash; or its path in the project.
+ */
 function pageAddress(value: string): string | undefined {
+  const file = fileAt(value);
+  if (file) return file.path;
   if (!isPageUrl(value)) return undefined;
   const { origin, pathname } = new URL(value);
   return origin + pathname;
@@ -44,10 +50,13 @@ export async function pickOn(guest: Guest): Promise<BrowserPick | null> {
     ]);
     if (typeof answer !== "object" || answer === null) return null;
     const { rect, hints } = answer as { rect?: PickRect; hints?: object };
+    const url = contents.getURL();
     const known = parsePickHints({
       ...hints,
       route: undefined,
-      page: pageAddress(contents.getURL()),
+      // A file is its own source: a dev server wrote none in it.
+      ...(fileAt(url) && { source: undefined }),
+      page: pageAddress(url),
     });
     if (!known) return null;
     const window = BrowserWindow.fromWebContents(host);

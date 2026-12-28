@@ -32,6 +32,7 @@ describe("a page an agent may open", () => {
       "http://192.168.1.2:3000/",
       "file:///etc/passwd",
       "app://lanework/",
+      "lanework-page://p0/index.html",
       "javascript:alert(1)",
       "",
       null,

@@ -6,6 +6,7 @@ import {
   type BrowserAction,
   browserChannels,
   isPageUrl,
+  parseBrowserFile,
 } from "../../../shared/browser";
 import { broadcast, handle } from "../ipc";
 import { arity } from "../ipc-args";
@@ -16,6 +17,7 @@ import {
   go,
   guestOf,
   nameGuest,
+  openFile,
   pageOf,
   reload,
 } from "./guests";
@@ -53,14 +55,16 @@ export function registerBrowser(devUrl?: string): void {
   handle(browserChannels.attach, devUrl, (args, sender) => {
     const value = (arity(args, 1)[0] ?? {}) as Record<string, unknown>;
     if (!Number.isInteger(value.contentsId)) throw new Error("No such page");
-    return pageOf(
-      nameGuest(sender, {
-        tab: name(value.tab),
-        slug: name(value.slug),
-        project: name(value.project),
-        contentsId: value.contentsId as number,
-      }),
-    );
+    const file = value.file ? parseBrowserFile(value.file) : null;
+    const on = nameGuest(sender, {
+      tab: name(value.tab),
+      slug: name(value.slug),
+      project: name(value.project),
+      contentsId: value.contentsId as number,
+    });
+    // Named again as its project's key is read: the file is open by then.
+    if (file && !on.asked && !on.agent) void openFile(on, file);
+    return pageOf(on);
   });
   handle(browserChannels.navigate, devUrl, (args, sender) => {
     const [tab, url] = arity(args, 2);

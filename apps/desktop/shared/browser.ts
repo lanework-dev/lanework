@@ -38,14 +38,58 @@ export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
 /** Why a tab shows no page. */
 export interface BrowserProblem {
-  kind: "certificate" | "failed" | "crashed";
+  /** `file`: a project's file, whose `code` is `missing` or `refused`. */
+  kind: "certificate" | "failed" | "crashed" | "file";
   /** Chromium's name for it, such as `ERR_CONNECTION_REFUSED`. */
   code: string;
 }
 
+/**
+ * A project's file shown as a page (FE-290), as the window names it. Main finds
+ * the folder; the address it serves the page at never leaves main.
+ */
+export interface BrowserFile {
+  /** A linked folder's index, or `"session"` for `conversation`'s worktree. */
+  folder: number | "session";
+  conversation?: string;
+  /** Relative to that folder's repository. */
+  path: string;
+}
+
+/** Whether the Browser tab can show `path` as a page. */
+export function isPageFile(path: string): boolean {
+  return /\.html?$/i.test(path);
+}
+
+export function isSameFile(a: BrowserFile, b: BrowserFile): boolean {
+  return (
+    a.folder === b.folder &&
+    a.conversation === b.conversation &&
+    a.path === b.path
+  );
+}
+
+/**
+ * `value` from the window as a file.
+ *
+ * @throws When it is not one. Whether it is there is asked later.
+ */
+export function parseBrowserFile(value: unknown): BrowserFile {
+  const { folder, conversation, path } = (value ?? {}) as Partial<BrowserFile>;
+  if (typeof path !== "string" || !path || path.length > 4096)
+    throw new Error("A file is required");
+  if (folder === "session" && typeof conversation === "string")
+    return { folder, conversation, path };
+  if (typeof folder !== "number" || !Number.isInteger(folder) || folder < 0)
+    throw new Error("That is not one of this project's folders");
+  return { folder, path };
+}
+
 /** What a tab's page is, for its toolbar and its name. */
 export interface BrowserPage {
+  /** Empty for a project's file: `file` says which. */
   url: string;
+  file: BrowserFile | null;
   /** Text from the page: one capped line. */
   title: string;
   loading: boolean;
@@ -77,6 +121,8 @@ export interface BrowserAttach {
   project: string;
   /** The element's `getWebContentsId()`. */
   contentsId: number;
+  /** The project's file a blank page is to show (FE-290). */
+  file?: BrowserFile | null;
 }
 
 export interface DesktopBrowserApi {

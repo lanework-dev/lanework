@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type ComponentProps, useEffect, useState } from "react";
+import { isPageFile } from "#/../shared/browser";
 import {
   type IgnoreTarget,
   opensByDefault,
@@ -13,6 +14,7 @@ import {
 import { useProjectKey } from "#/hooks/use-project-key";
 import { historySearch } from "#/lib/history-search";
 import { ipcMessage } from "#/lib/ipc-error";
+import { openPageFile } from "#/stores/browser";
 import { parentDir, useFiles } from "#/stores/files";
 import { notify } from "#/stores/notify";
 import { IGNORE_FILES, ignorePath } from "#/stores/path-git";
@@ -245,6 +247,17 @@ export function PathMenuItems({
           >
             Open in Default App
           </ContextMenuItem>
+          {!isDir && isPageFile(relative) && (
+            <ContextMenuItem
+              disabled={!exists || !surface || !slug}
+              onClick={() =>
+                slug &&
+                openPageFile(slug, { folder: folder ?? 0, path: relative })
+              }
+            >
+              Open in Browser
+            </ContextMenuItem>
+          )}
           {showOpenInFiles && (
             <ContextMenuItem
               disabled={!exists || !slug || (isDir && !surface)}

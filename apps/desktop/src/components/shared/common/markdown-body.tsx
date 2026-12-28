@@ -14,6 +14,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { isPageFile } from "#/../shared/browser";
 import type { ImagePreview } from "#/../shared/conversation";
 import { opensByDefault } from "#/../shared/worktree";
 import { CodeBlock } from "#/components/shared/common/markdown-body.code-block";
@@ -404,7 +405,12 @@ export function FileBadge({
       <ContextMenu>
         <ContextMenuTrigger render={button} />
         <ContextMenuContent>
-          <ContextMenuItem onClick={() => open(path)}>
+          {isPageFile(path) && (
+            <ContextMenuItem onClick={() => opener(path)}>
+              Open in Browser
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem onClick={() => opener(path, line, "code")}>
             Open in Files
           </ContextMenuItem>
           {image && (

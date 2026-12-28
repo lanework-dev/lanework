@@ -31,6 +31,7 @@ test("what is no address is refused", () => {
     "javascript:alert(1)",
     "data:text/html,hi",
     "app://lanework/",
+    "lanework-page://p0/index.html",
     "chrome://gpu",
     "about:blank",
     "mailto:a@example.com",
@@ -49,6 +50,7 @@ test("a page is http(s) without credentials", () => {
   for (const value of [
     "file:///etc/passwd",
     "app://lanework/",
+    "lanework-page://p0/index.html",
     "about:blank",
     "https://u@example.com/",
     "",

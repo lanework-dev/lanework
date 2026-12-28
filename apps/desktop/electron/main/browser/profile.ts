@@ -3,6 +3,7 @@
 // is decided here, for the whole profile, whatever page asks.
 import { app, type Session, session, type WebContents } from "electron";
 import { BROWSER_PARTITION } from "../../../shared/browser";
+import { mayAsk, PAGE_SCHEME, servePage } from "./page-files";
 
 /** How long after a press or a key a page may write to the clipboard. */
 const PRESS_MS = 5_000;
@@ -93,6 +94,14 @@ export function browserProfile(): Session {
       );
     },
   );
+  // A project's own pages (FE-290), in this session and in no other: elsewhere
+  // the scheme has no handler. Each request is asked who makes it, whatever
+  // its kind; `onBeforeRequest` has one listener, and that one is taken.
+  ses.webRequest.onBeforeSendHeaders(
+    { urls: [`${PAGE_SCHEME}://*/*`] },
+    (details, callback) => callback({ cancel: !mayAsk(details) }),
+  );
+  ses.protocol.handle(PAGE_SCHEME, servePage);
   // `file:` has a handler of Electron's own in every session.
   ses.protocol.handle("file", () => new Response(null, { status: 403 }));
   // A page is told it is in Chrome, not which app this is and its version.

@@ -256,7 +256,7 @@ function SidePaneTabs({
                     : agent
                       ? `Used by ${agent.title}`
                       : page
-                        ? pageHost(page.url)
+                        ? (page.file?.path ?? pageHost(page.url))
                         : title
                 }
                 icon={
@@ -343,8 +343,11 @@ function SidePaneContent({
   const nameOf = (tab: SidePaneTab): TabName => {
     if (tab.kind === "browser") {
       const page = pages[tab.key];
-      const host = pageHost(page?.url ?? tab.url);
-      return { title: page?.title || host || "New page", lead: null };
+      const file = page ? page.file : tab.file;
+      const place = file
+        ? file.path.slice(file.path.lastIndexOf("/") + 1)
+        : pageHost(page?.url ?? tab.url);
+      return { title: page?.title || place || "New page", lead: null };
     }
     // The rail's list says whose chat it is: until then, no name is sure.
     if (tab.kind === "conversation" && !sessions)

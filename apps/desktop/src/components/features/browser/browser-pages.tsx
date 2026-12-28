@@ -71,10 +71,11 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
         slug: tab.slug,
         project,
         contentsId,
+        file: tab.file,
       })
       .then((state) => setPage(tab.key, state))
       .catch((error) => console.error("A page has no tab", error));
-  }, [contentsId, tab.key, tab.slug, project]);
+  }, [contentsId, tab.key, tab.slug, tab.file, project]);
   useEffect(() => {
     if (!attached || !visible || !focusing) return;
     element.current?.focus();

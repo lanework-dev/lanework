@@ -8,6 +8,7 @@ import { rmSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { shell } from "electron";
+import type { BrowserFile } from "../../../shared/browser";
 import {
   type BranchList,
   COMMIT_CARDS_MAX,
@@ -360,6 +361,18 @@ export async function worktreeDirectory(
   path: string,
 ): Promise<string> {
   return directoryAt(await top(project, folder), path);
+}
+
+/**
+ * The repository a page of the Browser tab is read from (FE-290): one of the
+ * project's folders, or a conversation's own worktree.
+ *
+ * @throws When there is none.
+ */
+export function pageRoot(slug: string, file: BrowserFile): Promise<string> {
+  return file.folder === "session"
+    ? sessionTop(slug, conversationIdOf(file.conversation))
+    : top(slugOf(slug), folderOf(file.folder));
 }
 
 /**

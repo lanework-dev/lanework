@@ -1,7 +1,12 @@
 // The web pages of the side panel's Browser tabs (FE-286), as main reports
 // them. The tabs themselves are in `side-pane.ts`; the pages are main's.
 import { create } from "zustand";
-import { type BrowserPage, isPageUrl } from "#/../shared/browser";
+import {
+  type BrowserFile,
+  type BrowserPage,
+  isPageUrl,
+  isSameFile,
+} from "#/../shared/browser";
 import type {
   AgentCursor,
   AgentTab,
@@ -10,6 +15,7 @@ import type {
 import { findDesktopSurface } from "#/server/desktop";
 import { useBoard } from "./board";
 import { mainComposer } from "./composer-handoff";
+import { useFiles } from "./files";
 import { notify } from "./notify";
 import { browserTabs, useSidePane } from "./side-pane";
 
@@ -92,7 +98,7 @@ export function openAgentTab({ project, id }: AgentTab): void {
 export function navigateTab(tab: string, url: string): void {
   useBrowser.setState({ focusing: tab });
   if (!useBrowser.getState().pages[tab]) {
-    useSidePane.getState().setBrowserUrl(tab, url);
+    useSidePane.getState().setBrowserPage(tab, url);
     return;
   }
   void findDesktopSurface("browser")
@@ -119,6 +125,45 @@ export function openPort(port: number): void {
   );
   if (open) pane.selectTab(open.key);
   else pane.openBrowser(pane.slug, `${origin}/`);
+}
+
+/** Show a project's file as a page (FE-290): in the tab that has it, else in a new one. */
+export function openPageFile(slug: string, file: BrowserFile): void {
+  const pane = useSidePane.getState();
+  const { pages } = useBrowser.getState();
+  const open = pane.tabs.find((tab) => {
+    if (tab.kind !== "browser" || tab.slug !== slug) return false;
+    // Where the tab is now, which a link may have changed.
+    const page = pages[tab.key];
+    const has = page ? page.file : tab.file;
+    return has ? isSameFile(has, file) : false;
+  });
+  if (open) pane.selectTab(open.key);
+  else pane.openBrowserFile(slug, file);
+}
+
+/**
+ * Show the code of a page's file, in a tab beside it.
+ *
+ * @param inMain The Files page is in the main view: it shows it, not a tab.
+ */
+export async function openPageCode(
+  slug: string,
+  { folder, conversation, path }: BrowserFile,
+  inMain: boolean,
+): Promise<void> {
+  const pane = useSidePane.getState();
+  if (folder === "session") {
+    if (conversation) pane.openSessionFile(slug, conversation, path);
+    return;
+  }
+  const linked =
+    folder > 0
+      ? (await findDesktopSurface("projects")?.folder.list(slug))?.[folder]
+      : undefined;
+  const at = linked && { index: folder, path: linked.path };
+  useFiles.getState().reveal(slug, path, { folder: at });
+  if (!inMain) pane.openFile(slug, path, at);
 }
 
 /** Pick an element of `tab`'s page into the chat beside it. */
@@ -155,8 +200,9 @@ export function reopenPages(): void {
   const { pages, epoch } = useBrowser.getState();
   const pane = useSidePane.getState();
   for (const tab of browserTabs(pane)) {
-    const url = pages[tab.key]?.url;
-    if (isPageUrl(url)) pane.setBrowserUrl(tab.key, url);
+    const page = pages[tab.key];
+    if (page?.file) pane.setBrowserPage(tab.key, page.file);
+    else if (isPageUrl(page?.url)) pane.setBrowserPage(tab.key, page.url);
   }
   useBrowser.setState({ pages: {}, picking: null, epoch: epoch + 1 });
 }
