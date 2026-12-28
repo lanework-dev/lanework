@@ -927,8 +927,8 @@ export function conductorTurn(
 
 /** The most a handoff summary may hold (FE-178). */
 export const HANDOFF_MAX = 1500;
-const HANDOFF_OPEN = "<lanework_handoff>";
-const HANDOFF_CLOSE = "</lanework_handoff>";
+export const HANDOFF_OPEN = "<lanework_handoff>";
+export const HANDOFF_CLOSE = "</lanework_handoff>";
 
 /** What a wrap-up asks about rules (PD-14): suggestions, never rules. */
 const WRAP_UP_RULES =
@@ -957,13 +957,13 @@ export function wrapUpPrompt(
 }
 
 /** The handoff a wrap-up reply holds, trimmed and capped; null for none. */
-export function parseHandoff(text: string): string | null {
+export function parseHandoff(text: string, max = HANDOFF_MAX): string | null {
   const end = text.lastIndexOf(HANDOFF_CLOSE);
   if (end === -1) return null;
   const start = text.lastIndexOf(HANDOFF_OPEN, end);
   if (start === -1) return null;
   const summary = text.slice(start + HANDOFF_OPEN.length, end).trim();
-  return summary ? summary.slice(0, HANDOFF_MAX) : null;
+  return summary ? summary.slice(0, max) : null;
 }
 
 /** The `- path` entries of a block's lines, the loaded marker taken off. */

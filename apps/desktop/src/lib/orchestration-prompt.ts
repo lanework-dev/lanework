@@ -49,6 +49,7 @@ import {
   Target02Icon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons";
+import { withoutRolls } from "#/../shared/conductor-roll";
 import type { Turn } from "#/../shared/conversation";
 import {
   LEAD_REF_PATTERN,
@@ -186,8 +187,10 @@ export function visibleText(raw: string): string {
 }
 
 /** `turns` as the chat shows them (see {@link visibleText}). */
-export function visibleTurns(turns: Turn[]): Turn[] {
-  let changed = false;
+export function visibleTurns(all: Turn[]): Turn[] {
+  // BE-80: what a roll-over asked the conductor, and its answer.
+  const turns = withoutRolls(all);
+  let changed = turns !== all;
   const next = turns.flatMap((turn): Turn[] => {
     if (turn.role === "user") {
       const text = visibleText(turn.text);
@@ -227,5 +230,5 @@ export function visibleTurns(turns: Turn[]): Turn[] {
       },
     ];
   });
-  return changed ? next : turns;
+  return changed ? next : all;
 }

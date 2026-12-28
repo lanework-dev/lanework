@@ -10,6 +10,7 @@
 // span, then the newest backwards; shown oldest first.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, extname } from "node:path";
+import { ROLL_HANDOFF_MAX } from "../../../shared/conductor-roll";
 import { SESSIONS_ENV } from "../../../shared/conductor-sessions";
 import {
   AGENT_LABELS,
@@ -373,8 +374,10 @@ export function handoffTitle(text: string): string | null {
 
 // ─── The links, old -> new ──────────────────────────────────────────────────
 
-/** Handoffs remembered, at most; the oldest go first. */
+/** Handoffs remembered, at most; the oldest that are no thread's go first. */
 const KEEP = 1000;
+/** The most proposals of one session a roll-over's link keeps (BE-80). */
+export const ROLLED_PROPOSALS_MAX = 50;
 
 const AGENTS: readonly ConversationAgent[] = ["claude", "codex", "opencode"];
 
@@ -432,6 +435,35 @@ function storedLink(value: unknown): ConversationHandoff | null {
         : null,
     ...(v.thread === true ? { thread: true } : {}),
     ...(forkedOf(v.forked) ?? {}),
+    ...(rolledOf(v.rolled) ?? {}),
+  };
+}
+
+/** A link's `rolled` off the file, checked; null when it has none (BE-80). */
+function rolledOf(
+  value: unknown,
+): { rolled: NonNullable<ConversationHandoff["rolled"]> } | null {
+  const v = value as Record<string, unknown> | null | undefined;
+  if (!v || typeof v !== "object" || typeof v.handoff !== "string") return null;
+  return {
+    rolled: {
+      handoff: v.handoff.slice(0, ROLL_HANDOFF_MAX),
+      proposals: (Array.isArray(v.proposals) ? v.proposals : [])
+        .flatMap((entry) => {
+          const p = (entry ?? {}) as Record<string, unknown>;
+          return typeof p.id === "string"
+            ? [
+                {
+                  id: p.id,
+                  title: typeof p.title === "string" ? p.title : "",
+                  afterTurn:
+                    typeof p.afterTurn === "string" ? p.afterTurn : null,
+                },
+              ]
+            : [];
+        })
+        .slice(-ROLLED_PROPOSALS_MAX),
+    },
   };
 }
 
@@ -594,22 +626,39 @@ export function createHandoffStore(file: string) {
     return cache;
   }
 
-  function persist(handoffs: ConversationHandoff[]): void {
-    writing = writing
-      .then(async () => {
-        await mkdir(dirname(file), { recursive: true });
-        const temp = `${file}.${process.pid}.tmp`;
-        await writeFile(temp, JSON.stringify({ handoffs }));
-        await rename(temp, file);
-      })
-      .catch(() => {
-        // The memory copy still answers this run.
-      });
+  /** Hold `handoffs` from now on, and write them; settled once written. */
+  function persist(handoffs: ConversationHandoff[]): Promise<void> {
+    cache = handoffs;
+    index = null;
+    chains.clear();
+    const write = writing.then(async () => {
+      await mkdir(dirname(file), { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify({ handoffs }));
+      await rename(temp, file);
+    });
+    // The memory copy still answers this run.
+    writing = write.catch(() => undefined);
+    return write;
   }
 
   return {
-    async record(link: ConversationHandoff): Promise<void> {
+    /**
+     * Keep `link`.
+     *
+     * @param sure Wait until it is on disk, and take it back when it could
+     *   not be written: a link lost at the next start would cut its thread.
+     * @param signal With `sure`: aborted before the link is on disk, it is
+     *   taken back in the same tick, and never comes back.
+     * @throws Only when `sure`, and it could not be written or was aborted.
+     */
+    async record(
+      link: ConversationHandoff,
+      sure = false,
+      signal?: AbortSignal,
+    ): Promise<void> {
       const all = [...(await load()), link];
+      signal?.throwIfAborted();
       // NOTE: Threads are never cut short: the oldest links that are no
       // thread's go first, so a long-lived thread keeps its whole chain.
       let over = all.length - KEEP;
@@ -618,10 +667,34 @@ export function createHandoffStore(file: string) {
         over--;
         return false;
       });
-      cache = kept.slice(Math.max(0, kept.length - KEEP));
-      index = null;
-      chains.clear();
-      persist(cache);
+      const written = persist(kept);
+      if (!sure) return void written.catch(() => undefined);
+      const takeBack = () => {
+        const without = (cache ?? []).filter((entry) => entry !== link);
+        void persist(without).catch(() => undefined);
+      };
+      signal?.addEventListener("abort", takeBack, { once: true });
+      try {
+        await written;
+      } catch (error) {
+        if (!signal?.aborted) takeBack();
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", takeBack);
+      }
+      signal?.throwIfAborted();
+    },
+    /**
+     * Drop the thread `id` is in, for one deleted for good: a roll-over's
+     * link holds text of the chat.
+     */
+    async forget(id: string): Promise<void> {
+      const all = await load();
+      const ids = new Set(chainNow(id).map((part) => part.conversation));
+      if (ids.size === 0) return;
+      await persist(
+        all.filter((link) => !link.thread || !ids.has(link.to.conversation)),
+      );
     },
     /** Read the file, once: the sync `now` answers from what it holds. */
     ready: async (): Promise<void> => {

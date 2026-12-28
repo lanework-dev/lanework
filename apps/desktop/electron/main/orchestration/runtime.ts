@@ -242,6 +242,8 @@ export interface OrchestrationEngines {
   close(project: string, conversation: string): Promise<void>;
   settingsOf(conversation: string): ComposerSettings | null;
   alive(project: string): string[];
+  /** The session a conversation's thread runs on now (BE-80); absent, itself. */
+  newestOf?(conversation: string): string;
   /** Keep an idle conversation's process alive, or let it end again. */
   keep?(project: string, conversation: string, on: boolean): void;
 }
@@ -1163,6 +1165,16 @@ export class Orchestrator {
     return engines;
   }
 
+  /**
+   * The native session a run's lead runs on now. The page names the lead by
+   * its thread's id, which stays while the sessions under it change (a
+   * switch of agent, a roll-over); its process and its events carry the
+   * newest one's.
+   */
+  private leadNow(run: OrchestrationRun): string {
+    return this.deps.engines()?.newestOf?.(run.lead) ?? run.lead;
+  }
+
   private own(record: RunRecord, task: OrchestrationTask): TaskPrivate {
     record.tasks[task.id] ??= privateOf();
     return record.tasks[task.id] as TaskPrivate;
@@ -1285,7 +1297,8 @@ export class Orchestrator {
     if (!conversation) return null;
     for (const record of this.records.values()) {
       const { run } = record;
-      if (run.project !== project || run.lead !== conversation) continue;
+      if (run.project !== project || this.leadNow(run) !== conversation)
+        continue;
       if (run.status === "active" || run.status === "paused") return record;
     }
     return null;
@@ -1317,7 +1330,10 @@ export class Orchestrator {
     if (!endpoint) return null;
     for (const record of this.records.values()) {
       const { run } = record;
-      if (run.project !== target.project || run.lead !== target.conversation)
+      if (
+        run.project !== target.project ||
+        this.leadNow(run) !== target.conversation
+      )
         continue;
       if (run.status !== "active" && run.status !== "paused") continue;
       const token = this.tokenOf.get(run.id);
@@ -1342,7 +1358,7 @@ export class Orchestrator {
     for (const record of this.records.values())
       if (
         record.run.project === event.project &&
-        record.run.lead === event.conversation
+        this.leadNow(record.run) === event.conversation
       ) {
         if (engine.state === "idle") this.leadReached(record);
         else {
@@ -1445,7 +1461,7 @@ export class Orchestrator {
         );
         await this.deps
           .engines()
-          ?.stop(run.project, run.lead)
+          ?.stop(run.project, this.leadNow(run))
           .catch(() => {});
       }
       this.touch(
@@ -3341,7 +3357,7 @@ export class Orchestrator {
     const engines = this.deps.engines();
     if (!engines) return;
     const { run } = record;
-    const state = await engines.state(run.project, run.lead);
+    const state = await engines.state(run.project, this.leadNow(run));
     if (state.state !== "idle" && state.state !== "error") return;
     const changed = [...set];
     set.clear();
@@ -3437,7 +3453,7 @@ export class Orchestrator {
 
   private leadSettings(record: RunRecord): ComposerSettings {
     const engines = this.deps.engines();
-    const known = engines?.settingsOf(record.run.lead) ?? null;
+    const known = engines?.settingsOf(this.leadNow(record.run)) ?? null;
     return settingsFor(record.run.leadAgent, known ?? DEFAULT_SETTINGS);
   }
 
@@ -3452,7 +3468,7 @@ export class Orchestrator {
       const engines = this.engines();
       const deadline = Date.now() + 30 * 60_000;
       for (;;) {
-        const state = await engines.state(run.project, run.lead);
+        const state = await engines.state(run.project, this.leadNow(run));
         if (state.state === "terminal") {
           run.reason =
             "The lead's conversation is open in a terminal, which cannot reach the run. Close it there, then Resume.";
@@ -3463,8 +3479,9 @@ export class Orchestrator {
         if (Date.now() > deadline) return;
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
-      if (engines.alive(run.project).includes(run.lead))
-        await engines.release(run.project, run.lead).catch(() => {});
+      const lead = this.leadNow(run);
+      if (engines.alive(run.project).includes(lead))
+        await engines.release(run.project, lead).catch(() => {});
       await engines.send(
         run.project,
         run.lead,
@@ -4001,7 +4018,7 @@ export class Orchestrator {
       await this.stopWorkers(record, "interrupted", "the user paused the run");
       await this.deps
         .engines()
-        ?.stop(run.project, run.lead)
+        ?.stop(run.project, this.leadNow(run))
         .catch(() => {});
       this.touch(
         record,
@@ -4060,7 +4077,7 @@ export class Orchestrator {
           Object.assign(task, { status: "cancelled", updatedAt: Date.now() });
       await this.deps
         .engines()
-        ?.stop(run.project, run.lead)
+        ?.stop(run.project, this.leadNow(run))
         .catch(() => {});
       for (const task of run.tasks)
         this.endCheck(record, task, "the run was stopped during the check");
@@ -4551,7 +4568,7 @@ export class Orchestrator {
     const { run } = record;
     if (!this.tokenOf.has(run.id)) refuse("Connection revoked or unauthorized");
     const engines = this.engines();
-    const lead = await engines.state(run.project, run.lead);
+    const lead = await engines.state(run.project, this.leadNow(run));
     if (lead.state !== "running" && lead.state !== "starting")
       refuse(
         "The control CLI only works while the lead's turn runs. Retrying outside a turn will not help.",

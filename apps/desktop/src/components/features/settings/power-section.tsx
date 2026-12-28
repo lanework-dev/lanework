@@ -195,6 +195,22 @@ export function PowerSection() {
                 />
               ),
             },
+            {
+              label: "Continue in a fresh session",
+              byline: "Claude conductors",
+              description:
+                "Before a chat gets full, its conductor writes a handoff and goes on in a new session. It stays one chat, and only moves while idle.",
+              keywords:
+                "roll over fresh session handoff continue compact compaction context full limit conductor assistant claude long chat wrap up",
+              control: (
+                <Switch
+                  aria-label="Continue in a fresh session"
+                  checked={settings?.rollOver ?? false}
+                  disabled={settings === null}
+                  onCheckedChange={(rollOver) => change({ rollOver })}
+                />
+              ),
+            },
           ],
         },
         {

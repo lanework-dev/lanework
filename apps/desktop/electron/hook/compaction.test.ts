@@ -30,7 +30,8 @@ test("the PreCompact text is a constant with nothing to interpolate", () => {
     PRECOMPACT_INSTRUCTION,
     /\$\{|[A-Z]{2,}-\d+|[0-9a-f]{8}-/,
   );
-  assert.match(PRECOMPACT_INSTRUCTION, /exact words/);
+  assert.match(PRECOMPACT_INSTRUCTION, /exact words of only the last 15/);
+  assert.match(PRECOMPACT_INSTRUCTION, /older ones.*still in force/);
   assert.match(PRECOMPACT_INSTRUCTION, /"do not"/);
   assert.match(PRECOMPACT_INSTRUCTION, /open question/);
   assert.match(PRECOMPACT_INSTRUCTION, /last tool result/);

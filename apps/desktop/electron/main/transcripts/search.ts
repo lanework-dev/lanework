@@ -98,6 +98,14 @@ export interface SearchSessionsRunOptions
   signal?: AbortSignal;
   /** The home folder the CLIs' stores are under; the user's own when unset. */
   home?: string;
+  /**
+   * The chat a session is a later part of, by its first session; null for
+   * one of its own. A match in any part of a chat is then that chat's, once
+   * (BE-80).
+   */
+  chatOf?: (
+    sessionId: string,
+  ) => Pick<SessionMatch, "sessionId" | "harness"> | null;
 }
 
 /** One transcript file that may be searched. */
@@ -152,11 +160,13 @@ export async function searchSessions(
   const finder = makeFinder(query, options);
   const deadline = Date.now() + (options.timeoutMs ?? 10_000);
   const found = new Map<string, SessionMatch>();
-  const keep = (match: SessionMatch) => {
+  const keep = (said: SessionMatch) => {
+    const match = { ...said, ...options.chatOf?.(said.sessionId) };
     const key = `${match.harness}:${match.sessionId}`;
     const had = found.get(key);
     if (!had) return void found.set(key, match);
-    // Two files of one session (a Codex thread and its conversation).
+    // Two files of one session (a Codex thread and its conversation), or two
+    // sessions of one chat.
     for (const line of match.lines)
       if (had.lines.length < LINES_PER_SESSION) had.lines.push(line);
     if (match.at > had.at) had.at = match.at;
@@ -873,7 +883,10 @@ export function registerSessionSearch(devUrl: string | undefined): void {
     import("electron"),
     import("../ipc"),
     import("../projects/session"),
-  ]).then(([{ ipcMain }, { assertTrustedSender }, { projectFolders }]) => {
+    import("../terminal/thread-rail"),
+  ]).then((loaded) => {
+    const [{ ipcMain }, { assertTrustedSender }] = loaded;
+    const [, , { projectFolders }, { chatOfSession }] = loaded;
     const running = new Map<number, AbortController>();
     ipcMain.handle(
       fsSearchChannels.sessions,
@@ -908,6 +921,7 @@ export function registerSessionSearch(devUrl: string | undefined): void {
             regex: asked.regex === true,
             caseSensitive: asked.caseSensitive === true,
             signal: controller.signal,
+            chatOf: chatOfSession,
           });
         } catch (error) {
           // A query typed over is no answer anybody waits for.

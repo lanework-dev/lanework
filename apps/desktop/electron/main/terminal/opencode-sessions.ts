@@ -468,6 +468,35 @@ export function opencodeOwns(
   });
 }
 
+/**
+ * {@link opencodeOwns}, for one part of a chat that is deleted whole
+ * (BE-80): "not there" only when the database said so, or there is none.
+ *
+ * @throws When there is one and it could not be read.
+ */
+export async function opencodeHas(
+  dataDir: string,
+  folder: string,
+  id: string,
+): Promise<boolean> {
+  const has = await withOpencodeDb<boolean | null>(
+    dataDir,
+    null,
+    (db, schema) => {
+      const row = opencodeSessionIn(db, schema, folder, id);
+      return row !== null && row.parent === null;
+    },
+  );
+  if (has !== null) return has;
+  const there = await stat(join(dataDir, "opencode.db")).then(
+    () => true,
+    (error: NodeJS.ErrnoException) =>
+      error.code !== "ENOENT" && error.code !== "ENOTDIR",
+  );
+  if (there) throw new Error("OpenCode's database could not be read.");
+  return false;
+}
+
 /** One session of `folder`'s written since a watch last looked. */
 export interface OpencodeChange {
   id: string;

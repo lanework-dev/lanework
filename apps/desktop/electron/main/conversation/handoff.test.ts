@@ -4,7 +4,7 @@
 // a handoff to a new conversation never does. The context block of a thread
 // carries every session's turns, without the blocks they started with.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -42,6 +42,57 @@ function link(
     ...(thread ? { thread: true } : {}),
   };
 }
+
+describe("a link that must last", () => {
+  test("one that cannot be written is taken back, and says so", async () => {
+    // A file where its folder should be: nothing can be written in it.
+    writeFileSync(join(dir, "taken"), "");
+    const store = createHandoffStore(join(dir, "taken", "links.json"));
+    await store.record(link(1, 2, true));
+    assert.equal(await store.newestOf(id(1)), id(2));
+    await assert.rejects(store.record(link(2, 3, true), true));
+    assert.equal(await store.newestOf(id(1)), id(2));
+  });
+
+  test("one given up on is taken back at once, and for good", async () => {
+    const file = join(dir, "late.json");
+    const store = createHandoffStore(file);
+    await store.record(link(1, 2, true), true);
+    const late = new AbortController();
+    const recorded = store.record(link(2, 3, true), true, late.signal);
+    // Held in memory already, its write still under way.
+    await Promise.resolve();
+    assert.equal(store.now.newestOf(id(1)), id(3));
+    late.abort();
+    assert.equal(store.now.newestOf(id(1)), id(2));
+    await assert.rejects(recorded);
+    // Given up on before it began.
+    await assert.rejects(store.record(link(2, 4, true), true, late.signal));
+    await store.flushed();
+    assert.equal(store.now.newestOf(id(1)), id(2));
+    assert.equal(await createHandoffStore(file).newestOf(id(1)), id(2));
+  });
+
+  test("once it is written, giving up changes nothing", async () => {
+    const store = createHandoffStore(join(dir, "kept.json"));
+    const late = new AbortController();
+    await store.record(link(1, 2, true), true, late.signal);
+    late.abort();
+    assert.equal(store.now.newestOf(id(1)), id(2));
+  });
+
+  test("a thread deleted for good leaves none", async () => {
+    const file = join(dir, "forget.json");
+    const store = createHandoffStore(file);
+    await store.record(link(1, 2, true));
+    await store.record(link(2, 3, true), true);
+    await store.record(link(5, 6, true), true);
+    await store.forget(id(2));
+    assert.deepEqual(await store.chainOf("p", id(1)), []);
+    assert.equal(await createHandoffStore(file).newestOf(id(1)), id(1));
+    assert.equal(await createHandoffStore(file).newestOf(id(5)), id(6));
+  });
+});
 
 describe("thread chains", () => {
   test("chainOf, headOf and newestOf follow the in-place links only", async () => {
@@ -101,6 +152,43 @@ describe("thread chains", () => {
     await again.ready();
     assert.equal(again.now.headOf(id(2)), id(1));
     assert.equal((await again.chainOf("p", id(1)))[0]?.model, "m-from");
+  });
+
+  test("a roll-over's handoff and proposals survive a restart (BE-80)", async () => {
+    const file = join(dir, "rolled.json");
+    const store = createHandoffStore(file);
+    const rolled = {
+      handoff: "Goal: ship.",
+      proposals: [{ id: "p-1", title: "Ship it", afterTurn: "a-1" }],
+    };
+    await store.record({
+      ...link(1, 2, true, ["claude", "claude"]),
+      rolled,
+    });
+    await store.flushed();
+    const again = createHandoffStore(file);
+    assert.deepEqual(
+      (await again.chainOf("p", id(2)))[1]?.link?.rolled,
+      rolled,
+    );
+  });
+
+  test("a full file drops old handoffs, never a thread's link (BE-80)", async () => {
+    const file = join(dir, "full.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        handoffs: [
+          link(5001, 5002, false),
+          ...Array.from({ length: 1000 }, (_, at) => link(at, at + 1, true)),
+        ],
+      }),
+    );
+    const store = createHandoffStore(file);
+    await store.record(link(1000, 1001, true));
+    assert.equal(store.now.headOf(id(1001)), id(0));
+    assert.equal(store.now.newestOf(id(0)), id(1001));
+    assert.equal(store.now.chainOf(id(0)).length, 1002);
   });
 
   test("a cycle in the file never loops", async () => {

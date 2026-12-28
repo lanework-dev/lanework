@@ -242,38 +242,79 @@ export async function isFolderChat(
   where: "live" | "archive",
   rollout: string | null = null,
 ): Promise<boolean> {
-  if (!isAgentSessionId(id)) return false;
+  return hasFolderChat(home, folder, agent, id, where, rollout).catch(
+    () => false,
+  );
+}
+
+/** What `read` answers, or `missing` when there is no such file. */
+async function unlessGone<T>(read: Promise<T>, missing: T): Promise<T> {
   try {
-    if (agent === "claude") {
-      const dir =
-        where === "live"
-          ? claudeLive(home, folder)
-          : claudeArchive(home, folder);
-      const head = lines(await readRange(join(dir, `${id}.jsonl`), 0, CHUNK), {
-        head: true,
-      });
-      const cwd = head.find((line) => typeof line.cwd === "string")?.cwd;
-      return cwd === undefined || cwd === folder;
-    }
-    if (agent !== "codex") return false;
-    if (where === "archive")
-      return (await codexArchived(home, folder)).some(
-        (entry) => entry.id === id && entry.parent === null,
-      );
-    if (!rollout) return false;
-    const head = lines(await readRange(rollout, 0, META_CHUNK), { head: true });
-    const meta = head.find((line) => line.type === "session_meta")?.payload as
-      | Record<string, unknown>
-      | undefined;
-    return (
-      !!meta &&
-      meta.id === id &&
-      meta.cwd === folder &&
-      codexRole(meta).kind === "conversation"
+    return await read;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return missing;
+    throw new Error(
+      `A file of this conversation could not be read${code ? ` (${code})` : ""}.`,
     );
-  } catch {
+  }
+}
+
+/**
+ * {@link isFolderChat}, for one part of a chat that is moved or deleted
+ * whole (BE-80): a part with no file is passed over, so one whose file is
+ * there and cannot be read must never look like it.
+ *
+ * @throws When that cannot be told.
+ */
+export async function hasFolderChat(
+  home: string,
+  folder: string,
+  agent: TerminalAgent,
+  id: string,
+  where: "live" | "archive",
+  rollout: string | null = null,
+): Promise<boolean> {
+  if (!isAgentSessionId(id)) return false;
+  if (agent === "claude") {
+    const dir =
+      where === "live" ? claudeLive(home, folder) : claudeArchive(home, folder);
+    const text = await unlessGone(
+      readRange(join(dir, `${id}.jsonl`), 0, CHUNK),
+      null,
+    );
+    if (text === null) return false;
+    const cwd = lines(text, { head: true }).find(
+      (line) => typeof line.cwd === "string",
+    )?.cwd;
+    return cwd === undefined || cwd === folder;
+  }
+  if (agent !== "codex") return false;
+  if (where === "archive") {
+    // A rollout is named by its id: `codexArchived` leaves out one it cannot
+    // read, so that one is read here first.
+    const dir = codexArchive(home);
+    const names = await unlessGone(readdir(dir), []);
+    for (const name of names)
+      if (name.includes(id)) await unlessGone(rolloutHead(join(dir, name)), "");
+    return (await codexArchived(home, folder)).some(
+      (entry) => entry.id === id && entry.parent === null,
+    );
+  }
+  if (!rollout) {
+    await unlessGone(readdir(join(home, ".codex", "sessions")), []);
     return false;
   }
+  const text = await unlessGone(readRange(rollout, 0, META_CHUNK), null);
+  const meta = lines(text ?? "", { head: true }).find(
+    (line) => line.type === "session_meta",
+  )?.payload as Record<string, unknown> | undefined;
+  return (
+    !!meta &&
+    meta.id === id &&
+    meta.cwd === folder &&
+    codexRole(meta).kind === "conversation"
+  );
 }
 
 /**

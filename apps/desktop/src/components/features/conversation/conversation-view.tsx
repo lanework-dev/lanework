@@ -457,7 +457,12 @@ function ConversationPage({
   // transcript lands ("claude" fused with an OpenCode `ses_…` id) is refused
   // (terminal:agent-facts "A valid conversation is required"). The hook
   // skips until the agent is known, then reads with the right pair.
-  const readFacts = useConversationFacts(project, agent, id);
+  // BE-80: a thread's context is its newest session's; `id` is its first's.
+  const readFacts = useConversationFacts(
+    project,
+    agent,
+    conversation?.turns.at(-1)?.session?.conversation ?? id,
+  );
 
   const [settings, setSettings] = useState<ComposerSettings | null>(null);
   // A conversation just started from the new page: its first message,

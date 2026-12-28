@@ -43,6 +43,7 @@ import {
   type PermissionAnswer,
   type PermissionRequest,
   readCrossSession,
+  settingsFor,
   type Turn,
 } from "../../../shared/conversation";
 import { USER_DENIED } from "../../../shared/permission-words";
@@ -53,6 +54,7 @@ import {
 } from "../accounts/instances";
 import { AGY_DEFAULT_INSTANCE_ID } from "../antigravity/paths";
 import { toolPolicyHint } from "../connectors/flags";
+import { belowMinimumNow } from "../harness/minimums";
 import {
   agentEnv,
   assistantAsks,
@@ -101,6 +103,7 @@ import { type McpInit, mcpConfigOf, readInit } from "./mcp-probe";
 import { OpenCodeEngine, type OpenCodeEngineDeps } from "./opencode-engine";
 import { Held, type Outgoing, sameSettings } from "./queue";
 import type { StandingRules } from "./standing-rules";
+import type { ThreadGate } from "./thread-gate";
 import {
   buildTurns,
   inputText,
@@ -271,6 +274,32 @@ interface EngineDeps {
    * app's. Absent, 200k (PD-12).
    */
   compactWindow?: CompactWindowOf;
+  /**
+   * How much of one Bash result a conductor's process gets inline (BE-80);
+   * null where the user has a limit of their own.
+   */
+  bashOutputCap?: (
+    env: Record<string, string | undefined>,
+    folder: string,
+  ) => Promise<number | null>;
+  /**
+   * Why a conductor's Claude may not run `tool` now, null when it may: a
+   * roll-over's turn runs none but its own (BE-80). Asked before each tool,
+   * whatever the permission mode.
+   */
+  toolDeny?: (conversation: string, tool: string) => string | null;
+  /**
+   * Where each send goes (BE-80): the newest session of its thread. Absent,
+   * the conversation it names.
+   */
+  gate?: ThreadGate;
+  /** The CLI native session `conversation` runs on, for a send moved to it. */
+  threadAgent?: (conversation: string) => ConversationAgent | null;
+  /**
+   * Something other than a send takes hold of `conversation` (a Stop, a
+   * terminal, a close): asked before it does, and waited on.
+   */
+  taking?: (project: string, conversation: string) => Promise<void> | undefined;
 }
 
 /** `AskUserQuestion`'s questions, or null when its input is not that shape. */
@@ -465,6 +494,14 @@ export class Engine implements ConversationEngine {
   deltaTimer: ReturnType<typeof setTimeout> | null = null;
   /** Resolves when the current child exits. */
   exited: Promise<void> = Promise.resolve();
+  /** Set while the process is being ended ({@link halt}): it takes no turn. */
+  halting: Promise<void> | null = null;
+  /** Let go for good: no process may start here any more. */
+  closed = false;
+  /** How many turns were started here: which one a Stop was for. */
+  private delivery = 0;
+  /** Whether the process asks main before each tool (`EngineDeps.toolDeny`). */
+  private asksTools: Promise<boolean> = Promise.resolve(false);
   /**
    * The running process loads user settings only: Claude has no trust on
    * record for the folder (FE-77/D3). Set again at every start.
@@ -612,13 +649,16 @@ export class Engine implements ConversationEngine {
    *
    * Rejects when the CLI refuses, stops, or does not answer in time.
    */
-  control(request: Record<string, unknown>): Promise<Record<string, unknown>> {
+  control(
+    request: Record<string, unknown>,
+    ms = this.deps.controlTimeoutMs ?? 10_000,
+  ): Promise<Record<string, unknown>> {
     const id = `lanework-${randomUUID()}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.controls.delete(id);
         reject(new Error("Claude did not answer."));
-      }, this.deps.controlTimeoutMs ?? 10_000);
+      }, ms);
       this.controls.set(id, { resolve, reject, timer });
       try {
         this.write({ type: "control_request", request_id: id, request });
@@ -786,8 +826,16 @@ export class Engine implements ConversationEngine {
       worker,
       asAssistant,
       workerToolDeny(target),
+      // BE-80: an older CLI keeps its own limit (the setting needs 2.1.261,
+      // under Lanework's floor). A lookup that fails sets none.
+      early && !belowMinimumNow("claude")
+        ? ((await this.deps
+            .bashOutputCap?.(env, this.folder)
+            .catch(() => null)) ?? null)
+        : null,
     );
     this.mcp = { init: null, config: mcpConfigOf(args), env };
+    if (this.closed) throw new Error("This conversation was closed.");
     const child = spawn(cli.file, args, {
       cwd: this.folder,
       env,
@@ -861,6 +909,22 @@ export class Engine implements ConversationEngine {
       this.error = error.message;
       exit(null, null);
     });
+    // BE-80: a conductor's process asks main before each tool. The only stop
+    // that holds in every permission mode, over an allow rule and with
+    // `disableAllHooks` set; it changes nothing the model is sent.
+    this.asksTools =
+      asConductor && this.deps.toolDeny
+        ? this.control(
+            {
+              subtype: "initialize",
+              hooks: { PreToolUse: [{ hookCallbackIds: ["lanework-tools"] }] },
+            },
+            TOOL_HOOK_MS,
+          ).then(
+            () => true,
+            () => false,
+          )
+        : Promise.resolve(false);
   }
 
   /**
@@ -1255,6 +1319,33 @@ export class Engine implements ConversationEngine {
     const id = line.request_id;
     const request = (line.request ?? {}) as Record<string, unknown>;
     if (typeof id !== "string") return;
+    if (request.subtype === "hook_callback") {
+      // The one hook asked for in `start`: a tool about to run.
+      const { tool_name: tool } = (request.input ?? {}) as {
+        tool_name?: unknown;
+      };
+      const why = this.deps.toolDeny?.(
+        this.conversation,
+        typeof tool === "string" ? tool : "",
+      );
+      this.write({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: id,
+          response: why
+            ? {
+                hookSpecificOutput: {
+                  hookEventName: "PreToolUse",
+                  permissionDecision: "deny",
+                  permissionDecisionReason: why,
+                },
+              }
+            : {},
+        },
+      });
+      return;
+    }
     if (request.subtype !== "can_use_tool") {
       // Nothing else is ours to answer; say so rather than leave it hanging.
       this.write({
@@ -1616,6 +1707,7 @@ export class Engine implements ConversationEngine {
    * @throws When the process cannot be started or written to.
    */
   async deliver(out: Outgoing): Promise<void> {
+    this.delivery++;
     this.busy = true;
     this.posted = false;
     this.error = null;
@@ -1625,9 +1717,20 @@ export class Engine implements ConversationEngine {
     this.rateLimit = null;
     this.apiError = null;
     // No process yet: it boots first.
-    if (!this.child) this.starting = true;
+    const ending = this.halting;
+    if (!this.child || ending) this.starting = true;
     this.emitState();
     try {
+      // NOTE: A Stop that took unsent messages back is still ending the
+      // process (`onResult`): it is there, but takes nothing any more, and a
+      // write to it failed with "Claude is not running" (BE-80).
+      if (ending) {
+        this.quiet = true;
+        await ending;
+        this.quiet = false;
+        this.busy = true;
+        this.error = null;
+      }
       const was = this.applied;
       const restart =
         !this.child ||
@@ -1677,6 +1780,11 @@ export class Engine implements ConversationEngine {
       this.compacting = null;
       this.deps.remember(this.conversation, out.settings);
       this.clearRows();
+      if (out.hidden) {
+        if (!(await this.asksTools))
+          throw new Error("This Claude does not ask before its tools.");
+        if (!out.hidden.live()) throw new Error("Not sent: called off.");
+      }
       this.post(out);
       this.posted = true;
       this.emitState();
@@ -1684,6 +1792,12 @@ export class Engine implements ConversationEngine {
       this.pump();
     } catch (error) {
       this.busy = false;
+      // NOTE: Stopped before it was sent, it gets no `result` to clear the
+      // Stop: the next turn then hid its usage limit, and the Stop's timer
+      // ended it halfway. A process being ended clears it as it starts again.
+      if (this.settleTimer) clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+      if (!this.halting) this.stopping = false;
       throw error;
     }
   }
@@ -1701,7 +1815,15 @@ export class Engine implements ConversationEngine {
    *
    * Ended while busy (a restart in `deliver`), its exit is quiet.
    */
-  async halt(): Promise<void> {
+  halt(): Promise<void> {
+    this.halting ??= this.end().finally(() => {
+      this.halting = null;
+    });
+    return this.halting;
+  }
+
+  /** {@link halt}'s work, once however many ask. */
+  private async end(): Promise<void> {
     const child = this.child;
     if (!child) return;
     this.stopping = true;
@@ -1731,12 +1853,14 @@ export class Engine implements ConversationEngine {
     // turn of its own, so the process ends at the interrupt's `result`.
     if (this.inflight.length) this.reclaim = true;
     this.emitState();
+    const { delivery } = this;
     try {
       await this.control({ subtype: "interrupt" });
     } catch {
-      this.child?.kill("SIGINT");
+      if (delivery === this.delivery) this.child?.kill("SIGINT");
     }
-    this.settleSoon(null, STOP_SETTLE_MS);
+    // The answer may come after that turn is over and another has begun.
+    if (delivery === this.delivery) this.settleSoon(null, STOP_SETTLE_MS);
   }
 
   /**
@@ -1759,6 +1883,9 @@ export class Engine implements ConversationEngine {
 
 /** How long a turn may wait for its `result` after the CLI went quiet. */
 const SETTLE_MS = 2500;
+
+/** How long a process may take to say it will ask before each tool: it boots. */
+const TOOL_HOOK_MS = 60_000;
 
 /** Longer after Stop: a tool being torn down may take a moment to answer. */
 const STOP_SETTLE_MS = 5000;
@@ -2189,14 +2316,9 @@ export function createEngines(input: EngineDeps) {
     },
 
     /**
-     * Queue `out` behind a running turn, or write it now.
-     *
-     * It goes through the CLI of `agent`, the conversation's own. A pty
-     * already running Claude on the conversation wins, and its state is the
-     * answer.
-     *
-     * @throws When the engine must change while a turn is still running, or
-     *   the send fails.
+     * {@link sendNow} to the newest session of `conversation`'s thread, once
+     * no swap of it is under way (BE-80). A turn meant for an older session
+     * goes on the CLI and settings of the newest one.
      */
     async send(
       project: string,
@@ -2205,25 +2327,80 @@ export function createEngines(input: EngineDeps) {
       out: Outgoing,
       agent: ConversationAgent = "claude",
     ): Promise<EngineState> {
+      const deliver = (newest: string): Promise<EngineState> => {
+        if (newest === conversation)
+          return api.sendNow(project, conversation, folder, out, agent);
+        const on =
+          engines.get(keyOf(project, newest))?.agent ??
+          deps.threadAgent?.(newest) ??
+          agent;
+        if (on !== agent)
+          out.settings = settingsFor(
+            on,
+            lastSettings.get(newest) ?? out.settings,
+          );
+        return api.sendNow(project, newest, folder, out, on);
+      };
+      return deps.gate
+        ? deps.gate.send(conversation, deliver)
+        : deliver(conversation);
+    },
+
+    /** The newest session of `conversation`'s thread, the one that runs. */
+    newestOf(conversation: string): string {
+      return deps.gate?.newestOf(conversation) ?? conversation;
+    },
+
+    /** The first session of `conversation`'s thread. */
+    headOf(conversation: string): string {
+      return deps.gate?.headOf(conversation) ?? conversation;
+    },
+
+    /**
+     * Queue `out` behind a running turn, or write it now, to exactly this
+     * native session: {@link send} is what everyone but a swap calls.
+     *
+     * It goes through the CLI of `agent`, the conversation's own. A pty
+     * already running Claude on the conversation wins, and its state is the
+     * answer.
+     *
+     * @throws When the engine must change while a turn is still running, or
+     *   the send fails.
+     */
+    async sendNow(
+      project: string,
+      conversation: string,
+      folder: string,
+      out: Outgoing,
+      agent: ConversationAgent = "claude",
+    ): Promise<EngineState> {
       const key = keyOf(project, conversation);
-      // An idle engine being ended (FE-125): let it go, then start afresh.
-      const ending = reaping.get(engines.get(key) as ConversationEngine);
-      if (ending) await ending;
-      let engine = engines.get(key);
-      if (engine && (engine.folder !== folder || engine.agent !== agent)) {
-        if (engine.busy) throw new Error("A turn is still running.");
-        await engine.halt();
-        engines.delete(key);
-        engine = undefined;
-      }
-      if (engine?.busy || engine?.held.length) {
-        await engine.accept(out);
-        return engine.state();
-      }
-      if (!engine?.alive()) {
+      let engine: ConversationEngine | undefined;
+      // NOTE: Looked at again after each wait: another send, or an end, may
+      // have come meanwhile, and only the engine in the map can be stopped.
+      for (;;) {
+        engine = engines.get(key);
+        // An idle engine being ended (FE-125): let it go, then start afresh.
+        const ending = engine && reaping.get(engine);
+        if (ending) {
+          await ending;
+          continue;
+        }
+        if (engine && (engine.folder !== folder || engine.agent !== agent)) {
+          if (engine.busy) throw new Error("A turn is still running.");
+          await end(key, engine);
+          continue;
+        }
+        if (engine?.busy || engine?.held.length) {
+          await engine.accept(out);
+          return engine.state();
+        }
+        if (engine?.alive()) break;
         // NOTE: Single writer: a pty already running Claude on it wins.
         const terminal = await terminalState(project, conversation);
         if (terminal) return terminal;
+        if (engines.get(key) === engine && !(engine && reaping.has(engine)))
+          break;
       }
       if (!engine) {
         engine = make(agent, project, conversation, folder);
@@ -2355,7 +2532,17 @@ export function createEngines(input: EngineDeps) {
       return Boolean(engine?.alive() && engine.untrusted);
     },
 
-    async stop(project: string, conversation: string): Promise<void> {
+    /**
+     * Stop the running turn.
+     *
+     * @param own The swap that sent this turn stops it itself (BE-80).
+     */
+    async stop(
+      project: string,
+      conversation: string,
+      own = false,
+    ): Promise<void> {
+      if (!own) await deps.taking?.(project, conversation);
       await engines.get(keyOf(project, conversation))?.stop();
     },
 
@@ -2382,6 +2569,25 @@ export function createEngines(input: EngineDeps) {
       const taken = engine?.held.remove(id) ?? null;
       engine?.emitState();
       return taken;
+    },
+
+    /**
+     * Forget hidden turn `id` (BE-80), stopped or never sent: the process a
+     * Stop is ending has gone, and neither the turn nor its failure is left
+     * for the user to see.
+     */
+    async endHidden(
+      project: string,
+      conversation: string,
+      id: string,
+    ): Promise<void> {
+      const engine = engines.get(keyOf(project, conversation));
+      if (!(engine instanceof Engine)) return;
+      await engine.halting;
+      // NOTE: Stopped before the CLI took it in, it waits in the queue again
+      // (`Held.restore`), and the next send would let it go.
+      engine.held.remove(id);
+      if (!engine.busy) engine.error = null;
     },
 
     resumeQueue(project: string, conversation: string): void {
@@ -2439,6 +2645,7 @@ export function createEngines(input: EngineDeps) {
       project: string,
       conversation: string,
     ): Promise<EngineState> {
+      await deps.taking?.(project, conversation);
       const terminalId = await deps
         .terminalOn(project, conversation, pids())
         .catch(() => null);
@@ -2467,14 +2674,43 @@ export function createEngines(input: EngineDeps) {
      * @throws When a turn is still running.
      */
     async release(project: string, conversation: string): Promise<void> {
+      await deps.taking?.(project, conversation);
       const key = keyOf(project, conversation);
       const engine = engines.get(key);
       if (!engine) return;
       if (engine.busy) throw new Error("Stop the running turn first.");
-      await engine.halt();
-      engines.delete(key);
-      engine.emitState();
-      deps.agentsChanged?.();
+      await (reaping.get(engine) ?? end(key, engine));
+    },
+
+    /**
+     * End every idle process of `conversation`, whichever project's it is,
+     * before its files are moved (BE-80).
+     *
+     * @param dropQueue Messages one still has to send go with it.
+     * @returns False, with none ended, when one works, waits for an answer or
+     *   has messages to send.
+     */
+    async rest(conversation: string, dropQueue = false): Promise<boolean> {
+      const mine = [...engines].filter(
+        ([, engine]) => engine.conversation === conversation,
+      );
+      if (
+        mine.some(
+          ([, engine]) =>
+            engine.busy ||
+            (engine.held.length > 0 && !dropQueue) ||
+            engine.permissions.size > 0,
+        )
+      )
+        return false;
+      await Promise.all(
+        mine.map(([key, engine]) => {
+          kept.delete(key);
+          engine.held.clear();
+          return reaping.get(engine) ?? end(key, engine);
+        }),
+      );
+      return true;
     },
 
     /**
@@ -2622,10 +2858,17 @@ export function createEngines(input: EngineDeps) {
      * transcript: a CLI killed mid-turn leaves its last turn open there, and
      * they kept spinning for `STALE_MS` after the engine said idle.
      */
-    async close(project: string, conversation: string): Promise<void> {
+    async close(
+      project: string,
+      conversation: string,
+      own = false,
+    ): Promise<void> {
+      if (!own) await deps.taking?.(project, conversation);
       const key = keyOf(project, conversation);
       const engine = engines.get(key);
       if (!engine) return;
+      // A process still on its way up here must not come up after this.
+      if (engine instanceof Engine) engine.closed = true;
       engine.held.clear();
       if (engine.busy && engine.alive()) {
         await engine.stop().catch(() => {});
@@ -2736,13 +2979,15 @@ export function createEngines(input: EngineDeps) {
     engine.permissions.size === 0;
 
   /**
-   * End an idle engine's process: as `release`, the next send makes a fresh
-   * engine that resumes the session, and waits on `reaping` meanwhile.
+   * End an idle engine's process: the next send makes a fresh engine that
+   * resumes the session, and waits on `reaping` meanwhile.
    *
-   * NOTE: Called in the same tick as the `reapable` check, so a send cannot
-   * slip in between and find the engine busy halfway through its halt.
+   * NOTE: Called in the same tick as the check that it is idle, so a send
+   * cannot slip in between and find the engine busy halfway through its halt.
    */
   function end(key: string, engine: ConversationEngine): Promise<void> {
+    // As `close`: out of the map, a process here could not be stopped.
+    if (engine instanceof Engine) engine.closed = true;
     const done = engine
       .halt()
       .catch(() => {})

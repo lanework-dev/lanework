@@ -18,6 +18,7 @@ import {
 import { shQuote } from "../harness/rules";
 import { runInTerminal } from "../harness/terminal";
 import { broadcast, handle } from "../ipc";
+import { sessionsOfRow } from "../terminal/thread-rail";
 import {
   assignRoutine,
   conversationInstance,
@@ -90,13 +91,20 @@ function targetArg(value: unknown): InstanceTarget {
   switch (v.kind) {
     case "tab":
       return { kind: "tab", id: id("id") };
-    case "chat":
+    case "chat": {
+      const harness = harnessArg(v.harness);
+      const conversation = id("conversation");
+      // BE-80: the page names a thread by its first session; the account is
+      // the newest one's, which runs.
+      const newest = sessionsOfRow(harness, conversation).at(-1);
       return {
         kind: "chat",
         project: id("project"),
-        conversation: id("conversation"),
-        harness: harnessArg(v.harness),
+        conversation:
+          newest?.agent === harness ? newest.conversation : conversation,
+        harness,
       };
+    }
     case "routine":
       return { kind: "routine", id: id("id"), harness: harnessArg(v.harness) };
     default:

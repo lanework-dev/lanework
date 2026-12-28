@@ -878,6 +878,11 @@ export interface HandoffTurn {
   at: string;
   /** What the context block carried. */
   carried: HandoffCarried;
+  /**
+   * Lanework moved a conductor's full chat to a fresh session by itself
+   * (BE-80), on the same agent: the handoff the old session wrote.
+   */
+  rolled?: { handoff: string };
   session?: TurnSession;
 }
 
@@ -1039,7 +1044,8 @@ export interface Conversation {
    * How many turns come before `turns`: `read` sends only the newest
    * ({@link windowStart}), and `readBefore` pages back through the rest.
    * 0 or absent: `turns` is all main holds (still `truncated` past
-   * {@link CONVERSATION_READ_MAX}).
+   * {@link CONVERSATION_READ_MAX}). In a thread whose oldest sessions were
+   * left unread (BE-80) it is only a place, larger than the count.
    */
   earlier?: number;
   /**
@@ -1828,6 +1834,12 @@ export interface ConversationHandoff {
    * `turns` how many there were, for when the id is not found.
    */
   forked?: { from: string; lastTurn: string | null; turns: number };
+  /**
+   * Made by a conductor's roll-over (BE-80), not by `switchAgent`: the
+   * handoff `from` wrote, and the proposals planned in it, so a read of the
+   * thread's end needs none of its earlier transcripts.
+   */
+  rolled?: { handoff: string; proposals: EarlierProposal[] };
 }
 
 /**
@@ -2155,6 +2167,11 @@ export interface PowerSettings {
    */
   compactWindow: CompactWindow;
   /**
+   * Move a conductor's Claude chat to a fresh session by itself before it
+   * compacts (BE-80), while it is idle.
+   */
+  rollOver: boolean;
+  /**
    * What the app's environment sets for each CLI's compact variable, as main
    * read it (FE-258/D6): it wins over both settings. Answered by main only,
    * never saved: {@link checkPowerSettings} drops it.
@@ -2270,6 +2287,7 @@ const DEFAULT_POWER_SETTINGS: PowerSettings = {
   warmCap: 3,
   lwkMode: "always",
   compactWindow: "200k",
+  rollOver: true,
 };
 
 /** Whatever was on disk or sent, with anything unknown at its default. */
@@ -2298,6 +2316,10 @@ export function checkPowerSettings(value: unknown): PowerSettings {
     compactWindow: isCompactWindow(saved.compactWindow)
       ? saved.compactWindow
       : DEFAULT_POWER_SETTINGS.compactWindow,
+    rollOver:
+      typeof saved.rollOver === "boolean"
+        ? saved.rollOver
+        : DEFAULT_POWER_SETTINGS.rollOver,
   };
 }
 
@@ -2770,6 +2792,8 @@ export const conversationChannels = {
   /** Settings → Power saver (FE-126). */
   powerGet: "conversation:power-get",
   powerSet: "conversation:power-set",
+  /** Whether a conversation's composer holds something unsent (BE-80). */
+  typing: "conversation:typing",
   engineState: "conversation:engine-state",
   /** What fills a Claude conversation's window, by its CLI (FE-224). */
   contextUsage: "conversation:context-usage",
@@ -3027,6 +3051,16 @@ export interface DesktopConversationApi {
   /** Settings → Power saver (FE-126). */
   power: () => Promise<PowerSettings>;
   setPower: (settings: PowerSettings) => Promise<PowerSettings>;
+  /**
+   * Say that a conversation's composer holds text or files not sent yet, or
+   * no longer does: its chat is not moved to a fresh session meanwhile
+   * (BE-80). Never what was typed.
+   */
+  setTyping: (
+    project: string,
+    conversation: string,
+    typing: boolean,
+  ) => Promise<void>;
   engineState: (project: string, conversation: string) => Promise<EngineState>;
   /**
    * What fills the window, as Claude's CLI counts it (FE-224): the running

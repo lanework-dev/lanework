@@ -36,6 +36,15 @@ import {
   wrapUpPrompt,
 } from "../../../shared/conductor-prompt";
 import {
+  isRollText,
+  lastMessages,
+  ROLL_MESSAGES,
+  ROLL_REQUEST,
+  rollAskPrompt,
+  rollHandoff,
+  withoutRolls,
+} from "../../../shared/conductor-roll";
+import {
   ALL_PROJECTS,
   type PaidStartAnswer,
   type PaidStartInfo,
@@ -255,11 +264,12 @@ import {
   sessionTitleOf,
   setChainSteps,
   setRailEngines,
-  setRailThreads,
+  setRailHushed,
   setSessionUserAccess,
   settleAntigravitySession,
   threadsChanged,
 } from "../terminal";
+import { archiveAgentTranscript } from "../terminal/agent-archive";
 import { readAgentFacts } from "../terminal/agent-facts";
 import { releaseConductor } from "../terminal/agent-marks";
 import { runningBackgroundCount } from "../terminal/background-tasks";
@@ -268,8 +278,9 @@ import {
   opencodeGoKey,
   opencodeServiceUsage,
 } from "../terminal/opencode-usage";
+import { sessionsOfRow, setRailThreads } from "../terminal/thread-rail";
 import { onCodexReset, usageWindowsOf } from "../terminal/usage";
-import { agentHomeDir } from "../test-seams";
+import { agentHomeDir, testEnv } from "../test-seams";
 import { markTurnCut } from "../transcripts/activity";
 import { claudeSessionTokens } from "../transcripts/tokens";
 import { probeAntigravityOptions } from "./antigravity-engine";
@@ -283,6 +294,7 @@ import {
   keptAntigravityModels,
 } from "./antigravity-models";
 import { awaitingNotice, createAwaitingLedger } from "./awaiting";
+import { bashOutputCap } from "./bash-output";
 import { markCardRun } from "./card-runs";
 import { createChatActivity } from "./chat-activity";
 import { createAgentCli, createClaudeCli } from "./claude-cli";
@@ -296,7 +308,7 @@ import {
   latestCodexProposal,
   readCodexConversation,
 } from "./codex-transcript";
-import { compactEnv } from "./compact-window";
+import { claudeCompactPoint, compactEnv } from "./compact-window";
 import {
   CONTINUE_REQUEST,
   conductorRunsOf,
@@ -308,6 +320,7 @@ import {
   wrapReplyOf,
 } from "./conductor-manage";
 import { ConductorMemoryStore } from "./conductor-memory";
+import { ConductorRolls } from "./conductor-roll";
 import { ConductorSessions } from "./conductor-sessions";
 import { type ConductorStopDeps, stopConductor } from "./conductor-stop";
 import { createContextUsageStore } from "./context-usage-store";
@@ -321,6 +334,7 @@ import {
   createHandoffStore,
   handoffBudget,
   handoffTitle,
+  ROLLED_PROPOSALS_MAX,
 } from "./handoff";
 import { type ImageScope, openableImage, previewImage } from "./image-preview";
 import { createLinkPreviews } from "./link-preview";
@@ -381,6 +395,7 @@ import {
   appCompactWindow,
   idleLimitMs,
   readPowerSettings,
+  rollOverOn,
   warmCap,
   writePowerSettings,
 } from "./power";
@@ -393,6 +408,7 @@ import {
   rankCommands,
   suggestFiles,
 } from "./suggest";
+import { ThreadGate } from "./thread-gate";
 import { indexTurns, readThread, type ThreadSession } from "./thread-read";
 import {
   claudeFacts,
@@ -1563,6 +1579,31 @@ const earlierProposals = new Map<
   }
 >();
 
+/** The index of the last turn `test` takes, or -1. */
+function lastTurnAt(
+  turns: readonly Turn[],
+  test: (turn: Turn) => boolean,
+): number {
+  let at = turns.length - 1;
+  while (at >= 0 && !test(turns[at] as Turn)) at--;
+  return at;
+}
+
+/** A roll-over's waits, when a spec makes them short (BE-80). */
+function rollTimes(): { idleMs?: number; sweepMs?: number } {
+  const idleMs = Number(testEnv("LANEWORK_TEST_ROLL_IDLE_MS"));
+  return idleMs > 0 ? { idleMs, sweepMs: Math.ceil(idleMs / 4) } : {};
+}
+
+/** The most chats remembered as holding a draft (BE-80); the oldest go. */
+const TYPING_MAX = 200;
+/** More turns than one session holds, to tell a thread's sessions apart. */
+const SESSION_SPAN = 1_000_000;
+/** How long a hidden turn's end may take to reach its transcript (BE-80). */
+const ROLL_READ_MS = 5_000;
+/** How long a hidden turn may take to stop before its process ends. */
+const ROLL_HALT_MS = 10_000;
+
 /** The most of {@link ConversationSummary.anchor}, by `turnBytes`. */
 const ANCHOR_BYTES = CONVERSATION_WINDOW_BYTES / 4;
 
@@ -1680,6 +1721,22 @@ function summaryOf(
     proposals,
     anchor,
   };
+}
+
+/**
+ * `summary` with the proposals planned in the sessions a read left out, as
+ * the roll-overs after each one kept them (BE-80), oldest first.
+ *
+ * @param after The sessions that follow each one left out.
+ */
+function withUnread(
+  summary: ConversationSummary,
+  after: readonly ChainSession[],
+): ConversationSummary {
+  const unread = after.flatMap((entry) => entry.link?.rolled?.proposals ?? []);
+  return unread.length
+    ? { ...summary, proposals: [...unread, ...summary.proposals] }
+    : summary;
 }
 
 /**
@@ -2250,9 +2307,28 @@ export function registerConversation(
   // its thread's on the rail: its first prompt may list it before then.
   setRailThreads({
     chainOf: (id) => joining.get(id)?.rail ?? handoffs.now.chainOf(id),
+    settle: async (id) => rolls?.yield(id),
+    // Newest first: it is the one that works, if any does.
+    hold: (id, by) =>
+      gate.hold(
+        id,
+        sessionsOfRow("claude", id)
+          .map((part) => part.conversation)
+          .reverse(),
+        (native) => engines.rest(native, by === "user"),
+      ),
+    forget: (id) => handoffs.forget(id),
   });
   /** Threads a `switchAgent` is running on, by head: one at a time. */
   const switching = new Set<string>();
+  // BE-80: every send goes to its thread's newest session, and waits while
+  // the thread is moved to another one.
+  const gate = new ThreadGate(handoffs.now);
+  // BE-80: conductors' full chats, moved to a fresh session while idle. Set
+  // once the engines are (`new ConductorRolls` below).
+  let rolls: ConductorRolls | null = null;
+  /** Chats whose composer holds something unsent, `project\0head`. */
+  const typing = new Set<string>();
   const tagOf = (session: ChainSession): TurnSession => ({
     conversation: session.conversation,
     agent: session.agent,
@@ -2393,6 +2469,8 @@ export function registerConversation(
   const askedAt = new Map<string, number>();
   const askedKey = (project: string, id: string) => `${project}\0${id}`;
   const tell = (raw: ConversationEvent) => {
+    // BE-80: a roll-over's own turns are shown and told to no one.
+    if (rolls?.onEvent(raw)) return;
     // A routine's run answers this ask itself, at once: nobody is waited
     // on, so no window, island, notification or phone hears of it.
     if (routines.answersAlone(raw)) {
@@ -2706,7 +2784,10 @@ export function registerConversation(
   const limits = createUsageLimits({
     emit: (state) =>
       broadcast(conversationChannels.usageLimitsEvent, threadLimits(state)),
-    running: (agent) => engines.running(agent),
+    // A roll-over's turn is no work a limit stopped, nor one to continue
+    // later (BE-80): it fails by itself, and the chat stays as it was.
+    running: (agent) =>
+      engines.running(agent).filter((turn) => !rolls?.hides(turn.conversation)),
     stop: (project, conversation) => engines.stop(project, conversation),
     send: async (project, conversation, text) => {
       const settings =
@@ -2803,6 +2884,7 @@ export function registerConversation(
     // is told, unless a focused window already shows it (`notify`).
     peerMessage: (project, conversation, message) =>
       void (async () => {
+        rolls?.reached(conversation);
         const { project: found } = await knownProject(project);
         if (!found) return;
         // BE-06: a titled message is told by its title.
@@ -2831,7 +2913,9 @@ export function registerConversation(
         if (file && (await markTurnCut(file, agent)))
           tell({ type: "moved", project, conversation });
       })().catch(() => {}),
-    outcome: (outcome) => limits.report(outcome),
+    outcome: (outcome) => {
+      if (!rolls?.onOutcome(outcome)) limits.report(outcome);
+    },
     // BE-16: a conductor's process keeps its role whoever starts it (a
     // peer's message, a routine, a resume), as `ownConductorOf` reads it.
     ownConductor: (project, agent, conversation) =>
@@ -2848,6 +2932,14 @@ export function registerConversation(
         : null;
       return lead?.compactWindow ?? appCompactWindow();
     },
+    bashOutputCap: (env, folder) => bashOutputCap(env, folder, agentHome()),
+    gate,
+    taking: (_project, conversation) => rolls?.taking(conversation),
+    toolDeny: (conversation, tool) => rolls?.denies(conversation, tool) ?? null,
+    threadAgent: (conversation) =>
+      handoffs.now
+        .chainOf(conversation)
+        .find((entry) => entry.conversation === conversation)?.agent ?? null,
   });
   // FE-197/D3: a chat moved to another harness instance. Conductor,
   // session, chain-step and worker turns all run on these engines: the
@@ -2862,9 +2954,11 @@ export function registerConversation(
       throw new Error(
         "An Antigravity chat stays on the account it started on.",
       );
+    // The page names a thread by its first session; its newest one runs.
+    await rolls?.yield(target.conversation);
     await engines.setInstance(
       target.project,
-      target.conversation,
+      handoffs.now.newestOf(target.conversation),
       target.harness,
       instance.id,
     );
@@ -3097,7 +3191,12 @@ export function registerConversation(
     .catch(() => undefined);
   onAgentsAllowed(() => void engines.restartAll());
   setChainSteps((project, id) => conductors.isChainStep(project, id));
-  setRailEngines(engines.doing);
+  // BE-80: a roll-over's own turn is no work of the conversation's.
+  setRailEngines((id) => {
+    const doing = engines.doing(id);
+    return doing === "turn" && rolls?.hides(id) ? "idle" : doing;
+  });
+  setRailHushed((id) => rolls?.hushes(id) ?? false);
 
   /**
    * The page's answer to a permission or question card: its gate (a session
@@ -3300,7 +3399,9 @@ export function registerConversation(
       // between is in the ring: it wins over the state read first.
       const before = stream.seq(project, head);
       let engine = await engines.state(project, thread.newest);
-      const read = await readWhole(project, head);
+      if (rolls?.hides(thread.newest)) engine = { state: "idle" };
+      const whole = await readWhole(project, head);
+      const read = { ...whole, turns: withoutRolls(whole.turns) };
       const seq = stream.seq(project, head);
       if (seq > before)
         for (const event of stream.replay(project, head, before).events ?? [])
@@ -3317,7 +3418,9 @@ export function registerConversation(
     },
     earlier: async (project, conversation, before, limit) => {
       await ready;
-      const { turns } = await readWhole(project, conversation);
+      const turns = withoutRolls(
+        (await readWhole(project, conversation)).turns,
+      );
       let end = turns.length - 1;
       while (end >= 0 && turns[end]?.id !== before) end--;
       if (end < 0) return null;
@@ -3573,9 +3676,11 @@ export function registerConversation(
     read: (project, conversation) => readWhole(project, conversation),
     alive: (project, conversation) =>
       engines.alive(project).includes(handoffs.now.newestOf(conversation)),
-    working: (project, conversation) =>
-      engines.pending(project, handoffs.now.newestOf(conversation))?.working ??
-      false,
+    working: (project, conversation) => {
+      const native = handoffs.now.newestOf(conversation);
+      if (rolls?.hides(native)) return false;
+      return engines.pending(project, native)?.working ?? false;
+    },
     headOf: (conversation) => handoffs.now.headOf(conversation),
     conductorOf: (project, conversation) => conductorNow(project, conversation),
     sendHidden: async (project, conversation, text) => {
@@ -3830,14 +3935,15 @@ export function registerConversation(
   const lanework = laneworkAdapter({
     body: (message) => withSummary(message.summary, message.text),
     deliver: async (to, text) => {
-      const queued =
-        engines.pending(to.project, to.conversation)?.working ?? false;
-      const settings =
-        (await store.of(to.conversation)) ?? (await store.last());
+      // NOTE: The newest session now: Claude's own channel falls back here
+      // minutes after `to` was resolved (BE-80).
+      const native = handoffs.now.newestOf(to.conversation);
+      const queued = engines.pending(to.project, native)?.working ?? false;
+      const settings = (await store.of(native)) ?? (await store.last());
       await sendTo(
         sendRequest({
           project: to.project,
-          conversation: to.conversation,
+          conversation: native,
           text,
           attachments: [],
           settings,
@@ -4176,7 +4282,10 @@ export function registerConversation(
       "claude";
     const [parts, whole] = await Promise.all([
       conductorPartsIn(project, lead, agent),
-      readWhole(project, head).catch(() => null),
+      // Its last rules and context: the thread's end has both (BE-80).
+      tailOf(project, head)
+        .then((from) => readWhole(project, head, from))
+        .catch(() => null),
     ]);
     return phoneTurns.wrap(`${project}\0${head}`, {
       typed,
@@ -4890,6 +4999,9 @@ export function registerConversation(
     onHandoff?: (handoff: string) => void,
     onAsking?: () => void,
   ): Promise<SessionResults["conductors.reset"]> => {
+    // BE-80: a chat being moved is let go first, so what resets it finds one
+    // session, idle.
+    if (conversation) await rolls?.yield(conversation.id);
     const giveBack = manageCap.take(project, lead.id, lead.name);
     // A wrap-up the conductor already answered counts, handoff or not:
     // asking again and again is what the cap is for.
@@ -5173,16 +5285,19 @@ export function registerConversation(
     // of ours holds it, and the cut `processEnded` records died with the
     // app (quit kills the CLI mid-turn, e.g. while AskUserQuestion waits):
     // the transcript still ends on a tool call and read as working, so the
-    // chat spun with nothing to answer. A live or warm engine records its
-    // own cut, hence `!pending`; a Claude in a terminal (its pid file)
-    // reads as one there, not idle.
-    if (agent === "claude" && read.working && !pending) {
+    // chat spun with nothing to answer. With an engine that is there and idle
+    // only an answered turn is over (`markTurnCut`): the CLI writes a turn's
+    // closing line only when a Stop hook ran, and nothing at all after a
+    // `/compact` (BE-80). A Claude in a terminal (its pid file) reads as one
+    // there, not idle.
+    if (agent === "claude" && read.working && !pending?.working) {
       const now = await engines.state(project, conversation);
       if (
         now.state === "idle" &&
         (await markTurnCut(
           transcriptPath(agentHome(), folder, conversation),
           "claude",
+          pending !== null,
         ))
       ) {
         read = await readAny(folder, conversation);
@@ -5258,6 +5373,7 @@ export function registerConversation(
       to: side(session),
       at: link.at,
       carried: link.carried,
+      ...(link.rolled ? { rolled: { handoff: link.rolled.handoff } } : {}),
       session: tagOf(session),
     };
     markers.set(link, marker);
@@ -5272,18 +5388,23 @@ export function registerConversation(
    * For a thread: every session's turns in order, each tagged with its
    * session, a `handoff` turn before each later session; named by its head,
    * and its agent, working, settings and the rest its newest session's.
+   *
+   * @param from Read from the thread's `from`-th session on ({@link tailOf}),
+   *   whose marker is then the first turn. Default: from its head.
    */
   const readWhole = async (
     project: string,
     conversation: string,
+    from = 0,
   ): Promise<Conversation> => {
     const { chain } = await threadOf(project, conversation);
     const newest = chain.at(-1);
     const head = chain[0];
-    if (!head || !newest) return readSession(project, conversation);
+    if (!head || !newest)
+      return unhidden(conversation, await readSession(project, conversation));
     const turns: Turn[] = [];
     let truncated = false;
-    for (let at = 0; at < chain.length - 1; at++) {
+    for (let at = from; at < chain.length - 1; at++) {
       const session = chain[at] as ChainSession;
       if (at > 0) {
         const marker = markerOf(chain, at);
@@ -5309,13 +5430,60 @@ export function registerConversation(
     const newestTag = tagOf(newest);
     for (const turn of ownTurns(newest.link, last.turns))
       turns.push(tag(turn, newestTag));
-    return {
+    return unhidden(newest.conversation, {
       ...last,
       id: head.conversation,
       turns,
       truncated: truncated || last.truncated,
-    };
+    });
   };
+  /** `read` as the chat's: a roll-over's own turn is no work (BE-80). */
+  const unhidden = (native: string, read: Conversation): Conversation =>
+    read.working && rolls?.hides(native) ? { ...read, working: false } : read;
+
+  /**
+   * Which session of `conversation`'s thread a read of its end starts from
+   * (BE-80): the newest roll-over that leaves a full window of turns after
+   * it, or, with `before`, a full page before that turn. 0, its head, when
+   * none does.
+   *
+   * NOTE: A chat that goes on for weeks is dozens of sessions, and every
+   * open, page and turn's end would read them all. Only a roll-over is a
+   * place to stop: its new session has everything the page asks of older
+   * turns (its first turn carries the conductor's rules, its link the
+   * proposals planned before it). After a switch of agent the older ones are
+   * read as before.
+   */
+  const tailOf = async (
+    project: string,
+    conversation: string,
+    page?: { before: string; limit?: number },
+  ): Promise<number> => {
+    const { chain } = await threadOf(project, conversation);
+    let turns: Turn[] = [];
+    for (let at = chain.length - 1; at > 0; at--) {
+      const session = chain[at] as ChainSession;
+      const read = await readSession(project, session.conversation).catch(
+        () => null,
+      );
+      turns = [...ownTurns(session.link, read?.turns ?? []), ...turns];
+      if (!session.link?.rolled) continue;
+      const end = page
+        ? lastTurnAt(turns, (turn) => turn.id === page.before)
+        : turns.length;
+      if (end > 0 && windowStart(turns, end, page?.limit) > 0) return at;
+    }
+    return 0;
+  };
+  /**
+   * Where a window that starts at `start` of a read from the `from`-th
+   * session is, for the page: 0 only at the thread's very start.
+   *
+   * NOTE: Not a count of turns when `from` is not 0: the sessions before are
+   * not read, so nobody knows it. The page only compares it.
+   */
+  const placeOf = (from: number, start: number): number =>
+    from * SESSION_SPAN + start;
 
   /** The folder `conversation`'s agent runs in, and so its transcript's. */
   const runFolderOf = async (project: string, conversation: string) =>
@@ -5332,11 +5500,12 @@ export function registerConversation(
     project: string,
     conversation: string,
     want: Wanted,
+    from = 0,
   ): Promise<void> => {
     const folder = await runFolderOf(project, conversation);
     const { chain } = await threadOf(project, conversation);
     const sessions = chain.length
-      ? chain.map((entry) => entry.conversation)
+      ? chain.slice(from).map((entry) => entry.conversation)
       : [conversation];
     await Promise.all(
       sessions.map(async (session) => {
@@ -5381,8 +5550,10 @@ export function registerConversation(
       // Asked before the read: nothing may be awaited after `seq`.
       const launchedBy = launcherOfConversation(conversation);
       const managed = (await managerOf(launchedBy)) !== null;
-      await readyFiles(project, conversation, full ? { all: true } : {});
-      const read = await readWhole(project, conversation);
+      const from = full ? 0 : await tailOf(project, conversation);
+      const { chain } = await threadOf(project, conversation);
+      await readyFiles(project, conversation, full ? { all: true } : {}, from);
+      const read = await readWhole(project, conversation, from);
       // NOTE: Taken once read, with nothing awaited after: every event up to
       // it went out before this answer (one pipe, in order), so a page drops
       // a replayed one at or below it that the read already holds.
@@ -5391,9 +5562,14 @@ export function registerConversation(
       return {
         ...read,
         turns: withFiles(conversation, read.turns, read.turns.slice(start)),
-        earlier: start,
-        ...(start > 0
-          ? { summary: summaryOf(conversation, read.turns, start) }
+        earlier: placeOf(from, start),
+        ...(start > 0 || from > 0
+          ? {
+              summary: withUnread(
+                summaryOf(conversation, read.turns, start),
+                chain.slice(1, from + 1),
+              ),
+            }
           : {}),
         seq,
         launchedBy,
@@ -5450,8 +5626,9 @@ export function registerConversation(
       const { project, conversation } = conversationOf(args);
       const before = turnRef(args[2]);
       const limit = pageLimit(args[3]);
-      await readyFiles(project, conversation, { before, limit });
-      const { turns } = await readWhole(project, conversation);
+      const from = await tailOf(project, conversation, { before, limit });
+      await readyFiles(project, conversation, { before, limit }, from);
+      const { turns } = await readWhole(project, conversation, from);
       // From the end: the turn asked from is the oldest the page holds,
       // nearer the end than the start.
       let end = turns.length - 1;
@@ -5463,7 +5640,7 @@ export function registerConversation(
       const start = windowStart(turns, end, limit);
       return {
         turns: withFiles(conversation, turns, turns.slice(start, end)),
-        earlier: start,
+        earlier: placeOf(from, start),
       };
     },
   );
@@ -6092,6 +6269,8 @@ export function registerConversation(
       model:
         entry.conversation === newest ? (model ?? entry.model) : entry.model,
     }));
+    // BE-80: what a roll-over asked and heard is no part of what was said.
+    turns = withoutRolls(turns);
     return { folder, thread, from, before, model, turns, truncated, sessions };
   }
 
@@ -6251,6 +6430,8 @@ export function registerConversation(
       const text = raw.text;
       if (typeof text !== "string" || !text.trim())
         throw new Error("Write something first.");
+      // BE-80: the user's switch goes before Lanework's own.
+      await rolls?.yield(conversation);
       const thread = await threadOf(project, conversation);
       await assertUserMayAct(thread);
       const head = thread.head;
@@ -6258,6 +6439,12 @@ export function registerConversation(
       // start from the same newest session and fork the chain.
       if (switching.has(head))
         throw new Error("This conversation is already switching agents.");
+      // A message on its way to the session this leaves is let in first.
+      if (gate.busy(head))
+        throw new Error("Stop the running turn first, then switch agents.");
+      // NOTE: A report or a message that comes meanwhile waits for the new
+      // session: the old one's engine is let go of below, its queue with it.
+      const open = gate.close(head);
       switching.add(head);
       /** The sessions placed in the thread before their link was written. */
       const joined: string[] = [];
@@ -6411,6 +6598,7 @@ export function registerConversation(
       } finally {
         switching.delete(head);
         for (const native of joined) joining.delete(native);
+        open();
         if (!done) {
           // The old newest session's state went unheard while it switched.
           void engines
@@ -6806,7 +6994,20 @@ export function registerConversation(
 
   // FE-277: every project's live agents, for the bottom bar.
   const runningChats = createRunningChats({
-    engines,
+    engines: {
+      ...engines,
+      // BE-80: a new session no chat has yet is no agent to list or stop,
+      // and a roll-over's own turn is no work of its chat's.
+      live: () =>
+        engines
+          .live()
+          .filter((entry) => !rolls?.joining(entry.conversation))
+          .map((entry) =>
+            rolls?.hides(entry.conversation)
+              ? { ...entry, busy: false }
+              : entry,
+          ),
+    },
     waiting: () =>
       awaiting.list().filter((entry) => !managedNow(entry.conversation)),
     headOf: handoffs.now.headOf,
@@ -6960,9 +7161,28 @@ export function registerConversation(
       if (args.length !== 2)
         throw new Error("A project and a conversation are required");
       const { project, conversation } = await nativeOf(args);
-      return noted(project, conversation, engines.state(project, conversation));
+      return noted(
+        project,
+        conversation,
+        engines.state(project, conversation).then(
+          // BE-80: a roll-over's own turn is not the chat's.
+          (state) => (rolls?.hides(conversation) ? { state: "idle" } : state),
+        ),
+      );
     },
   );
+
+  // BE-80: only whether there is a draft, never its text.
+  handle(conversationChannels.typing, devUrl, async (args): Promise<void> => {
+    if (args.length !== 3 || typeof args[2] !== "boolean")
+      throw new Error("A project, a conversation and yes or no are required");
+    const { project, head } = await nativeOf(args.slice(0, 2));
+    const at = `${project}\0${head}`;
+    if (args[2]) typing.add(at);
+    else typing.delete(at);
+    if (typing.size > TYPING_MAX)
+      typing.delete(typing.values().next().value as string);
+  });
 
   // FE-224: `live` (the context popover opening) asks the running CLI, and
   // answers its count when it does; else, or without `live` (a ring as its
@@ -7231,7 +7451,279 @@ export function registerConversation(
     },
   );
 
+  // ─── A conductor's chat goes on for good (BE-80) ──────────────────────────
+
+  /** The settings session `native` runs with now, for its CLI. */
+  const rollSettings = async (native: string): Promise<ComposerSettings> =>
+    settingsFor(
+      "claude",
+      engines.settingsOf(native) ??
+        (await store.of(native).catch(() => null)) ??
+        DEFAULT_SETTINGS,
+    );
+  /** A hidden turn as the engine takes it: none of it is shown in a queue. */
+  const hiddenTurn = (
+    text: string,
+    settings: ComposerSettings,
+    live: () => boolean,
+  ): Outgoing => ({
+    id: randomUUID(),
+    text: "",
+    attachments: [],
+    content: [{ type: "text", text }],
+    settings,
+    hidden: { live },
+  });
+  /** The last ask sent to each session, by its message id. */
+  const rollAsks = new Map<string, string>();
+  const sleep = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+  /** Every turn of session `native` alone, not its thread's. */
+  const rollTurns = async (project: string, native: string): Promise<Turn[]> =>
+    (await readSession(project, native)).turns;
+  rolls = new ConductorRolls({
+    enabled: rollOverOn,
+    gate,
+    conductorOf: async (project, native) => {
+      if (workerFolderOf(project, native) || routineFolderOf(native))
+        return null;
+      const agent = await agentOf(await folderOf(project), native);
+      return agent === "claude"
+        ? conductorOfThread(project, agent, native)
+        : null;
+    },
+    fillOf: async (project, native, conductor) => {
+      const usage = await usageStore.of(native);
+      if (!usage) return null;
+      const lead = await teamLeadOf(project, conductor).catch(() => null);
+      const compactAt = claudeCompactPoint(
+        lead?.compactWindow ?? appCompactWindow(),
+        usage.window,
+      );
+      return compactAt === null ? null : { used: usage.used, compactAt };
+    },
+    look: async (project, native, conductor) => {
+      const head = handoffs.now.headOf(native);
+      const folder = await folderOf(project);
+      const [engine, background, session, chain, runs] = await Promise.all([
+        engines.state(project, native),
+        runningBackgroundCount(agentHomeDir(), folder, native),
+        conductors.engaged(project, native, conductor),
+        conductors.chains.activeOf(project, conductor),
+        conductorRunsOf(orchestrationMain, project, conductor),
+      ]);
+      const lock = `${project}\0${conductor}`;
+      return {
+        engine,
+        working: engines.pending(project, native)?.working ?? false,
+        sending: gate.busy(native),
+        asked: engines.permissions(project, native).length,
+        plan: waitingPlans
+          .list()
+          .some(
+            (plan) => plan.project === project && plan.conversation === head,
+          ),
+        paidStart: conductors.paidStartsOf(project, native).length > 0,
+        background,
+        session,
+        chain,
+        run: runs.length > 0,
+        limit: limits
+          .state()
+          .stopped.some(
+            (entry) =>
+              entry.project === project && entry.conversation === native,
+          ),
+        changing:
+          managing.has(lock) ||
+          startingConductors.has(lock) ||
+          switching.has(head),
+        typing: typing.has(`${project}\0${head}`),
+      };
+    },
+    working: (project, native) =>
+      engines.pending(project, native)?.working ?? false,
+    ask: async (project, native, live) => {
+      const [folder, settings] = await Promise.all([
+        folderOf(project),
+        rollSettings(native),
+      ]);
+      if (!live()) return;
+      const turn = hiddenTurn(rollAskPrompt(), settings, live);
+      rollAsks.set(native, turn.id);
+      await engines.sendNow(project, native, folder, turn, "claude");
+    },
+    answer: async (project, native) => {
+      while (engines.pending(project, native)?.working) await sleep(250);
+      // Its process ended, or the turn failed: no answer comes.
+      if ((await engines.state(project, native)).state === "error") return null;
+      // The engine knows its turn ended a moment before the last line is in
+      // the transcript.
+      for (const until = Date.now() + ROLL_READ_MS; ; ) {
+        const turns = await rollTurns(project, native).catch((): Turn[] => []);
+        const at = lastTurnAt(
+          turns,
+          (turn) => turn.role === "user" && isRollText(turn.text),
+        );
+        const said =
+          at === -1
+            ? []
+            : turns
+                .slice(at + 1)
+                .flatMap((turn) =>
+                  turn.role === "assistant"
+                    ? turn.blocks.flatMap((block) =>
+                        block.type === "text" ? [block.text] : [],
+                      )
+                    : [],
+                );
+        const last = turns.at(-1);
+        const open = last?.role === "assistant" && last.open && !last.said;
+        if (said.length && !open) return said.join("\n\n");
+        if (Date.now() > until) return said.join("\n\n") || null;
+        await sleep(250);
+      }
+    },
+    halt: async (project, native) => {
+      const ask = rollAsks.get(native);
+      rollAsks.delete(native);
+      if (engines.pending(project, native)?.working)
+        await engines.stop(project, native, true);
+      const until = Date.now() + ROLL_HALT_MS;
+      while (engines.pending(project, native)?.working) {
+        if (Date.now() > until) {
+          await engines.close(project, native, true);
+          return;
+        }
+        await sleep(50);
+      }
+      if (ask) await engines.endHidden(project, native, ask);
+    },
+    freshId: () => randomUUID(),
+    start: async ({ project, native, fresh, conductor, handoff }, live) => {
+      // The last messages may reach back into the session before this one.
+      const parts = await handoffs.chainOf(project, native);
+      const [folder, settings, lead, { turns }] = await Promise.all([
+        folderOf(project),
+        rollSettings(native),
+        teamLeadOf(project, conductor),
+        readWhole(project, native, Math.max(0, parts.length - 2)),
+      ]);
+      // Its first turn, as any conductor's: rules, notes, ledger, profile.
+      const text = await conductorFirstTurnIn(
+        project,
+        lead,
+        ROLL_REQUEST,
+        "claude",
+        rollHandoff(handoff, lastMessages(turns, visibleText)),
+      );
+      if (!live()) return;
+      await engines.start(
+        project,
+        fresh,
+        folder,
+        { ...hiddenTurn(text, settings, live), conductor },
+        conversationInstance("claude", native),
+      );
+    },
+    move: async ({ project, head, native, fresh, handoff }, signal) => {
+      const [folder, settings, turns] = await Promise.all([
+        folderOf(project),
+        rollSettings(native),
+        rollTurns(project, native),
+      ]);
+      await handoffs.record(
+        {
+          project,
+          from: {
+            conversation: native,
+            agent: "claude",
+            model: settings.model,
+          },
+          to: { conversation: fresh, agent: "claude", model: settings.model },
+          at: new Date().toISOString(),
+          carried: {
+            summary: true,
+            turns: ROLL_MESSAGES,
+            omitted: 0,
+            bytes: Buffer.byteLength(handoff),
+          },
+          limit: null,
+          thread: true,
+          rolled: {
+            handoff,
+            proposals: deriveProposals(turns, false)
+              .map(({ id, title, afterTurn }) => ({ id, title, afterTurn }))
+              .slice(-ROLLED_PROPOSALS_MAX),
+          },
+        },
+        true,
+        signal,
+      );
+      // The thread has moved: what follows only tidies up after it.
+      // NOTE: What waits on nothing goes first, the thread surely still held.
+      // Once it is open (`signal`), the new session may have asked something,
+      // and a late `awaiting.clear` would take that away.
+      if (engines.kept(project).includes(native))
+        engines.keep(project, fresh, true);
+      limits.sent(project, native);
+      // Waits until the thread is open again (`taking`). Another session's
+      // message that came in this very moment is answered first: the idle
+      // sweep ends the process later.
+      if (!engines.pending(project, native)?.working)
+        void engines.close(project, native).catch(() => undefined);
+      awaiting.clear(project, head);
+      threadsChanged(project);
+      await store.remember(fresh, settings).catch(() => undefined);
+      const conductor = await conductorNow(project, fresh);
+      if (signal.aborted) return;
+      if (conductor) sawConductor(project, fresh, conductor);
+      await registerStarted(project, "claude", fresh, folder).catch(
+        () => undefined,
+      );
+      if (!signal.aborted) threadsChanged(project);
+    },
+    drop: async (project, fresh) => {
+      await engines.close(project, fresh, true);
+      // NOTE: Never listed, so it has no row; archived, so a Pull does not
+      // list it either. One that wrote nothing has no file to move.
+      await archiveAgentTranscript(
+        agentHome(),
+        await folderOf(project),
+        "claude",
+        fresh,
+        () => Promise.reject(new Error("Not a Codex conversation.")),
+        sessionStore(),
+      ).catch(() => undefined);
+    },
+    refuse: (project, native, request) =>
+      queueMicrotask(() => {
+        try {
+          engines.answer(project, native, request.id, {
+            behavior: "deny",
+            message:
+              "Not now: nobody sees this turn. Go on without it, and reply as you were asked.",
+          });
+        } catch {
+          // Its turn ended meanwhile.
+        }
+      }),
+    settled: (project, native) =>
+      void engines
+        .state(project, native)
+        .then((engine) => {
+          tell({ type: "state", project, conversation: native, engine });
+          tell({ type: "moved", project, conversation: native });
+        })
+        .catch(() => undefined),
+    log: (message) => console.warn(message),
+    // Shortened by a spec only.
+    ...rollTimes(),
+  });
+  rolls.follow();
+
   onQuit("conversation", () => {
+    rolls?.dispose();
     limits.dispose();
     engines.killAll();
     // BE-31: OpenCode outlives the app; its registrations go with it.

@@ -142,6 +142,7 @@ import { registerStorage } from "./storage";
 import { registerStructuralSearch } from "./structural-search";
 import {
   agentTerminalOn,
+  chatName,
   killTerminal,
   moveChatsForKit,
   moveProjectSessions,
@@ -791,7 +792,17 @@ app
     startKitSocket({
       rootsFor: linkedRootsFor,
       lwk: lwkServe(),
-      chats: { enabled: chatManagementPref, move: moveChatsForKit },
+      chats: {
+        enabled: chatManagementPref,
+        move: moveChatsForKit,
+        ask: async (action, chats, signal) =>
+          (await import("./kit-chats-confirm")).askToMoveChats(
+            action,
+            chats,
+            signal,
+            chatName,
+          ),
+      },
     })
       .then((socket) => {
         kitSocket = socket;

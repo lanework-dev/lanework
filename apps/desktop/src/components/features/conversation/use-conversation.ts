@@ -112,7 +112,10 @@ function merged(held: Conversation | null, read: Conversation): Conversation {
   return {
     ...read,
     turns: [...held.turns.slice(0, keep), ...read.turns],
-    earlier: Math.max(0, earlier - keep),
+    // What the page held first still is first: what came before it is what
+    // its own page said, never counted back from a read that left the
+    // thread's oldest sessions out.
+    earlier: held.earlier ?? 0,
   };
 }
 

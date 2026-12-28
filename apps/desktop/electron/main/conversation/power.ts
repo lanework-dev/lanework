@@ -45,6 +45,11 @@ export function appCompactWindow(): CompactWindow {
   return powerSettings().compactWindow;
 }
 
+/** Whether a conductor's full chat moves to a fresh session itself (BE-80). */
+export function rollOverOn(): boolean {
+  return powerSettings().rollOver;
+}
+
 /** Save `value`, checked, and answer what is now held. */
 export async function writePowerSettings(
   value: unknown,

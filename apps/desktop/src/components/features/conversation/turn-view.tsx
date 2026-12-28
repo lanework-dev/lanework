@@ -89,6 +89,7 @@ import { Aside, Bubble, LeftRow, messageParts } from "./turn-view.messenger";
 import { PeerTurnView } from "./turn-view.peer";
 import { ToolPullCard } from "./turn-view.pull-cards";
 import { pullsInCalls } from "./turn-view.pull-cards.utils";
+import { RollDivider } from "./turn-view.roll";
 import { SourcesButton, SourcesList } from "./turn-view.sources";
 import { ToolGroup, WorkingRow } from "./turn-view.tool-group";
 
@@ -848,7 +849,11 @@ export const TurnView = memo(
     if (turn.role === "handoff")
       return (
         <div data-turn={turn.id} className={dim}>
-          <HandoffDivider turn={turn} />
+          {turn.rolled ? (
+            <RollDivider at={turn.at} handoff={turn.rolled.handoff} />
+          ) : (
+            <HandoffDivider turn={turn} />
+          )}
         </div>
       );
     // FE-169: a message another Claude session sent here.
@@ -925,6 +930,7 @@ export const TurnView = memo(
     if (a.turn.role === "handoff" && b.turn.role === "handoff") {
       const after = b.turn.from;
       return (
+        a.turn.rolled?.handoff === b.turn.rolled?.handoff &&
         a.turn.to.model === b.turn.to.model &&
         a.turn.from.length === after.length &&
         a.turn.from.every((side, at) => side.model === after[at]?.model)

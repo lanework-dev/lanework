@@ -565,6 +565,8 @@ const conversation: DesktopConversationApi = {
   power: () => ipcRenderer.invoke(conversationChannels.powerGet),
   setPower: (settings) =>
     ipcRenderer.invoke(conversationChannels.powerSet, settings),
+  setTyping: (project, id, typing) =>
+    ipcRenderer.invoke(conversationChannels.typing, project, id, typing),
   engineState: (project, id) =>
     ipcRenderer.invoke(conversationChannels.engineState, project, id),
   contextUsage: (project, id, live = true) =>

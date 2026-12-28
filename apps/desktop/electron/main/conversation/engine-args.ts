@@ -54,6 +54,9 @@ import { claudeControlAllowArgs, claudeMcpArgs, type KitMcp } from "./mcp-args";
  * `workerDeny` (BE-35) is a run worker's git deny list, `workerToolDeny`'s
  * answer: [] for any other process. Merged into the same one flag.
  *
+ * `bashOutputMax` (BE-80) caps one Bash result, a conductor's process only;
+ * null leaves the CLI's or the user's own limit (`bashOutputCap`).
+ *
  * `cloudWorker` (BE-18) is a worker's cloud `lanework` entry with its role
  * header (`claudeWorkerEntry`); null keeps the user's entry. `worker` starts
  * the local shim with the worker role.
@@ -79,6 +82,7 @@ export function engineArgs(
   worker = false,
   assistant = false,
   workerDeny: readonly string[] = [],
+  bashOutputMax: number | null = null,
 ): string[] {
   const settings = checkSettings(value);
   if (!settings || !isAgentSessionId(id)) throw new Error("Unknown settings");
@@ -117,6 +121,7 @@ export function engineArgs(
     claudeAiOff,
   );
   if (deniedServers.length) flagSettings.deniedMcpServers = deniedServers;
+  if (bashOutputMax !== null) flagSettings.bashOutputMaxChars = bashOutputMax;
   if (Object.keys(flagSettings).length)
     args.push("--settings", JSON.stringify(flagSettings));
   if (!trusted) args.push("--setting-sources", "user");

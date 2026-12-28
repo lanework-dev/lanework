@@ -141,6 +141,8 @@ export interface ChainHost {
     agent: ConversationAgent,
     conversation: string,
   ): Promise<string | null>;
+  /** The id a conversation's thread keeps, as the page names it (BE-80). */
+  headOf?(conversation: string): string;
   /** Owe the conductor's conversation a notice. */
   notify(project: string, conversation: string, notice: ChainNotice): void;
   /** Tell the renderer. */
@@ -575,14 +577,29 @@ export class ChainRunner {
     return chain;
   }
 
+  private head(conversation: string): string {
+    return this.host.headOf?.(conversation) ?? conversation;
+  }
+
+  /** Whether a chain of conductor `conductorId` runs or waits (BE-80). */
+  async activeOf(project: string, conductorId: string): Promise<boolean> {
+    return (await this.all()).some(
+      (chain) =>
+        chain.project === project &&
+        chain.conductorId === conductorId &&
+        (chain.status === "running" || chain.status === "waiting"),
+    );
+  }
+
   // ── The page's calls ──
 
   /** A conductor conversation's chains, newest first. */
   async list(project: string, conversation: string): Promise<ChainInfo[]> {
+    const head = this.head(conversation);
     return (await this.all())
       .filter(
         (chain) =>
-          chain.project === project && chain.conductor === conversation,
+          chain.project === project && this.head(chain.conductor) === head,
       )
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((chain) => this.info(chain));
@@ -914,7 +931,7 @@ export class ChainRunner {
       this.host.emit({
         type: "paid-step-approval",
         project: chain.project,
-        conductorConversation: chain.conductor,
+        conductorConversation: this.head(chain.conductor),
         chainId: chain.id,
         title: chain.title,
         step: index,
@@ -1045,7 +1062,7 @@ export class ChainRunner {
         this.host.emit({
           type: "check-approval",
           project: chain.project,
-          conductorConversation: chain.conductor,
+          conductorConversation: this.head(chain.conductor),
           chainId: chain.id,
           title: chain.title,
           check: chain.check,
@@ -1303,7 +1320,7 @@ export class ChainRunner {
     this.host.emit({
       type: "changed",
       project: chain.project,
-      conductorConversation: chain.conductor,
+      conductorConversation: this.head(chain.conductor),
       chainId: chain.id,
     });
   }
@@ -1488,7 +1505,7 @@ export class ChainRunner {
     return {
       ...this.view(chain),
       project: chain.project,
-      conductorConversation: chain.conductor,
+      conductorConversation: this.head(chain.conductor),
       checkCommand: chain.check,
       maxRounds: chain.loop?.maxRounds ?? null,
       reason: chain.reason,

@@ -66,11 +66,16 @@ instructions (read from the installed 2.1.358; see below). So for **every**
 Claude Code session with the hook, bound to a card or not (D1), the hook
 prints this one text:
 
-> When you write the summary, keep: the user's exact words and titles as they
-> typed them; every standing "do not" rule; every open question; and the last
-> tool result, saying whether it finished. Mark each check result (a build,
-> typecheck, lint or test run) as "before compaction", so it is not taken as
-> current.
+> When you write the summary, do not list every user message. Keep the exact
+> words of only the last 15; from older ones, earlier summaries included, keep
+> only the decisions, rules and questions still in force. Always keep every
+> standing "do not" rule, every open question, and the last tool result, saying
+> whether it finished. Mark each check result (a build, typecheck, lint or test
+> run) as "before compaction", so it is not taken as current.
+
+The first two sentences are BE-80's: Claude Code's own instructions ask for
+**all** user messages, so in a chat that compacts for weeks they alone grew to
+28.7k characters of a 62k summary.
 
 It is a constant (`PRECOMPACT_INSTRUCTION` in `compaction.ts`): no id, no
 variable, the same bytes in every session, so the prompt cache is not touched.
