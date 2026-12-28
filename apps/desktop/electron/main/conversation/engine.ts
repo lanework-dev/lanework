@@ -71,6 +71,7 @@ import {
 } from "../orchestration/engine-tap";
 import { autoAllow, engineMayAnswer, noteSubject } from "../permissions/gate";
 import { claudeSubject } from "../permissions/matcher";
+import type { EngineDoing } from "../terminal/engine-turns";
 import {
   AntigravityEngine,
   type AntigravityEngineDeps,
@@ -2279,6 +2280,22 @@ export function createEngines(input: EngineDeps) {
         turns: engine.turns(),
         working: engine.busy,
       };
+    },
+
+    /**
+     * What the engines of `conversation` do, whichever project's they are
+     * (BE-78): a turn of any counts, then a process alive. Null when none
+     * has it.
+     */
+    doing(conversation: string): EngineDoing | null {
+      let found: EngineDoing | null = null;
+      for (const engine of engines.values()) {
+        if (engine.conversation !== conversation) continue;
+        if (engine.busy) return "turn";
+        if (engine.alive()) found = "idle";
+        else found ??= "asleep";
+      }
+      return found;
     },
 
     /** The requests the engine is still waiting on, oldest first. */

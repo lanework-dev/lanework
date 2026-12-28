@@ -907,9 +907,10 @@ export interface AgentCard {
  */
 export interface AgentActivity {
   project: string;
-  /** Antigravity's is said by its chat engine, at a turn's start and end. */
+  /** Antigravity's is said only by its chat engine. */
   agent: HarnessAgent;
   id: string;
+  /** As its chat engine says while one runs it, else as its transcript. */
   working: boolean;
   /** The card it is on, as {@link AgentSession.card}. */
   card: AgentCard | null;

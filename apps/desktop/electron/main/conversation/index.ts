@@ -226,6 +226,7 @@ import {
   conductorConversationsIn,
   conductorOfConversation,
   doneLaunching,
+  engineSaid,
   launcherOfConversation,
   managerOf,
   managerOfConversation,
@@ -235,10 +236,10 @@ import {
   sessionStore,
   sessionTitleOf,
   setChainSteps,
+  setRailEngines,
   setRailThreads,
   setSessionUserAccess,
   settleAntigravitySession,
-  settleOpencodeSession,
   threadsChanged,
 } from "../terminal";
 import { readAgentFacts } from "../terminal/agent-facts";
@@ -2409,15 +2410,12 @@ export function registerConversation(
     if (event.type === "state" && event.engine.state === "running")
       if (event.engine.retry)
         void notifyRetry(event.project, event.conversation, event.engine.retry);
-    // An OpenCode turn that ended is read in now: the rail must not wait on
-    // a database write its watch may never hear (FE-128).
-    if (
-      event.type === "state" &&
-      event.engine.state !== "running" &&
-      event.engine.state !== "starting"
-    )
-      void settleOpencodeSession(event.project, event.conversation).catch(
-        () => undefined,
+    // The rail hears a turn start and end from here: its transcript's last
+    // write may never be heard (FE-128, BE-78).
+    if (event.type === "state" && typeof event.conversation === "string")
+      engineSaid(
+        event.conversation,
+        event.engine.state === "running" || event.engine.state === "starting",
       );
     // agy's row is the engine's to write (BE-25): no watcher reads agy's
     // history, so the rail hears a turn start and end from here.
@@ -2950,6 +2948,7 @@ export function registerConversation(
   });
   onAgentsAllowed(() => void engines.restartAll());
   setChainSteps((project, id) => conductors.isChainStep(project, id));
+  setRailEngines(engines.doing);
 
   /**
    * The page's answer to a permission or question card: its gate (a session

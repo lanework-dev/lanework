@@ -61,6 +61,7 @@ import {
 import {
   openSessionStore,
   type SessionStore,
+  type StoredSession,
   sessionKey,
 } from "../../session-store";
 import {
@@ -77,6 +78,7 @@ import {
 } from "../accounts/instances";
 import { forgetAgent } from "../browser/agent";
 import { readAntigravityConversation } from "../conversation/antigravity-log";
+import { codexRolloutPath } from "../conversation/codex-transcript";
 import { sharedContextUsageStore } from "../conversation/context-usage-store";
 import { reportDatabaseError } from "../database-error";
 import { worktreeDirectory } from "../git/worktree-ipc";
@@ -140,6 +142,7 @@ import {
   stopBackgroundTask,
   taskOutputRequest,
 } from "./background-tasks";
+import { createEngineTurns, type EngineDoing } from "./engine-turns";
 import { runOpencode } from "./opencode-cli";
 import { opencodeDataDirOf, opencodeOwns } from "./opencode-sessions";
 import { listPorts, type PortOwner, portOwner, stopPort } from "./ports";
@@ -453,6 +456,9 @@ function checkBehind(project: string): void {
   })().catch(() => undefined);
 }
 
+/** How long {@link registerAgentSession} waits to look for a first prompt again. */
+const FIRST_PROMPT_MS = 2000;
+
 /**
  * Make a conversation Lanework starts or resumes known to its session store
  * (FE-112).
@@ -513,6 +519,8 @@ export async function registerAgentSession(
     // not when a transcript read first finds a title.
     touchRail(project);
   }
+  // Its engine may have said its first turn started before it had a row.
+  if (railEngines?.(id) === "turn") engineSaid(id, true);
   if (agent === "antigravity") {
     // No watcher reads agy's history in: its title is its log's.
     await settleAntigravitySession(project, id);
@@ -521,7 +529,17 @@ export async function registerAgentSession(
   if (!where) return;
   watchProject(project, where);
   const read = sourceOf(agent, id, file);
-  if (read) await readInto(project, where, key, read);
+  if (!read) return;
+  await readInto(project, where, key, read);
+  // NOTE: Its first prompt is often not written yet, and a row with no title
+  // is not listed: were the watch deaf (BE-76), a new chat would stay out of
+  // the lists for its whole first turn. Read once more, only while it runs.
+  if (sessions.getSession(key)?.cliTitle !== "") return;
+  setTimeout(() => {
+    if (railEngines?.(id) !== "turn") return;
+    if (sessionStore().getSession(key)?.cliTitle !== "") return;
+    void readInto(project, where, key, read).catch(() => undefined);
+  }, FIRST_PROMPT_MS).unref();
 }
 
 /**
@@ -542,44 +560,138 @@ function sourceOf(
     : { agent: "codex", file };
 }
 
-/** How long {@link settleOpencodeSession} waits to read a turn again. */
+/** How long {@link readEnded} waits to read an OpenCode turn again. */
 const SETTLE_AGAIN_MS = 2000;
 
 /**
- * Read an OpenCode conversation whose turn the chat's engine just ended into
- * the store, and tell the rail where it stands.
- *
- * NOTE: The engine knows when its turn ends; the folder watch on OpenCode's
- * database may never hear the last write (FE-128: a conductor's session
- * stayed working on the rail after it finished). Only a row the store has in
- * `project` is read; OpenCode keeps no cards, so none is said.
+ * What the chat's engines do with a conversation (BE-78), once the
+ * conversation view registered: injected, as {@link railThreads} is.
  */
-export async function settleOpencodeSession(
-  project: string,
-  id: string,
-): Promise<void> {
-  if (!isAgentSessionIdOf("opencode", id)) return;
-  const key = sessionKey("opencode", id);
-  const row = sessionStore().getSession(key);
-  if (!row || row.project !== project) return;
+let railEngines: ((id: string) => EngineDoing | null) | null = null;
+
+/** Tell the rail which conversations an engine runs. */
+export function setRailEngines(
+  doing: ((id: string) => EngineDoing | null) | null,
+): void {
+  railEngines = doing;
+}
+
+/**
+ * Conversation `id`'s row, as an engine names it: by its id alone.
+ *
+ * NOTE: Not Antigravity's: its engine writes its row itself
+ * (`settleAntigravitySession`).
+ */
+function engineRowOf(id: string): StoredSession | null {
+  for (const agent of SESSION_AGENTS) {
+    if (agent === "antigravity" || !isAgentSessionIdOf(agent, id)) continue;
+    const row = sessionStore().getSession(sessionKey(agent, id));
+    if (row) return row;
+  }
+  return null;
+}
+
+/**
+ * Read a conversation whose turn the chat's engine just ended into the
+ * store, from where the last read stopped.
+ *
+ * NOTE: The engine knows when its turn ends; the watch on its transcript, or
+ * on OpenCode's database, may never hear the last write (FE-128, BE-76). Its
+ * title, its date and its count of jobs are right then all the same.
+ */
+async function readEnded(id: string): Promise<void> {
+  const row = engineRowOf(id);
+  if (!row?.project) return;
+  const { agent, project, key } = row;
   const folder =
     row.folder ?? (await terminalFolder(project).catch(() => null));
   if (!folder) return;
-  await readInto(project, folder, key, { agent: "opencode", id });
+  const file =
+    row.sourcePath ??
+    (agent === "claude"
+      ? claudeTranscriptOf(agentHome(), folder, id)
+      : agent === "codex"
+        ? await codexRolloutPath(agentHome(), folder, id)
+        : null);
+  const source = sourceOf(agent, id, file);
+  if (!source) return;
+  await readInto(project, folder, key, source);
   // Its service may say idle a moment before the last row is committed.
-  if (sessionStore().getSession(key)?.working) {
+  if (agent === "opencode" && sessionStore().getSession(key)?.working) {
     await new Promise((done) => setTimeout(done, SETTLE_AGAIN_MS));
-    await readInto(project, folder, key, { agent: "opencode", id });
+    await readInto(project, folder, key, source);
   }
-  broadcast(terminalChannels.agentActivity, {
-    project,
-    agent: "opencode",
-    id,
-    working: sessionStore().getSession(key)?.working ?? false,
-    card: null,
-    subagent: null,
-    at: Date.now(),
-  });
+}
+
+const engineTurns = createEngineTurns({
+  doing: (id) => railEngines?.(id) ?? null,
+  read: readEnded,
+  tell: (id, working) => {
+    const row = engineRowOf(id);
+    if (!row?.project) return false;
+    broadcast(terminalChannels.agentActivity, {
+      project: row.project,
+      agent: row.agent,
+      id,
+      working,
+      card: working ? row.card : null,
+      subagent: null,
+      at: Date.now(),
+    });
+    // A thread's row has its head's id, which this news does not name.
+    if (working && (railThreads?.chainOf(id).length ?? 0) > 1)
+      touchRail(row.project);
+    return true;
+  },
+  relist: (id) => {
+    const project = engineRowOf(id)?.project;
+    if (project) touchRail(project);
+  },
+});
+
+/**
+ * The chat's engine of conversation `id` said whether it runs a turn: the
+ * rail hears of it from here, not only from the transcript (BE-78).
+ */
+export function engineSaid(id: string, running: boolean): void {
+  try {
+    engineTurns.heard(id, running);
+  } catch {
+    // The store is closing: no list is left to tell.
+  }
+}
+
+/** Whether `agent`'s conversation `id` works, its transcript saying `said`. */
+function workingNow(agent: HarnessAgent, id: string, said: boolean): boolean {
+  try {
+    const row = sessionStore().getSession(sessionKey(agent, id));
+    return engineTurns.working(
+      id,
+      said,
+      row?.updatedAt ?? new Date().toISOString(),
+    );
+  } catch {
+    return said;
+  }
+}
+
+/**
+ * A listed row as its engine says, when it has one (BE-78).
+ *
+ * NOTE: A thread's row has its newest session's activity (`foldThreads`),
+ * so that session's engine is the one asked.
+ */
+function withEngine(row: AgentSession): AgentSession {
+  const newest = railThreads?.chainOf(row.id).at(-1);
+  if ((newest?.agent ?? row.agent) === "antigravity") return row;
+  const working = engineTurns.working(
+    newest?.conversation ?? row.id,
+    row.working,
+    row.updatedAt,
+  );
+  return working === row.working
+    ? row
+    : { ...row, working, card: working ? row.card : null };
 }
 
 /** The most of a first prompt an Antigravity row is titled by. */
@@ -902,16 +1014,19 @@ function watchProject(project: string, folder: string): void {
   const stop = watchAgentActivity(
     agentHome(),
     folder,
-    (agent, id, working, card, subagent) =>
+    (agent, id, said, card, subagent) => {
+      // A sub-agent's state is its own transcript's, whoever runs `id`.
+      const working = subagent ? said : workingNow(agent, id, said);
       broadcast(terminalChannels.agentActivity, {
         project,
         agent,
         id,
         working,
-        card,
+        card: working ? card : null,
         subagent,
         at: Date.now(),
-      }),
+      });
+    },
     // NOTE: EVERY write, not only a turn that changed state: a new Codex's
     // first rollout can be caught before its `session_meta` is whole, and
     // the next writes of that turn are no news (FE-31/D5).
@@ -1119,6 +1234,9 @@ function storedRail(project: string): AgentSession[] {
  * joins through a Pull. Listing starts the project's watcher, which keeps
  * the rows it has up to date, and has those left behind read on
  * ({@link checkBehind}), after it answered.
+ *
+ * NOTE: What an engine says is laid over last, with nothing awaited after
+ * it: a turn told as started or ended meanwhile is in this answer too.
  */
 export async function agentSessionsOf(
   project: string,
@@ -1130,7 +1248,7 @@ export async function agentSessionsOf(
   watchProject(project, folder);
   const listed = railOf(storedRail(project));
   checkBehind(project);
-  return withManaged(listed);
+  return (await withManaged(listed)).map(withEngine);
 }
 
 /** `project`'s listed conversations as `agent:id`; none when unreadable. */
