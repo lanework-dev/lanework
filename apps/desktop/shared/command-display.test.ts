@@ -7,9 +7,9 @@ import { test } from "node:test";
 import {
   addTarget,
   COMMAND_DISPLAY_MAX,
+  commandTitle,
   displayCommand,
   extraFlags,
-  gitTitle,
   layoutSteps,
   type MessageSpan,
   runsOnFailure,
@@ -318,7 +318,8 @@ test("odd quoting gets no ranges", () => {
 });
 
 // The card title for a git command.
-const title = (input: string) => gitTitle(displayCommand(input).steps);
+const title = (input: string) =>
+  commandTitle(displayCommand(input).steps)?.text ?? null;
 
 test("git title: one writing step", () => {
   assert.equal(title('git commit -m "fix: x"'), "Commit");
@@ -399,7 +400,9 @@ test("git title: non-git steps are counted at the end, a risky one is a verb", (
     "Commit, plus 1 other step",
   );
   assert.equal(title("git add a && make"), "Add, plus 1 other step");
-  assert.equal(title("git status && ls"), "Git status, plus 1 other step");
+  // A read never titles a command that does something else (FE-300).
+  assert.equal(title("git status && ls"), null);
+  assert.equal(title("make && git status && git diff"), null);
   assert.equal(
     title("git push origin main && mise run release:bump patch"),
     "Push and release",
@@ -410,6 +413,217 @@ test("git title: non-git steps are counted at the end, a risky one is a verb", (
     ),
     "Commit, force push, pull and 1 more, plus 1 other step",
   );
+});
+
+// FE-300: what a command does to files.
+const about = (input: string) => {
+  const found = commandTitle(read(input).steps);
+  return found && [found.about, found.path];
+};
+const PERL = String.raw`perl -0pi -e 's/\A# fnvoice\n\n/# fnvoice\n\nWebsite: https:\/\/youtube.com\n\n/' README.md && head -4 README.md && git diff --stat`;
+
+test("file title: the user's three commands", () => {
+  for (const [input, want] of [
+    [PERL, "Edit README.md with perl, plus 2 other steps"],
+    ["rm a.html && git status --short", "Delete a.html, plus 1 other step"],
+    [
+      "cat > README.md <<'EOF'\n# x `a` $(b) > c\nEOF\ngit diff --stat",
+      "Write README.md, plus 1 other step",
+    ],
+  ]) {
+    assert.equal(title(input), want);
+    // The read the title counts is a line of the body.
+    const all = read(input).steps.map((_, i) => i);
+    assert.deepEqual(layout(input), [`only ${all}`]);
+  }
+});
+
+test("file title: redirects and tee", () => {
+  for (const [input, want] of [
+    ["echo a > f.txt", "Write f.txt"],
+    ["echo a>|f.txt", "Write f.txt"],
+    ["> f.txt", "Write f.txt"],
+    ["echo hi >> docs/notes.md", "Append to notes.md"],
+    ["echo a | tee f.txt", "Write f.txt"],
+    ["echo a | tee -a f.txt > /dev/null", "Append to f.txt"],
+    ["echo a | tee a b", "Write 2 files"],
+    ["make > build.log 2>&1", "Write build.log with make"],
+    ["make 2>&1 | tee build.log", "Write build.log with make"],
+    ["curl -s https://x.dev &> f.txt", "Write f.txt with curl"],
+    ["git diff > a.patch", "Write a.patch with git"],
+    ["echo a > f && echo b >> f", "Write f"],
+  ])
+    assert.equal(title(input), want, input);
+  for (const input of [
+    "echo a > /dev/null",
+    "make 2>&1",
+    "make >&2",
+    "make 2> err.log",
+    "echo a 3> f",
+    "echo a <> f",
+    "wc -l < f",
+    "echo '> f'",
+  ])
+    assert.equal(title(input), null, input);
+});
+
+test("file title: editors in place", () => {
+  for (const [input, want] of [
+    ["sed -i '' 's/a/b/' src/x.ts", "Edit x.ts with sed"],
+    ["sed -i 's/a/b/' x.ts", "Edit x.ts with sed"],
+    ["sed -i.bak 's/a/b/' x.ts", "Edit x.ts with sed"],
+    ["sed -E -i '' 's/a/b/' x.ts", "Edit x.ts with sed"],
+    ["sed -i '' -e 's/a/b/' -e 's/c/d/' x.ts y.ts", "Edit 2 files with sed"],
+    ["sed -ni '1,3p' x.ts", "Edit x.ts with sed"],
+    ["LC_ALL=C sed -i '' 's/a/b/' x.ts", "Edit x.ts with sed"],
+    ["perl -pi -e 's/a/b/' x.ts", "Edit x.ts with perl"],
+    ["perl -i.bak -pe 's/a/b/g' x.ts", "Edit x.ts with perl"],
+    ["perl -0777 -i -pe 's/how/open the/' x.ts", "Edit x.ts with perl"],
+  ])
+    assert.equal(title(input), want, input);
+  for (const input of [
+    "sed 's/a/b/' x.ts",
+    "sed -n '1,3p' x.ts",
+    "sed -i -f all.sed x.ts",
+    // These write another file, or run a program.
+    "sed -i '' 's/a/b/w other' x.ts",
+    "sed -i '1e rm x' x.ts",
+    "perl -pi all.pl x.ts",
+    "perl -pi -e 'unlink glob(\"x\")' x.ts",
+    "perl -pi -e 'system ls' x.ts",
+    "perl -pi -e 's/a/`ls`/e' x.ts",
+    "perl -pi -e '`rm y`' x.ts",
+    "perl -pi -e 'BEGIN { @ARGV = (1) }' x.ts",
+    "perl -MFoo -pi -e 's/a/b/' x.ts",
+    "perl -ne 'print' x.ts",
+  ])
+    assert.equal(title(input), null, input);
+});
+
+test("file title: delete, move, copy and the rest", () => {
+  for (const [input, want] of [
+    ["rm -f src/a.ts", "Delete a.ts"],
+    ["rm a b c", "Delete 3 files"],
+    ["rm a && rm ./a && rm b", "Delete 2 files"],
+    ["rm a && cd x && rm a", "Delete 2 files, plus 1 other step"],
+    ["rm -rf dist/", "Delete dist"],
+    ["rm -rf dist out", "Delete 2 items"],
+    ["rm -rf /", "Delete /"],
+    ["rm -rf ../..", "Delete ../.."],
+    ["mv a.ts b.ts", "Move a.ts to b.ts"],
+    ["mv src/a.ts lib/a.ts", "Move src/a.ts to lib/a.ts"],
+    ["mv a b lib/", "Move 2 items to lib"],
+    ["cp a.ts b.ts", "Copy a.ts to b.ts"],
+    ["touch a.ts", "Touch a.ts"],
+    ["truncate -s 0 a.log", "Truncate a.log"],
+    ["ln -sf a b", "Link b to a"],
+    ["jq . a.json > t && mv t a.json", "Write t and move t to a.json"],
+    ["rm 'my file.md'", "Delete “my file.md”"],
+    ["rm 'a, plus 0 other steps'", "Delete “a, plus 0 other steps”"],
+  ])
+    assert.equal(title(input), want, input);
+});
+
+test("file title: beside git, what matters first", () => {
+  for (const [input, want] of [
+    [
+      "rm a && git add . && git commit -m x && git push",
+      "Commit, push and delete a",
+    ],
+    ["git fetch && rm a", "Delete a and fetch"],
+    ["git rm a && git mv b c", "Remove and move"],
+    [
+      "git pull && git fetch && rm a && echo > b && touch c && git push",
+      "Push, delete a, write b, touch c and 2 more",
+    ],
+    ["rm a && bun run deploy", "Deploy and delete a"],
+    ["rm a && git log | grep x", "Delete a, plus 1 other step"],
+    ["rm a && git push | tee log", null],
+    ["make && git status", null],
+    ["git diff > $F", null],
+    ["git status || git diff > f", null],
+    ["git diff --output=x", null],
+  ] as const)
+    assert.equal(title(input), want, input);
+  // With no title, or one of files, no read is left out.
+  assert.deepEqual(layout("make && git status", false), ["only 0,1"]);
+  assert.deepEqual(layout("git push && git status"), ["only 0"]);
+});
+
+test("file title: no claim on what cannot be read for sure", () => {
+  for (const step of [
+    "rm $X",
+    'rm "$X/a"',
+    "rm *.ts",
+    "rm {a,b}",
+    "rm ~pat/a",
+    "rm '~'",
+    "rm $(ls)",
+    "rm `ls`",
+    "rm $'a\\nb'",
+    'cat > "$F"',
+    "echo $(date) > f",
+    "cat > f <<EOF\n$(rm x)\nEOF",
+    "(rm a)",
+    "rm a & rm b",
+    "rm a | make",
+    "sudo rm a",
+    "env rm a",
+    "eval 'rm a'",
+    "sh -c 'rm a'",
+    "echo a | xargs rm",
+    "find . -exec rm a +",
+    "python3 -c 'x' > f",
+    "node -e 'x'",
+    "./rm a",
+    "rm --unknown a",
+    "sort -o f f",
+    "cp a /dev/disk2",
+    "cat a > b | rm c",
+  ]) {
+    assert.equal(title(step), null, step);
+    // Beside a claim it is counted, never dropped.
+    const both = `touch z\n${step}`;
+    assert.match(title(both) ?? "null", /^(null|Touch z, plus 1 other step)$/);
+  }
+  for (const input of [
+    "test -f a || rm a",
+    "if test -f a; then rm a; fi",
+    "for f in a; do rm a; done",
+    "f() { rm a; }; f",
+    "{ rm a; }",
+  ])
+    assert.equal(title(input), null, input);
+  assert.equal(title("rm a || rm b"), "Delete a, plus 1 other step");
+});
+
+test("file title: a name that would change how the title reads gets none", () => {
+  for (const name of [
+    "a\nb",
+    "a\tb",
+    "a\u202eb",
+    "a\u200bb",
+    "a\u2066b",
+    "a\u00a0b",
+    "a\u3164b",
+    "\u05d0\u05d1",
+    "a”, plus “b",
+    "a  b",
+    " a",
+    "a\rb",
+    "a".repeat(81),
+  ])
+    assert.equal(title(`rm '${name}'`), null, JSON.stringify(name));
+  assert.equal(title("rm tệp.md"), "Delete tệp.md");
+});
+
+test("file title: its icon follows what it is about", () => {
+  assert.deepEqual(about("sed -i '' 's/a/b/' src/x.ts"), ["files", "src/x.ts"]);
+  assert.deepEqual(about("rm a.ts"), ["delete", undefined]);
+  assert.deepEqual(about("touch a b"), ["files", undefined]);
+  assert.deepEqual(about("rm a && git push"), ["git", undefined]);
+  assert.deepEqual(about("git diff > a.patch"), ["files", "a.patch"]);
+  assert.deepEqual(about("git status"), ["git", undefined]);
 });
 
 test("git title: null when there is no git step or it cannot be read", () => {

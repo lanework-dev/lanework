@@ -9,6 +9,9 @@
 // quote, a heredoc without its end marker, a `$( )` that never closes, text
 // over COMMAND_DISPLAY_MAX) comes back as `ok: false` with one verbatim step.
 //
+// It also says which files a step changes (FE-300), from the step's own words
+// and only when they are all literal: {@link CommandStep.files}.
+//
 // The permission matcher (`electron/main/permissions/matcher.ts`) has its own
 // splitter and decides what is allowed; this one decides nothing.
 
@@ -62,6 +65,31 @@ export type AddTarget =
   | { kind: "all"; update?: true }
   | { kind: "glob"; paths: string[] };
 
+/**
+ * What a step does to files (FE-300), read from its words. `write` is a `>`:
+ * whether the file exists already is not known here.
+ */
+export interface FileChange {
+  does:
+    | "edit"
+    | "write"
+    | "append"
+    | "delete"
+    | "move"
+    | "copy"
+    | "touch"
+    | "truncate"
+    | "link";
+  /** As written, each safe to stand in a title ({@link nameable}). */
+  paths: string[];
+  /** Where a `move`, `copy` or `link` goes. */
+  to?: string;
+  /** The program that makes the change when the verb does not say it. */
+  by?: string;
+  /** A path may be a folder. */
+  folders?: true;
+}
+
 export interface CommandStep {
   /** Offsets into the input: `text` is `input.slice(start, end)`. */
   start: number;
@@ -109,6 +137,11 @@ export interface CommandStep {
    * out when something else is shown ({@link layoutSteps}).
    */
   readOnly?: true;
+  /**
+   * The files the step changes; null when it may change some that cannot be
+   * said for sure; absent when none was seen, which is no promise.
+   */
+  files?: FileChange | null;
 }
 
 export interface CommandDisplay {
@@ -1083,6 +1116,509 @@ function isMixed(text: string): boolean {
   return /[|`]|\$\(|(^|[^<>&])&(?![&>])/.test(rest);
 }
 
+// FE-300: the files a step changes. A claim is made only when every word that
+// matters is literal and nothing else runs in the step.
+
+interface Arg {
+  value: string;
+  /** Holds a `$VAR`, which the shell fills in. */
+  expands: boolean;
+  /** Holds an unquoted glob, brace or `~user`, which the shell rewrites. */
+  pattern: boolean;
+}
+
+interface Part {
+  args: Arg[];
+  writes: { path: Arg; append: boolean }[];
+}
+
+/** The start of what a shell expands in a double quoted text. */
+const EXPANDS = /(^|[^\\])(\\\\)*\$[\w{@*#?!$-]/;
+const RUNS = /(^|[^\\])(\\\\)*(\$\(|`)/;
+
+/**
+ * One step as its pipeline, redirects set apart. Null for what holds more
+ * than plain words: a `$( )`, a backtick, `( )`, `&`, `$'…'`, an odd redirect,
+ * or a heredoc whose body runs something.
+ */
+function pipeline(t: string, c: Cut): Part[] | null {
+  if (/[\r\0\v\f]/.test(t.slice(c.start, c.end))) return null;
+  if (
+    c.heredocs.some(
+      (h) => !h.quoted && RUNS.test(t.slice(h.bodyStart, h.bodyEnd)),
+    )
+  )
+    return null;
+  const bodies = Math.max(0, ...c.heredocs.map((h) => h.markerEnd));
+  const to = c.end;
+  let k = c.start;
+  let part: Part = { args: [], writes: [] };
+  const parts = [part];
+  const space = () => {
+    while (k < to && (t[k] === " " || t[k] === "\t" || t.startsWith("\\\n", k)))
+      k += t[k] === "\\" ? 2 : 1;
+  };
+  /** The word at `k`, or null when it cannot be read or is none. */
+  const word = (): (Arg & { quoted: boolean }) | null => {
+    const start = k;
+    let value = "";
+    let quoted = false;
+    let expands = false;
+    let pattern = false;
+    while (k < to && !/[\s|&<>;()]/.test(t[k])) {
+      const ch = t[k];
+      if (ch === "\\") {
+        if (k + 1 >= to) return null;
+        if (t[k + 1] !== "\n") {
+          value += t[k + 1];
+          quoted = true;
+        }
+        k += 2;
+      } else if (ch === "'") {
+        const j = skipSingle(t, k);
+        value += t.slice(k + 1, j - 1);
+        quoted = true;
+        k = j;
+      } else if (ch === '"') {
+        const j = skipDouble(t, k);
+        const inner = t.slice(k + 1, j - 1);
+        if (RUNS.test(inner)) return null;
+        if (EXPANDS.test(inner)) expands = true;
+        value += unescapeDouble(inner);
+        quoted = true;
+        k = j;
+      } else if (ch === "`") return null;
+      else if (ch === "$") {
+        if (/['"(]/.test(t[k + 1] ?? "")) return null;
+        const next = t[k + 1] === "{" ? skipBrace(t, k + 1) : k + 1;
+        if (RUNS.test(t.slice(k, next))) return null;
+        if (/[\w{@*#?!$-]/.test(t[k + 1] ?? "")) expands = true;
+        value += t.slice(k, next);
+        k = next;
+      } else {
+        const first = k === start;
+        // A bare `~` is the home folder, `~x` a person's; `=x` is a path in zsh.
+        if (ch === "~" ? !first || !/[\s/]|^$/.test(t[k + 1] ?? "") : false)
+          pattern = true;
+        if ((ch === "=" && first) || /[*?[\]{}^#]/.test(ch)) pattern = true;
+        value += ch;
+        k++;
+      }
+    }
+    if (k === start) return null;
+    // A quoted `~` is a name, and would read as the home folder.
+    if (value.startsWith("~") && t[start] !== "~") pattern = true;
+    return { value, expands, pattern, quoted };
+  };
+  for (;;) {
+    space();
+    if (k >= to) return parts;
+    const ch = t[k];
+    if (ch === "\n") {
+      // Only a heredoc's lines may follow; its end marker ends the step.
+      if (!bodies || k >= bodies) return null;
+      k = bodies;
+      continue;
+    }
+    if (ch === "#") {
+      while (k < to && t[k] !== "\n") k++;
+      continue;
+    }
+    if (ch === "|") {
+      // `|&` hands on the errors too: a pipe all the same.
+      k += t[k + 1] === "&" ? 2 : 1;
+      part = { args: [], writes: [] };
+      parts.push(part);
+      continue;
+    }
+    let fd = "";
+    if (!"<>&".includes(ch)) {
+      const read = word();
+      if (!read) return null;
+      if (
+        "<>".includes(t[k] ?? " ") &&
+        !read.quoted &&
+        /^(\d+|\{\w+\})$/.test(read.value)
+      )
+        fd = read.value;
+      else {
+        part.args.push(read);
+        continue;
+      }
+    }
+    const redirect = /^(<<<|<<|<&|<(?!>)|&>>|&>|>>(?![|!])|>&|>\||>(?!!))/.exec(
+      t.slice(k, k + 3),
+    )?.[0];
+    if (!redirect || t[k + redirect.length] === "(") return null;
+    if (redirect === "<<") {
+      const opener = readOpener(t, k);
+      if (!opener) return null;
+      k = opener.next;
+      continue;
+    }
+    k += redirect.length;
+    space();
+    const target = word();
+    if (!target) return null;
+    if (redirect[0] === "<") continue;
+    // `2>&1` joins two outputs, `2> log` keeps the errors: neither is what the
+    // step is for.
+    if (redirect === ">&" && /^(\d+-?|-)$/.test(target.value)) continue;
+    if (fd === "2") continue;
+    if (fd && fd !== "1") return null;
+    if (/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/.test(target.value))
+      continue;
+    part.writes.push({ path: target, append: redirect.includes(">>") });
+  }
+}
+
+/** Whether a step holds a `$'…'`, whose quotes this file does not read. */
+function holdsAnsiQuote(t: string, c: Cut): boolean {
+  const code = c.heredocs.length ? c.heredocs[0].bodyStart : c.end;
+  let k = c.start;
+  while (k < code) {
+    if (t[k] === "\\") k += 2;
+    else if (t[k] === "'") k = skipSingle(t, k);
+    else if (t[k] === '"') k = skipDouble(t, k);
+    else if (t[k] === "$" && t[k + 1] === "'") return true;
+    else k++;
+  }
+  return false;
+}
+
+/**
+ * Whether a path may stand in a title as it is: nothing in it is invisible,
+ * reorders the text around it or closes the quotes a title puts it in.
+ */
+function nameable(path: string): boolean {
+  if (/[\p{C}\p{DI}\p{Zl}\p{Zp}\u2800"“”„‟]/u.test(path)) return false;
+  // Letters written right to left turn the words beside them around.
+  if (
+    /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u.test(
+      path,
+    )
+  )
+    return false;
+  if (/^\s|\s$|\s\s|[^\S ]/.test(path)) return false;
+  return path !== "" && pathName(path).length <= 80;
+}
+
+const isDevice = (path: string): boolean => /^\/dev(\/|$)/.test(path);
+
+/** The literal paths of `args`, or null when one is not, or none is there. */
+function literals(args: Arg[]): string[] | null {
+  if (!args.length) return null;
+  for (const { value, expands, pattern } of args)
+    if (expands || pattern || !nameable(value) || isDevice(value)) return null;
+  return args.map((arg) => arg.value);
+}
+
+/**
+ * The arguments that are no flag. Null for a flag that is not in `short` (its
+ * letters) or `long`, so none that takes a value or changes the meaning passes.
+ */
+function operands(args: Arg[], short: string, long: string[]): Arg[] | null {
+  const out: Arg[] = [];
+  let dashdash = false;
+  for (const arg of args) {
+    const v = arg.value;
+    if (dashdash || !isFlag(v)) out.push(arg);
+    else if (arg.expands || arg.pattern) return null;
+    else if (v === "--") dashdash = true;
+    else if (v.startsWith("--") ? !long.includes(v) : false) return null;
+    else if (
+      !v.startsWith("--") &&
+      [...v.slice(1)].some((letter) => !short.includes(letter))
+    )
+      return null;
+  }
+  return out;
+}
+
+/** A sed script that writes a file (`w`) or runs a command (`e`). */
+const SED_WRITES =
+  /(^|[;{}\n0-9$!\\/|#,@:~%+_])\s*[gpiImM0-9]*[wWe](\s|;|\}|$)/;
+
+/** `sed`'s files when it edits in place, [] when it only prints. */
+function sedFiles(args: Arg[]): Arg[] | null {
+  if (args.some((arg) => arg.expands || arg.pattern)) return null;
+  const rest: Arg[] = [];
+  const scripts: string[] = [];
+  let inPlace = false;
+  for (let j = 0; j < args.length; j++) {
+    const v = args[j].value;
+    if (v === "--") {
+      rest.push(...args.slice(j + 1));
+      break;
+    }
+    if (!isFlag(v)) rest.push(args[j]);
+    else if (/^--in-place(=.*)?$/.test(v)) inPlace = true;
+    else if (v.startsWith("--expression=")) scripts.push(v.slice(13));
+    else if (v === "--expression") scripts.push(args[++j]?.value ?? "");
+    else if (
+      /^--(quiet|silent|regexp-extended|separate|unbuffered|null-data)$/.test(v)
+    )
+      continue;
+    else if (/^-[nErsuzaie]/.test(v)) {
+      for (let at = 1; at < v.length; at++) {
+        const letter = v[at];
+        if (letter === "i") {
+          inPlace = true;
+          // BSD's own form keeps the backup's ending in the next word.
+          if (
+            at === v.length - 1 &&
+            /^(|\.\w+|~)$/.test(args[j + 1]?.value ?? "-")
+          )
+            j++;
+          break;
+        }
+        if (letter === "e") {
+          scripts.push(v.slice(at + 1) || (args[++j]?.value ?? ""));
+          break;
+        }
+        if (!"nErsuza".includes(letter)) return null;
+      }
+    } else return null;
+  }
+  if (!scripts.length) {
+    const script = rest.shift();
+    if (!script) return null;
+    scripts.push(script.value);
+  }
+  if (scripts.some((script) => SED_WRITES.test(script))) return null;
+  return inPlace ? rest : [];
+}
+
+/**
+ * A perl script that may do more than change the lines it is given. Words that
+ * are also English (`open`) count only where they read as code.
+ */
+const PERL_RUNS = [
+  // A backtick runs a command, or is only text: not told apart here.
+  /`/,
+  /\b(qx|readpipe|unlink|rmdir|mkdir|opendir|sysopen|symlink|chmod|chown|utime|fork|syscall|dbmopen|ARGV|CORE)\b/,
+  /(^|[;{}(=!?,]|&&|\|\||\b(?:and|or|not|if|unless)\b)\s*(system|exec|open|rename|link|truncate|eval|require|use|do|kill|socket)\b/m,
+  /\b(system|exec|open|rename|link|truncate|eval|require|do|kill|socket)\b\s*["'$@<{(\\]/,
+  // Code inside a text or a pattern, and the `e` that runs a replacement.
+  /[$@]\{\s*[[\\]|\(\?\??\{/,
+  /[^\w\s]\s*[a-z]*e[a-z]*\s*(;|\}|\n|$)/,
+];
+
+/** `perl`'s files when it edits in place with `-i -e`; null for any other. */
+function perlFiles(args: Arg[]): Arg[] | null {
+  if (args.some((arg) => arg.expands || arg.pattern)) return null;
+  let inPlace = false;
+  let script: string | undefined;
+  let j = 0;
+  for (; j < args.length && isFlag(args[j].value); j++) {
+    const v = args[j].value;
+    if (v === "--") {
+      j++;
+      break;
+    }
+    if (!/^-[A-Za-z0-9]/.test(v)) return null;
+    for (let at = 1; at < v.length; at++) {
+      const letter = v[at];
+      if (letter === "i") {
+        inPlace = true;
+        break; // the rest is the backup's ending
+      }
+      if (letter === "e" || letter === "E") {
+        script = `${script ?? ""}${v.slice(at + 1) || (args[++j]?.value ?? "")}\n`;
+        break;
+      }
+      if (!/[pnlaws0-7]/.test(letter)) return null;
+    }
+  }
+  if (!inPlace || script === undefined) return null;
+  const code = script.trim();
+  if (PERL_RUNS.some((runs) => runs.test(code))) return null;
+  return args.slice(j);
+}
+
+/** Programs that only print: they need no word beside the file they write. */
+const PRINTS =
+  /^(cat|echo|printf|head|tail|grep|egrep|fgrep|sort|wc|cut|tr|jq|ls|diff|seq|date|pwd|true|:)$/;
+
+/**
+ * Programs that run what they are given, a script or a command: nothing is
+ * said of the files such a step changes.
+ */
+const RUNS_ANYTHING =
+  /^(sudo|doas|env|xargs|find|fd|parallel|eval|exec|command|builtin|source|\.|time|nohup|nice|timeout|watch|ssh|trap|alias|export|cd|pushd|popd|(ba|z|da|k|c|tc|fi)?sh|python[\d.]*|node|deno|ruby|perl|php|lua|osascript|Rscript|tclsh|expect|g?awk|!)$/;
+
+/** A command's name; null for a path that is no system folder's. */
+function programOf(arg: Arg | undefined): string | null {
+  if (!arg || arg.expands || arg.pattern) return null;
+  const name = arg.value.replace(/^(\/usr)?\/bin\//, "");
+  return /^([\w.+-]{1,24}|:|!)$/.test(name) ? name : null;
+}
+
+/** What one part of a pipeline does to files beside its redirects. */
+function ownChange(
+  name: string,
+  args: Arg[],
+): FileChange | null | undefined | "other" {
+  const change = (
+    does: FileChange["does"],
+    files: Arg[] | null,
+    more: Partial<FileChange> = {},
+  ): FileChange | null => {
+    const paths = files && literals(files);
+    return paths ? { does, paths, ...more } : null;
+  };
+  /** The last operand is where the others go. */
+  const placed = (
+    does: "move" | "copy",
+    files: Arg[] | null,
+    folders: boolean,
+  ): FileChange | null => {
+    const paths = files && files.length > 1 ? literals(files) : null;
+    const to = paths?.pop();
+    return paths && to !== undefined
+      ? { does, paths, to, ...(folders ? { folders: true } : {}) }
+      : null;
+  };
+  const has = (letters: RegExp, ...long: string[]) =>
+    args.some(
+      ({ value: v }) =>
+        long.includes(v) || (/^-[A-Za-z]/.test(v) && letters.test(v)),
+    );
+  switch (name) {
+    case "rm": {
+      const files = operands(args, "rRfvidI", [
+        "--recursive",
+        "--force",
+        "--verbose",
+        "--dir",
+      ]);
+      return change(
+        "delete",
+        files,
+        has(/[rRd]/, "--recursive", "--dir") ? { folders: true } : {},
+      );
+    }
+    case "mv":
+      return placed(
+        "move",
+        operands(args, "finv", ["--force", "--no-clobber", "--verbose"]),
+        true,
+      );
+    case "cp":
+      return placed(
+        "copy",
+        operands(args, "rRafipvncLHPX", [
+          "--recursive",
+          "--force",
+          "--archive",
+          "--verbose",
+          "--no-clobber",
+        ]),
+        has(/[rRa]/, "--recursive", "--archive"),
+      );
+    case "ln": {
+      const files = operands(args, "sfnvh", ["--symbolic", "--force"]);
+      if (files?.length !== 2 || /(^|\/)\.{0,2}$/.test(files[1].value))
+        return null;
+      const [to, link] = literals(files) ?? [];
+      return to !== undefined && link !== undefined
+        ? { does: "link", paths: [link], to }
+        : null;
+    }
+    case "touch":
+      return change("touch", operands(args, "acm", ["--no-create"]));
+    case "truncate": {
+      const size = args.findIndex(({ value: v }) => /^(-s|--size)$/.test(v));
+      const rest =
+        size < 0
+          ? args.filter(({ value: v }) => !/^(-s|--size=)[\d+-]/.test(v))
+          : args.filter((_, i) => i !== size && i !== size + 1);
+      return rest.length < args.length
+        ? change("truncate", operands(rest, "c", ["--no-create"]))
+        : null;
+    }
+    case "tee": {
+      const files = operands(args, "ai", ["--append"]);
+      if (!files) return null;
+      const kept = files.filter(
+        ({ value: v }) => !/^\/dev\/(null|stdout|stderr|tty)$/.test(v),
+      );
+      if (!kept.length) return undefined;
+      return change(has(/a/, "--append") ? "append" : "write", kept);
+    }
+    case "sed":
+    case "gsed": {
+      const files = sedFiles(args);
+      if (!files) return null;
+      return files.length || args.some(({ value: v }) => /^-\w*i|^--in/.test(v))
+        ? change("edit", files, { by: "sed" })
+        : undefined;
+    }
+    case "perl":
+      return change("edit", perlFiles(args), { by: "perl" });
+    case "git":
+      return args.some(({ value: v }) => /^--output(=|$)/.test(v))
+        ? null
+        : "other";
+    default:
+      if (RUNS_ANYTHING.test(name)) return null;
+      if (!PRINTS.test(name)) return "other";
+      // `sort -o f` writes a file of its own.
+      return name === "sort" && has(/o/, "--output") ? null : undefined;
+  }
+}
+
+const isWrite = ({ does }: FileChange) => does === "write" || does === "append";
+
+/**
+ * The files one step changes: `>`, `>>`, `tee`, `sed -i`, `perl -i`, `rm`,
+ * `mv`, `cp`, `ln`, `touch` and `truncate`, alone in the step.
+ */
+function fileChange(t: string, c: Cut): FileChange | null | undefined {
+  const parts = pipeline(t, c);
+  if (!parts) return null;
+  let found: FileChange | undefined;
+  let program: string | undefined;
+  let ownVerb = false;
+  for (const part of parts) {
+    const args = [...part.args];
+    // Only the language of a program's messages may be set before it.
+    while (/^(LC_[A-Z]+|LANG)=[\w.-]*$/.test(args[0]?.value ?? ""))
+      args.shift();
+    const changes: FileChange[] = [];
+    if (args.length) {
+      const name = programOf(args[0]);
+      if (name === null) return null;
+      // A git step that writes has a verb of its own.
+      if (name === "git" && !READ_ONLY.has(args[1]?.value ?? ""))
+        ownVerb = true;
+      const own = ownChange(name, args.slice(1));
+      if (own === null) return null;
+      if (own === "other") {
+        // Two programs with a say in what is written: too much for a title.
+        if (program !== undefined && program !== name) return null;
+        program = name;
+      } else if (own) changes.push(own);
+    } else if (!part.writes.length) return null;
+    for (const { path, append } of part.writes) {
+      const paths = literals([path]);
+      if (!paths) return null;
+      changes.push({ does: append ? "append" : "write", paths });
+    }
+    for (const next of changes) {
+      if (!found) found = next;
+      else if (found.does === next.does && isWrite(next))
+        found = { ...found, paths: [...found.paths, ...next.paths] };
+      else return null;
+    }
+  }
+  if (!found) return undefined;
+  if (ownVerb) return null;
+  if (program === undefined) return found;
+  // Beside `rm x | make`, a title of the `rm` would leave `make` out.
+  return isWrite(found) ? { ...found, by: program } : null;
+}
+
 type Described = Pick<
   CommandStep,
   "risk" | "message" | "spans" | "git" | "add" | "flags" | "readOnly" | "mixed"
@@ -1206,6 +1742,8 @@ export function displayCommand(text: string): CommandDisplay {
     let folder: string | undefined;
     let leading = true;
     let moved = false;
+    // One `$'…'` may have cut the text in the wrong places.
+    const readable = !cuts.some((c) => holdsAnsiQuote(text, c));
     const steps: CommandStep[] = cuts.map((c) => {
       const { cd, strict, spans, add, flags, message, ...rest } = describe(
         text,
@@ -1219,6 +1757,7 @@ export function displayCommand(text: string): CommandDisplay {
       if (!lead) leading = false;
       else if (cd !== undefined) folder = cd;
       const here = !moved;
+      const files = readable ? fileChange(text, c) : null;
       if (!lead && MOVES.test(own)) moved = true;
       // Ranges that are not the message are dropped.
       const ok =
@@ -1243,6 +1782,7 @@ export function displayCommand(text: string): CommandDisplay {
         // of an add, the message of a commit.
         ...(flags && ((add && here) || ok) ? { flags } : {}),
         ...(lead ? { lead: true } : {}),
+        ...(files !== undefined ? { files } : {}),
       };
     });
     // The pieces must be the input, or nothing is shown from them.
@@ -1273,13 +1813,16 @@ export function displayCommand(text: string): CommandDisplay {
   }
 }
 
-// FE-235, FE-298: the permission card's title for a git command.
+// FE-235, FE-298, FE-300: the permission card's title for a command that uses
+// git or changes files.
 //
 // Rules (display only; the blocks under the title show the steps):
-// - null unless at least one step is `git`; an unparseable command has no git
-//   step, so it is null too, and so is a command with a `|`, `&`, `$(` or
+// - null unless a step is `git` or changes files; an unparseable command has
+//   neither, so it is null too, and so is a command with a `|`, `&`, `$(` or
 //   backtick inside a git step (something else may run there: keep the plain
-//   header). A commit's message and a closing `| tail -5` do not count.
+//   header), unless that step only reads and another changes files: it is one
+//   of the other steps then. A commit's message and a closing `| tail -5` do
+//   not count.
 // - Each writing git step gives a verb: add, commit, push, ... Verbs are
 //   deduplicated and joined, first one capitalised: "Commit and push". An add
 //   is left out when a commit follows it. A subcommand with no verb of its own
@@ -1288,13 +1831,18 @@ export function displayCommand(text: string): CommandDisplay {
 //   A push says "push", a force push (`-f`,
 //   `--force-with-lease`, `+ref`) "force push", `reset --hard` "hard reset",
 //   and a non-git step with a risk label (release, deploy, publish) its label.
+// - Then what happens to files ({@link CommandStep.files}), one part for each
+//   kind: "delete index.html", "edit 2 files with sed". Not for a step after a
+//   `||`, which may never run, nor inside an `if` or a loop.
 // - Read-only steps (log, status, diff, show, a bare `branch`/`tag`/`remote`,
 //   `stash list`) add no verb when a writing step exists. Only read-only git
-//   steps: one step reads "Git <sub>" ("Git status"), several "Read git state".
+//   steps: one step reads "Git <sub>" ("Git status"), several "Read git state";
+//   with any other step beside them there is no title.
 // - More than 3 verbs show 3 then "and N more", but all that matter stay.
 // - Other steps (`bun run build`) add no verb, but the title ends with ", plus
 //   N other step(s)" so the header never hides one. The leading `cd` and `set`
-//   the card restates ({@link CommandStep.lead}) are not counted.
+//   the card restates ({@link CommandStep.lead}) are not counted; a git read
+//   is, once files change.
 
 const READ_ONLY = new Set([
   "log",
@@ -1352,6 +1900,8 @@ const VERBS: Record<string, string> = {
 interface Verb {
   text: string;
   risky: boolean;
+  /** Says what happens to files. */
+  files?: true;
 }
 
 /** The verbs of one git step, or null when the step only reads. */
@@ -1402,52 +1952,185 @@ function join(words: string[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The card title for a parsed command, or null when it is not a git one. */
-export function gitTitle(steps: CommandStep[]): string | null {
+/** The last name of a path; the whole path when that says nothing (`..`). */
+function pathName(path: string): string {
+  const plain = path.replace(/(?<=.)\/+$/, "");
+  const name = plain.slice(plain.lastIndexOf("/") + 1);
+  return /^(\.{0,2}|~)$/.test(name) ? plain : name;
+}
+
+/** A name in a title: in quotes when it could read as words of the title. */
+const quote = (name: string): string =>
+  /^[\p{L}\p{M}\p{N}._+@~/-]+$/u.test(name) ? name : `“${name}”`;
+
+/** "index.html", or "3 files". */
+function namedPaths(paths: string[], folders: boolean): string {
+  if (paths.length === 1) return quote(pathName(paths[0]));
+  return `${paths.length} ${folders ? "items" : "files"}`;
+}
+
+const FILE_VERBS: Record<FileChange["does"], string> = {
+  edit: "edit",
+  write: "write",
+  append: "append to",
+  delete: "delete",
+  move: "move",
+  copy: "copy",
+  touch: "touch",
+  truncate: "truncate",
+  link: "link",
+};
+
+/** Several changes of one kind as one, in words: "move a.ts to b.ts". */
+function fileWords(changes: FileChange[], paths: string[]): string {
+  const [{ does, to }] = changes;
+  const folders = changes.some((change) => change.folders);
+  const verb = FILE_VERBS[does];
+  const by = [...new Set(changes.flatMap((change) => change.by ?? []))];
+  const using = by.length ? ` with ${by.join(" and ")}` : "";
+  if (to === undefined || changes.length > 1)
+    return `${verb} ${namedPaths(paths, folders)}${using}`;
+  const [from] = paths;
+  if (paths.length > 1 || pathName(from) !== pathName(to))
+    return `${verb} ${namedPaths(paths, folders)} to ${quote(pathName(to))}`;
+  // `mv src/a.ts lib/a.ts`: the folder is what differs.
+  const long = (path: string) =>
+    path.replace(/\/+$/, "").split("/").slice(-2).join("/");
+  return long(from) === long(to)
+    ? `${verb} ${quote(pathName(from))}`
+    : `${verb} ${quote(long(from))} to ${quote(long(to))}`;
+}
+
+/** What a step says of files, or undefined where it may not run. */
+const claimOf = (
+  steps: CommandStep[],
+  index: number,
+): FileChange | undefined =>
+  runsOnFailure(steps, index) ? undefined : (steps[index].files ?? undefined);
+
+export interface CommandTitle {
+  text: string;
+  /** What it is mostly about: git, a deletion or another change of files. */
+  about: "git" | "delete" | "files";
+  /** The one file the whole title is about. */
+  path?: string;
+}
+
+/** The card title for a parsed command, or null when it is a plain one. */
+export function commandTitle(steps: CommandStep[]): CommandTitle | null {
+  const changes: { change: FileChange; key: (path: string) => string }[] = [];
+  let folder = 0;
+  for (const [index, step] of steps.entries()) {
+    if (MOVES.test(step.text)) folder++;
+    const change = claimOf(steps, index);
+    // The same relative path after a `cd` is another file.
+    const at = folder;
+    if (change)
+      changes.push({
+        change,
+        key: (path) =>
+          /^[~/]/.test(path) ? path : `${at}:${path.replace(/^(\.\/)+/, "")}`,
+      });
+  }
   const gitSteps = steps.filter((s) => s.git);
-  if (!gitSteps.length) return null;
-  if (gitSteps.some((s) => s.mixed)) return null;
+  if (!gitSteps.length && !changes.length) return null;
+  const reads = (s: CommandStep) =>
+    !!s.git && gitVerbs(s, s.git.sub, s.git.arg) === null;
+  if (gitSteps.some((s) => s.mixed && !(changes.length && reads(s))))
+    return null;
   const lastCommit = steps.map((s) => s.git?.sub).lastIndexOf("commit");
   const verbs: Verb[] = [];
   let others = 0;
+  let readsSeen = 0;
   let commits = 0;
   const add = (v: Verb) => {
     const seen = verbs.find((x) => x.text === v.text);
     if (seen) seen.risky ||= v.risky;
     else verbs.push({ ...v });
   };
+  // One part for each kind, where its first step stands.
+  const told = new Set<FileChange["does"]>();
+  const written = new Set<string>();
+  const addFiles = (does: FileChange["does"]) => {
+    if (told.has(does)) return;
+    told.add(does);
+    const same = changes.filter(({ change }) => change.does === does);
+    const paths = new Map<string, string>();
+    for (const { change, key } of same)
+      for (const path of change.paths) paths.set(key(path), path);
+    // What is written, then added to, is one new text.
+    if (does === "write") for (const key of paths.keys()) written.add(key);
+    if (does === "append" && [...paths.keys()].every((k) => written.has(k)))
+      if (same.every(({ change }) => !change.by)) return;
+    add({
+      text: fileWords(
+        same.map(({ change }) => change),
+        [...paths.values()],
+      ),
+      risky: false,
+      files: true,
+    });
+  };
   for (const [index, step] of steps.entries()) {
     if (step.lead) continue;
+    const change = claimOf(steps, index);
+    if (change) addFiles(change.does);
     if (!step.git) {
       const [label] = step.risk;
       if (label) add({ text: label, risky: true });
-      else others++;
+      else if (!change) others++;
       continue;
     }
     if (step.git.sub === "add" && index < lastCommit) continue;
-    for (const v of gitVerbs(step, step.git.sub, step.git.arg) ?? []) {
+    const own = gitVerbs(step, step.git.sub, step.git.arg);
+    // A read that also writes, where the title cannot say so (`> "$F"`).
+    if (own === null && !change) {
+      if (step.files !== undefined) others++;
+      else readsSeen++;
+    }
+    for (const v of own ?? []) {
       if (v.text === "commit") commits++;
       add(v);
     }
   }
   const matters = (v: Verb) => v.risky || v.text === "commit";
-  verbs.sort((a, b) => Number(matters(b)) - Number(matters(a)));
+  const rank = (v: Verb) => (matters(v) ? 0 : v.files ? 1 : 2);
+  verbs.sort((a, b) => rank(a) - rank(b));
   const commit = verbs.find((v) => v.text === "commit");
   if (commit && commits > 1) commit.text = `${commits} commits`;
+  if (!verbs.length) {
+    if (others) return null;
+    const text =
+      gitSteps.length === 1 ? `Git ${gitSteps[0].git?.sub}` : "Read git state";
+    return { text, about: "git" };
+  }
+  if (changes.length) others += readsSeen;
   const plus = others
     ? `, plus ${others} other ${others === 1 ? "step" : "steps"}`
     : "";
-  if (!verbs.length) {
-    if (gitSteps.length === 1) return `Git ${gitSteps[0].git?.sub}${plus}`;
-    return `Read git state${plus}`;
-  }
-  if (verbs.length <= 3) return join(verbs.map((v) => v.text)) + plus;
-  const shown = verbs.slice(0, Math.max(3, verbs.filter(matters).length));
+  const [only] = changes;
+  const about = gitSteps.some((s) => !reads(s))
+    ? "git"
+    : changes.some(({ change }) => change.does === "delete")
+      ? "delete"
+      : "files";
+  const kind: Pick<CommandTitle, "about" | "path"> = { about };
+  if (about === "files" && verbs.length === 1 && changes.length === 1)
+    if (only.change.paths.length === 1) kind.path = only.change.paths[0];
+  if (verbs.length <= 3)
+    return { text: join(verbs.map((v) => v.text)) + plus, ...kind };
+  const shown = verbs.slice(
+    0,
+    Math.max(3, verbs.filter((v) => rank(v) < 2).length),
+  );
   const more = verbs.length - shown.length;
   const words = shown.map((v) => v.text);
-  if (!more) return join(words) + plus;
+  if (!more) return { text: join(words) + plus, ...kind };
   const head = words.join(", ");
-  return `${head.charAt(0).toUpperCase()}${head.slice(1)} and ${more} more${plus}`;
+  return {
+    text: `${head.charAt(0).toUpperCase()}${head.slice(1)} and ${more} more${plus}`,
+    ...kind,
+  };
 }
 
 /**
@@ -1500,7 +2183,8 @@ export const runsOnFailure = (steps: CommandStep[], index: number): boolean =>
  *   names the folder itself.
  * - Read-only steps ({@link CommandStep.readOnly}) are left out when any
  *   other step is shown and no `||` stands beside them; a chain of only reads
- *   keeps them all, so the body is never empty.
+ *   keeps them all, so the body is never empty. With no title, or one that
+ *   names files (FE-300), every read is a line: nothing else says it runs.
  * - An add that is shown as a Files block (`add` and `flags`) and the commit
  *   that follows it (`spans` and `flags`) are one section. Consecutive adds
  *   before one commit are stacked in that section, each its own Files block.
@@ -1515,7 +2199,10 @@ export function layoutSteps(
   steps: CommandStep[],
   titled: boolean,
 ): LayoutItem[] {
-  const hide = steps.some((s) => !s.readOnly && !s.lead);
+  const hide =
+    titled &&
+    steps.some((s) => !s.readOnly && !s.lead) &&
+    !steps.some((_, i) => claimOf(steps, i));
   const plain = (i: number) =>
     isPlainSep(steps[i].sep) && !runsOnFailure(steps, i);
   const shown: number[] = [];

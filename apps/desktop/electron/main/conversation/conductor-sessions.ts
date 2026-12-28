@@ -2215,8 +2215,8 @@ export class ConductorSessions {
       ? { behavior: "allow" }
       : {
           behavior: "deny",
-          // NOTE: Not the engine's default ("The user denied this."): the
-          // user never saw it.
+          // NOTE: Not the engine's default (`USER_DENIED`): the user never
+          // saw it.
           message: input.message ?? "The conductor that started you denied it.",
         };
     try {

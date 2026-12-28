@@ -63,6 +63,7 @@ import {
   type Turn,
   type UserTurn,
 } from "../../../shared/conversation";
+import { USER_DENIED } from "../../../shared/permission-words";
 import { isAgentSessionIdOf } from "../../../shared/terminal";
 import { bashDenyRule, toolPolicyHint } from "../connectors/flags";
 import {
@@ -1416,9 +1417,9 @@ export class OpenCodeEngine implements ConversationEngine {
             `${base}/permission/${segment(entry.wire)}/reply`,
             {
               decision: allow ? "once" : "reject",
-              ...(!allow && answer.message?.trim()
-                ? { message: answer.message.trim() }
-                : {}),
+              ...(allow
+                ? {}
+                : { message: answer.message?.trim() || USER_DENIED }),
             },
           )
         : allow

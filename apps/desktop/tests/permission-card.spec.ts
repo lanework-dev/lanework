@@ -15,6 +15,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import { writeFolders } from "../electron/main/projects/store";
 import type { DesktopApi } from "../shared/desktop";
+import { USER_DENIED } from "../shared/permission-words";
 import type { Project } from "../shared/projects";
 import {
   chooseProject,
@@ -81,7 +82,7 @@ const turn = async (message) => {
   await Promise.all(calls.map(([tool, input], index) => new Promise((resolve) => {
     const request = "ask-" + index + "-" + randomUUID();
     waiting.set(request, (answer) => {
-      fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ index, behavior: answer.behavior }) + "\\n");
+      fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ index, behavior: answer.behavior, message: answer.message }) + "\\n");
       resolve();
     });
     out({ type: "control_request", request_id: request, request: {
@@ -123,7 +124,9 @@ interface Setup {
   /** The project's folder. */
   folder: string;
   /** What was answered so far, in order. */
-  answers: () => Promise<{ index: number; behavior: string }[]>;
+  answers: () => Promise<
+    { index: number; behavior: string; message?: string }[]
+  >;
 }
 
 /** A chat whose agent waits on `calls`; the last one stands in front. */
@@ -275,7 +278,9 @@ test("a card's move names the card and its lane, the answers beside them", async
     ).toBeVisible();
     await button(front, "Cancel").click();
     await button(front, "Deny").click();
-    await expect.poll(answers).toEqual([{ index: 0, behavior: "deny" }]);
+    await expect
+      .poll(answers)
+      .toEqual([{ index: 0, behavior: "deny", message: USER_DENIED }]);
   });
 });
 
@@ -577,6 +582,43 @@ test("a git command reads as what it does, in the folder it moves to", async () 
         "Claude wants to use Bash",
       );
       await expect(front).toContainText('git commit -m "x');
+    },
+  );
+});
+
+test("a command that changes a file says so, and every step stands in its body", async () => {
+  test.setTimeout(60_000);
+  const commands: [command: string, title: string, last: string][] = [
+    [
+      String.raw`perl -0pi -e 's/\A# fnvoice\n\n/# fnvoice\n\nWebsite: https:\/\/youtube.com\n\n/' README.md && head -4 README.md && git diff --stat`,
+      "Edit README.md with perl, plus 2 other steps",
+      "git diff --stat",
+    ],
+    [
+      "rm a.html && git status --short",
+      "Delete a.html, plus 1 other step",
+      "git status --short",
+    ],
+    [
+      "cat > README.md <<'EOF'\n# fnvoice\nEOF\ngit diff --stat",
+      "Write README.md, plus 1 other step",
+      "git diff --stat",
+    ],
+    ["make && git status --short", "Claude wants to use Bash", "git status"],
+  ];
+  await asking(
+    commands.map(([command]): Call => ["Bash", { command }]).reverse(),
+    async ({ page, front, answers }) => {
+      for (const [, title, last] of commands) {
+        await expect(front.getByRole("heading")).toHaveText(title);
+        await expect(front).toContainText(last);
+        await button(front, "Deny").click();
+        await page.waitForTimeout(500);
+      }
+      const given = await answers();
+      expect(given.map((answer) => answer.message)).toEqual(
+        commands.map(() => USER_DENIED),
+      );
     },
   );
 });

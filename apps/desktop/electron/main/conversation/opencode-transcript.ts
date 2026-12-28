@@ -30,6 +30,7 @@ import {
   type Turn,
   type TurnUsage,
 } from "../../../shared/conversation";
+import { shownDenial } from "../../../shared/permission-words";
 import { isAgentSessionIdOf } from "../../../shared/terminal";
 import { tidy } from "../transcripts/jsonl";
 import { cut, inputText } from "./transcript";
@@ -175,7 +176,7 @@ export function opencodeToolCall(part: Json, folder: string): ToolCall {
     kind,
     summary: tidy(summary.split("\n")[0] ?? ""),
     input: inputText(state.input ?? {}),
-    output: output === null ? null : cut(output),
+    output: output === null ? null : cut(failed ? shownDenial(output) : output),
     error: failed,
     filePath,
     subagent: null,

@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ConversationEvent } from "../../../shared/conversation";
+import { shownDenial, USER_DENIED } from "../../../shared/permission-words";
 import type { Outgoing } from "./queue";
 
 // The engine reaches main modules that import Electron at load; none of it
@@ -166,5 +167,38 @@ describe("compacting, as Claude's status says", () => {
     engine.inflight = [];
     engine.handle(result);
     assert.equal(engine.state().state, "idle");
+  });
+});
+
+describe("what a Deny tells the agent (FE-300)", () => {
+  const told = async (request: unknown, message?: string) => {
+    const { engine } = engineWithQueuedSend();
+    const sent: { response: { response: { message?: string } } }[] = [];
+    engine.write = (line) => {
+      sent.push(line as (typeof sent)[number]);
+    };
+    engine.handle(request as Parameters<typeof engine.handle>[0]);
+    // The project's rules are read before the card shows.
+    for (let tries = 0; tries < 100 && !engine.permissions.size; tries++)
+      await wait(20);
+    engine.answer("ask-2", { behavior: "deny", message });
+    return sent.at(-1)?.response.response.message;
+  };
+  const bash = {
+    ...ask,
+    request: { ...ask.request, tool_name: "Bash", input: { command: "rm a" } },
+  };
+
+  test("without words it says to stop and ask; words go as written", async () => {
+    assert.equal(await told(bash), USER_DENIED);
+    assert.equal(await told(bash, "  "), USER_DENIED);
+    assert.equal(await told(bash, "Use pnpm."), "Use pnpm.");
+    assert.equal(await told(ask), "The user denied this.");
+  });
+
+  test("the chat shows it short, and every other result as it is", () => {
+    assert.equal(shownDenial(USER_DENIED), "The user denied this.");
+    assert.equal(shownDenial("The user denied this."), "The user denied this.");
+    assert.equal(shownDenial("Use pnpm."), "Use pnpm.");
   });
 });

@@ -4,16 +4,19 @@ import {
   Cancel01Icon,
   CodeIcon,
   Copy01Icon,
+  Delete02Icon,
   GitCommitIcon,
   MoreHorizontalIcon,
+  PencilEdit02Icon,
   SquareUnlock02Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type CommandTitle,
+  commandTitle,
   displayCommand,
-  gitTitle,
   shownFolder,
 } from "#/../shared/command-display";
 import {
@@ -168,7 +171,14 @@ export function useBoardNames(): BoardNames {
   }, [view]);
 }
 
-/** Under a git command's title: the folder its leading `cd` runs it in. */
+/** Beside the title of a command that uses git or changes files (FE-300). */
+const TITLE_ICONS: Record<CommandTitle["about"], typeof GitCommitIcon> = {
+  git: GitCommitIcon,
+  delete: Delete02Icon,
+  files: PencilEdit02Icon,
+};
+
+/** Under a command's title: the folder its leading `cd` runs it in. */
 function CommandFolder({
   path,
   project,
@@ -433,12 +443,13 @@ function ToolPermissionCard({
         : null,
     [agent, request.tool, request.input],
   );
-  // A git command reads as what it does ("Add, commit and push"), under a git
-  // icon; the full command is in the block below, so no subtitle repeats it.
-  const { git, folder } = useMemo(() => {
+  // A command that uses git or changes files reads as what it does ("Add,
+  // commit and push", "Edit README.md with perl"), under an icon of its own;
+  // the full command is in the block below, so no subtitle repeats it.
+  const { does, folder } = useMemo(() => {
     const shown = command === null ? null : displayCommand(command);
-    const git = shown?.ok ? gitTitle(shown.steps) : null;
-    return { git, folder: git === null ? undefined : shown?.folder };
+    const does = shown?.ok ? commandTitle(shown.steps) : null;
+    return { does, folder: does === null ? undefined : shown?.folder };
   }, [command]);
   // FE-237: one of Lanework's own tools, readable; same rules as the command.
   const names = useBoardNames();
@@ -462,6 +473,8 @@ function ToolPermissionCard({
     front,
   );
   const editing = edits && edit !== null;
+  // One file's change has the file's own icon, as a file tool's has.
+  const file = edit?.path ?? does?.path;
   const open = chosen ?? !(command !== null || lane || editing || bare);
   // FE-289: with nothing to show but its title, the card is one block with
   // the answers beside it; anything more puts them under it.
@@ -496,14 +509,11 @@ function ToolPermissionCard({
               alt=""
               className="mt-[0.1em] size-4 shrink-0 rounded-[4px]"
             />
-          ) : edit ? (
-            <FileTypeIcon
-              path={edit.path}
-              className="mt-[0.1em] size-4 shrink-0"
-            />
+          ) : file !== undefined ? (
+            <FileTypeIcon path={file} className="mt-[0.1em] size-4 shrink-0" />
           ) : (
             <HugeiconsIcon
-              icon={git ? GitCommitIcon : SquareUnlock02Icon}
+              icon={does ? TITLE_ICONS[does.about] : SquareUnlock02Icon}
               className="text-tone-amber mt-[0.1em] size-4 shrink-0"
               strokeWidth={1.8}
               aria-hidden="true"
@@ -519,8 +529,9 @@ function ToolPermissionCard({
           >
             <h3 className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-[1.4] font-medium text-pretty [overflow-wrap:anywhere]">
               {lane?.title ??
-                git ??
-                (edit ? (
+                (does ? (
+                  maskText(does.text)
+                ) : edit ? (
                   <>
                     {/* Seen, the diff and its counts say it. */}
                     <span className="sr-only">
@@ -556,7 +567,7 @@ function ToolPermissionCard({
               </>
             ) : (
               said &&
-              !git &&
+              !does &&
               // The CLI's own words of an edit are its path, said above.
               !edit && (
                 <p className="text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4] [overflow-wrap:anywhere]">
@@ -586,7 +597,7 @@ function ToolPermissionCard({
             {command !== null && (
               <CommandBlock
                 command={command}
-                titled={git !== null}
+                titled={does !== null}
                 source={
                   project && conversation
                     ? { project, conversation, requestId: request.id }

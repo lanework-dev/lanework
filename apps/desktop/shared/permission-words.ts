@@ -18,6 +18,18 @@ export function bashCommand(input: string): string | null {
   }
 }
 
+/**
+ * What a Deny without words tells the agent (FE-300). Denied one way, an agent
+ * may make the same change another: this says not to.
+ */
+export const USER_DENIED =
+  "The user denied this and it did not run. Do not make the same change with another tool or command: stop and ask the user how to go on.";
+
+/** A denied call's result as the chat shows it: the rest is for the agent. */
+export function shownDenial(result: string): string {
+  return result.replace(USER_DENIED, "The user denied this.");
+}
+
 /** Whether a summary is only a line cut from the input's JSON. */
 export function isJsonLine(summary: string | undefined): boolean {
   return /^\s*["{[]/.test(summary ?? "");

@@ -35,6 +35,7 @@ import {
   latestPlan,
   type ReadyPlan,
 } from "../../../shared/orchestration-proposals";
+import { shownDenial } from "../../../shared/permission-words";
 import {
   type AgentCard,
   isAgentSessionId,
@@ -852,7 +853,10 @@ export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
               ? calls.get(part.tool_use_id)
               : undefined;
           if (!call) continue;
-          const text = resultText(part.content);
+          const text =
+            part.is_error === true
+              ? shownDenial(resultText(part.content))
+              : resultText(part.content);
           call.output = cut(text);
           if (text.length > TOOL_TEXT_MAX) {
             call.outputCut = true;

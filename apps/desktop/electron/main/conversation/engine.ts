@@ -45,6 +45,7 @@ import {
   readCrossSession,
   type Turn,
 } from "../../../shared/conversation";
+import { USER_DENIED } from "../../../shared/permission-words";
 import {
   assignConversation,
   conversationInstance,
@@ -1374,7 +1375,12 @@ export class Engine implements ConversationEngine {
           }
         : {
             behavior: "deny",
-            message: answer.message?.trim() || "The user denied this.",
+            // A question has nothing that ran or could run another way.
+            message:
+              answer.message?.trim() ||
+              (this.permissions.get(id)?.questions
+                ? "The user denied this."
+                : USER_DENIED),
           };
     this.write({
       type: "control_response",

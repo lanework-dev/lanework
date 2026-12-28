@@ -1,8 +1,8 @@
 // FE-235, FE-298: the Bash permission prompt's command, laid out to read.
 // Display only, in the command's order. Nothing that runs goes unsaid: a step
 // is its own line, or is told by the card's title and folder, a Files list or
-// a commit message. What is left out (a leading `cd` and `set`, plain reads)
-// is in the ⋯ menu's Show input.
+// a commit message. What is left out (a leading `cd` and `set`, plain reads
+// beside a git command that writes) is in the ⋯ menu's Show input.
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useMemo } from "react";
