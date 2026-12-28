@@ -23,6 +23,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { commandProgram, commandText } from "#/../shared/command-label";
 import type {
   ConversationAgent,
   ToolCall,
@@ -59,7 +60,6 @@ import {
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { useProjectKey } from "#/hooks/use-project-key";
-import { commandProgram, commandText } from "#/lib/command-label";
 import {
   baseName,
   formatDuration,

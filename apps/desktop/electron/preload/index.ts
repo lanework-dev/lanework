@@ -51,6 +51,7 @@ import {
   type DesktopConnectorsApi,
 } from "../../shared/connectors";
 import {
+  type ChatActivityChange,
   type ConversationEvent,
   conversationChannels,
   type DesktopConversationApi,
@@ -553,6 +554,14 @@ const conversation: DesktopConversationApi = {
   stopAllIdle: () => ipcRenderer.invoke(conversationChannels.stopAllIdle),
   onRunningChanged: (listener) =>
     subscribe<null>(conversationChannels.runningChanged, () => listener()),
+  followActivity: () => ipcRenderer.invoke(conversationChannels.followActivity),
+  unfollowActivity: () =>
+    ipcRenderer.invoke(conversationChannels.unfollowActivity),
+  onActivityChanged: (listener) =>
+    subscribe<ChatActivityChange>(
+      conversationChannels.activityChanged,
+      listener,
+    ),
   power: () => ipcRenderer.invoke(conversationChannels.powerGet),
   setPower: (settings) =>
     ipcRenderer.invoke(conversationChannels.powerSet, settings),

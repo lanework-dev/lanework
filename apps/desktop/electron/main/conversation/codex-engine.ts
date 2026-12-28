@@ -72,6 +72,7 @@ import {
   unwrapShell,
 } from "../permissions/matcher";
 import { assistantCommandAsks } from "./assistant-gate";
+import type { ChatActivityLedger } from "./chat-activity";
 import type { ClaudeCli } from "./claude-cli";
 import type { ConversationEngine } from "./conversation-engine";
 import {
@@ -105,6 +106,8 @@ import {
 interface CodexEngineDeps {
   cli: () => Promise<ClaudeCli>;
   emit: (event: ConversationEvent) => void;
+  /** See `EngineDeps.activity` (FE-299). */
+  activity?: Pick<ChatActivityLedger, "item">;
   remember: (conversation: string, settings: ComposerSettings) => void;
   spawn?: typeof spawnChild;
   /** See `EngineDeps.localMcp` (FE-121/D9). */
@@ -555,6 +558,13 @@ export class CodexEngine implements ConversationEngine {
     );
   }
 
+  /** Tell main what an item does while it runs: no `turn` event does. */
+  tellItem(item: Json, done: boolean): void {
+    const { project, conversation } = this;
+    if (conversation)
+      safely(() => this.deps.activity?.item(project, conversation, item, done));
+  }
+
   emitState() {
     if (!this.conversation) return;
     const engine = this.state();
@@ -911,12 +921,14 @@ export class CodexEngine implements ConversationEngine {
         const item = record(params.item);
         if (typeof item.id === "string") this.items.set(item.id, item);
         this.tellWrites(item);
+        this.tellItem(item, false);
         return;
       }
       case "item/completed": {
         const item = record(params.item);
         if (item.type === "agentMessage" && typeof item.text === "string")
           this.lastText = item.text;
+        this.tellItem(item, true);
         this.emit({ type: "moved" });
         return;
       }

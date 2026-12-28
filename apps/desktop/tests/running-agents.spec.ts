@@ -1,7 +1,9 @@
 // The agents running in every project, on the bottom bar (FE-277): the count
 // follows a turn in another project, a row opens that chat there, and
-// stopping idle agents ends their processes, not the conversations.
+// stopping idle agents ends their processes, not the conversations. A working
+// row says what it does now, there and above its conductor's composer (FE-299).
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -13,12 +15,15 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import { writeFolders } from "../electron/main/projects/store";
+
 import type { DesktopConversationApi } from "../shared/conversation";
+import type { DesktopApi } from "../shared/desktop";
 import type { Project } from "../shared/projects";
 import {
   chooseProject,
   launchEnv,
   removeProfile,
+  type StubCard,
   seedCredential,
   startStubPlane,
 } from "./auth-fixtures";
@@ -36,13 +41,38 @@ const projects: Project[] = ["alpha", "beta"].map((slug) => ({
 
 const board = {
   columns: [{ key: "todo", name: "To-Do", role: "start" }],
-  cards: [],
+  cards: [
+    {
+      id: "card-1",
+      revision: 1,
+      title: "Layout ruler",
+      body: "",
+      columnKey: "todo",
+      categoryKey: "frontend",
+      taskId: "FE-01",
+      priority: "medium",
+      tags: [],
+      rank: "V",
+      createdAt: null,
+      updatedAt: null,
+      checklist: ["V1", "V2", "V3"].map((key, index) => ({
+        key,
+        section: "verify",
+        text: `Check ${key}`,
+        checked: index === 0,
+        checkedAt: null,
+        note: null,
+      })),
+    },
+  ] satisfies StubCard[],
 };
 
 /**
  * A stand-in `claude` that answers every turn with "pong": at once, or after
- * `slow <ms>`; `ask` waits for a permission first. Each launch logs its pid,
- * its conversation and whether it resumed one.
+ * `slow <ms>`; `ask` waits for a permission first; `follow the steps` makes the
+ * tool calls the test writes to `steps.jsonl`, each until the next is written,
+ * and `delegate` starts such a session as a conductor does. Each launch logs
+ * its pid, its conversation and whether it resumed one.
  */
 async function claudeStandIn(profile: string, log: string): Promise<string> {
   const file = join(profile, "claude-stand-in.cjs");
@@ -64,6 +94,39 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, id,
 const out = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
 const answers = new Map();
 out({ type: "system", subtype: "init", session_id: id, cwd, permissionMode: "default", tools: [] });
+const stepAt = async (at) => {
+  for (;;) {
+    let lines = [];
+    try { lines = fs.readFileSync(${JSON.stringify(join(profile, "steps.jsonl"))}, "utf8").split("\\n"); } catch {}
+    if (at < lines.length - 1) return JSON.parse(lines[at]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+const delegate = async () => {
+  const config = JSON.parse(valueOf("--mcp-config")).mcpServers.lanework_control;
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+  for (const [name, value] of Object.entries(config.env))
+    env[name] = value.replace(/\\$\\{(\\w+):-\\}/g, (_, key) => process.env[key] || "");
+  const server = require("node:child_process").spawn(config.command, config.args, { env, stdio: ["pipe", "pipe", "ignore"] });
+  const waiting = new Map();
+  let read = "";
+  server.stdout.setEncoding("utf8");
+  server.stdout.on("data", (chunk) => {
+    read += chunk;
+    for (let at = read.indexOf("\\n"); at >= 0; at = read.indexOf("\\n")) {
+      const answer = JSON.parse(read.slice(0, at));
+      read = read.slice(at + 1);
+      waiting.get(answer.id)?.(answer);
+    }
+  });
+  const ask = (rpc, method, params) => new Promise((resolve) => {
+    waiting.set(rpc, resolve);
+    server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpc, method, params }) + "\\n");
+  });
+  await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stand-in", version: "1" } });
+  await ask(2, "tools/call", { name: "sessions_start", arguments: { title: "Layout ruler", prompt: "Please follow the steps", userAccess: true } });
+  server.kill();
+};
 const turn = async (message) => {
   const content = message.message.content;
   const text = typeof content === "string" ? content : content.map((part) => part.text || "").join("");
@@ -74,6 +137,21 @@ const turn = async (message) => {
   out({ ...user, session_id: id, isReplay: true });
   const slow = /slow (\\d+)/.exec(text);
   await new Promise((resolve) => setTimeout(resolve, slow ? Number(slow[1]) : 50));
+  if (/\\bdelegate\\b/.test(text)) await delegate();
+  if (/follow the steps/.test(text)) {
+    for (let at = 0; ; at++) {
+      const step = await stepAt(at);
+      if (step.done) break;
+      const tool = "toolu_" + randomUUID();
+      const say = line({ type: "assistant", message: { id: "msg_" + randomUUID(), role: "assistant", content: [{ type: "tool_use", id: tool, ...step }] } });
+      keep(say);
+      out({ ...say, session_id: id });
+      await stepAt(at + 1);
+      const result = line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: "ok" }] } });
+      keep(result);
+      out({ ...result, session_id: id });
+    }
+  }
   if (/\\bask\\b/.test(text)) {
     const request = "ask-" + randomUUID();
     const answered = new Promise((resolve) => answers.set(request, resolve));
@@ -136,8 +214,8 @@ const alive = (pid: number) => {
   }
 };
 
-test("the bar counts the agents of every project, opens them and stops the idle ones", async () => {
-  test.setTimeout(90_000);
+/** The app over two linked projects, with the stand-in as its `claude`. */
+async function open() {
   const plane = await startStubPlane({ projects });
   for (const project of projects) plane.setBoard(project.id as string, board);
   const profile = await mkdtemp(join(tmpdir(), "lanew-agents-"));
@@ -184,6 +262,24 @@ test("the bar counts the agents of every project, opens them and stops the idle 
       LANEWORK_TERMINAL_AGENTS: "claude",
     },
   });
+  return {
+    app,
+    plane,
+    launches,
+    /** The next call of the session that follows the steps. */
+    step: (call: { name: string; input: object } | { done: true }) =>
+      appendFile(join(profile, "steps.jsonl"), `${JSON.stringify(call)}\n`),
+    close: async () => {
+      await app.close();
+      await plane.close();
+      await removeProfile(profile);
+    },
+  };
+}
+
+test("the bar counts the agents of every project, opens them and stops the idle ones", async () => {
+  test.setTimeout(90_000);
+  const { app, launches, close } = await open();
   try {
     const page = await app.firstWindow();
     await chooseProject(page, "Alpha");
@@ -265,8 +361,89 @@ test("the bar counts the agents of every project, opens them and stops the idle 
     await expect(details).toHaveCount(0);
     await expect(page.getByText("pong to Are you back?")).toBeVisible();
   } finally {
-    await app.close();
-    await plane.close();
-    await removeProfile(profile);
+    await close();
+  }
+});
+
+test("a working session says what it does and how far its card is, in the bar and above its conductor", async () => {
+  test.setTimeout(90_000);
+  const { app, step, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    await start(page, "ws-alpha", "Write the notes");
+    const lead = await page.evaluate(async (own) => {
+      const { desktop } = window as unknown as { desktop: DesktopApi };
+      await desktop.leads.savePersonal("ws-alpha", {
+        id: "release-lead",
+        name: "Release lead",
+        icon: "Target02Icon",
+        workers: [],
+        lead: { agent: "claude", model: own.model, effort: own.effort },
+        instructions: "Plan each release.",
+        contextFiles: [],
+        maxWorkers: 2,
+        checks: [],
+        jev: null,
+        permission: null,
+      });
+      const started = await desktop.conversation.start({
+        project: "ws-alpha",
+        text: "Please delegate",
+        attachments: [],
+        settings: { ...own },
+        conductor: "release-lead",
+      });
+      return started.conversation;
+    }, settings);
+
+    const strip = page.getByTestId("running-agents");
+    await expect(strip).toHaveAccessibleName(/^Running agents: 1 working/);
+    await strip.click();
+    const list = page.getByTestId("running-agents-details");
+    const inBar = list
+      .getByTestId("running-agent")
+      .filter({ hasText: "Layout ruler" });
+    const now = inBar.getByTestId("activity-step");
+    await expect(now).toHaveText("Thinking");
+    await expect(inBar.getByTestId("card-count")).toHaveCount(0);
+
+    await step({
+      name: "mcp__lanework__get_review",
+      input: { board_id: "ws-alpha", card: "FE-01" },
+    });
+    await expect(inBar.getByTestId("card-count")).toContainText("1/3");
+    await step({
+      name: "Read",
+      input: { file_path: "/shop/src/pick-overlay.ts" },
+    });
+    await expect(now).toHaveText("Reading pick-overlay.ts");
+    await step({
+      name: "Bash",
+      input: { command: "npm test", description: "Run the ruler tests" },
+    });
+    await expect(now).toHaveText("Running the ruler tests");
+    // One that waits for its next message has nothing to say under its title.
+    const idle = list
+      .getByTestId("running-agent")
+      .filter({ hasText: "Write the notes" });
+    await expect(idle).toBeVisible();
+    await expect(idle.getByTestId("activity-step")).toHaveCount(0);
+
+    await page.keyboard.press("Escape");
+    await page.goto(`app://lanework/w/alpha/agents/chat/${lead}`);
+    const row = page
+      .getByRole("region", { name: "Sessions", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "Layout ruler" });
+    const above = row.getByTestId("activity-step");
+    await expect(above).toHaveText("Running the ruler tests");
+    await expect(row.getByTestId("card-count")).toContainText("1/3");
+    await step({ name: "Grep", input: { pattern: "displayCommand" } });
+    await expect(above).toHaveText('Searching "displayCommand"');
+    await step({ done: true });
+    await expect(above).toHaveCount(0);
+  } finally {
+    await close();
   }
 });

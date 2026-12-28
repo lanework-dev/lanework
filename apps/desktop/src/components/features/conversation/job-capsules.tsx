@@ -1,8 +1,4 @@
-import {
-  ArrowDown01Icon,
-  CheckmarkCircle02Icon,
-  Tick02Icon,
-} from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useState } from "react";
 import {
@@ -13,7 +9,24 @@ import {
   type SessionTokens,
 } from "#/../shared/conversation";
 import type { HarnessAgent } from "#/../shared/harness";
-import { type AgentSession, isTerminalAgent } from "#/../shared/terminal";
+import {
+  type AgentSession,
+  type AgentSubagent,
+  isTerminalAgent,
+} from "#/../shared/terminal";
+import {
+  ACTIVITY_SMALL,
+  ActivityLine,
+  AgentStateMark,
+  CardCount,
+  RunTime,
+  StepText,
+  SubagentLine,
+  SubagentRows,
+  shownSubagents,
+  TreeBranch,
+  useActivityOf,
+} from "#/components/shared/agents/activity-row";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import {
   backgroundCue,
@@ -22,15 +35,20 @@ import {
   taskStatusText,
   workflowCounts,
 } from "#/components/shared/agents/background-tasks.utils";
-import {
-  StatusPing,
-  type StatusTone,
-} from "#/components/shared/agents/status-ping";
+import type { StatusTone } from "#/components/shared/agents/status-ping";
 import { useBackgroundTasks } from "#/components/shared/agents/use-background-tasks";
 import { Spinner } from "#/components/shared/common/spinner";
 import { useModels } from "#/components/shared/conversation/composer.models";
-import { TokenTotal } from "#/components/shared/conversation/token-total";
-import { useSessionFacts } from "#/components/shared/conversation/use-session-facts";
+import {
+  TOKENS_ICON,
+  TokenBreakdown,
+  TokenTotal,
+  tokenTotalText,
+} from "#/components/shared/conversation/token-total";
+import {
+  type SessionFacts,
+  useSessionFacts,
+} from "#/components/shared/conversation/use-session-facts";
 import {
   Tooltip,
   TooltipContent,
@@ -47,37 +65,32 @@ interface CapsuleRow {
   label: string;
   /** The right-hand value: a kind, a status. */
   value: string;
-  /** In place of `value`'s text: a status mark that says it in a tooltip. */
-  status?: ReactNode;
-  /** Before the value: what it runs on, such as a model and its effort. */
-  detail?: ReactNode;
   running: boolean;
-  icon?: ReactNode;
+  icon: ReactNode;
   onOpen?: () => void;
 }
 
 /**
- * The agent's mark, then the model and its effort as the composer's pill
- * names them: `[Claude] Sonnet 5.5 Medium`. The mark alone until the
- * settings are read.
+ * The model and its effort as the composer's pill names them: `Sonnet 5.5
+ * Medium`, after the agent's mark where the row does not lead with it.
+ * Nothing until the settings are read.
  */
 function ModelDetail({
   agent,
   settings,
 }: {
-  agent: HarnessAgent;
+  agent?: HarnessAgent;
   settings: ComposerSettings | null;
 }) {
   const effort = settings ? effortFor(settings.model, settings.effort) : null;
+  if (!agent && !settings) return null;
   return (
-    <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-[length:calc(11px*var(--lw-font-scale,1))]">
-      <AgentMark kind={agent} className="size-3 shrink-0 opacity-60" />
-      {settings && <span>{modelName(settings.model) ?? settings.model}</span>}
-      {effort && (
-        <span className="text-muted-foreground/70">
-          {EFFORT_LABELS[effort]}
-        </span>
+    <span className="flex shrink-0 items-center gap-1">
+      {agent && (
+        <AgentMark kind={agent} className="size-3 shrink-0 opacity-60" />
       )}
+      {settings && <span>{modelName(settings.model) ?? settings.model}</span>}
+      {effort && <span className="opacity-70">{EFFORT_LABELS[effort]}</span>}
     </span>
   );
 }
@@ -99,41 +112,187 @@ function sessionStatus(
   return { tone: "done", text: "Done" };
 }
 
+/** Where a row's branch stands: the guide is under the capsule's own mark. */
+const BRANCH = "-start-[13px] w-[19px]";
+
 /**
- * A session's status as the rail's dot draws it (blue working, red waiting,
- * still green while a background job runs), its word in a tooltip. Done is
- * the check finished items carry elsewhere (a completed shell task), in the
- * rail's done green: the shape, a check against a steady dot, keeps it apart
- * from jobs still going. The slot has one width, so the rows' ends stay in
- * line.
+ * One session the conductor started: its title, time and card, what it does
+ * now, and its running sub-agents under it (FE-299).
+ *
+ * Its model and tokens are beside the title where there is room, and always
+ * in the row's tooltip.
  */
-function SessionStatusMark({
+function SessionRow({
+  slug,
+  project,
+  session,
   activity,
   background,
+  facts,
 }: {
+  slug: string;
+  project: string;
+  session: AgentSession;
   activity: string;
   background: number;
+  facts: SessionFacts | undefined;
 }) {
   const { tone, text } = sessionStatus(activity, background);
+  const running = activity !== "idle";
+  const now = useActivityOf(project, running ? session.id : null);
+  const live = useAgentSessions((state) => state.live);
+  const settings = facts?.settings ?? null;
+  const tokens = facts?.tokens ?? null;
+  const open = () =>
+    useSidePane.getState().openConversation({
+      slug,
+      id: session.id,
+      title: session.title,
+    });
+  const subs = running
+    ? shownSubagents(
+        now?.subagents,
+        session.subagents.map((sub) => ({
+          ...sub,
+          working: live[subagentKey(session, sub)] ?? sub.working,
+        })),
+      )
+    : [];
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<span className="grid size-4 shrink-0 place-items-center" />}
-      >
-        {tone === "done" ? (
-          <HugeiconsIcon
-            icon={CheckmarkCircle02Icon}
-            className="text-tone-emerald size-3"
-            strokeWidth={2.2}
-            aria-hidden="true"
+    <li className="relative">
+      <TreeBranch className={BRANCH} />
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={open}
+              className="hover:bg-foreground/[0.04] flex w-full min-w-0 rounded-md px-1.5 py-1 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors"
+            />
+          }
+        >
+          <ActivityLine
+            lead={
+              <>
+                <AgentStateMark
+                  kind={session.agent}
+                  tone={tone}
+                  className="ring-card"
+                />
+                <span className="sr-only">{text}</span>
+              </>
+            }
+            stem={subs.length > 0}
+            title={session.title}
+            muted={!running && background === 0}
+            facts={
+              <>
+                <span
+                  className={cn(
+                    "text-muted-foreground hidden shrink-0 items-center gap-2 tabular-nums @2xl/capsule:flex",
+                    ACTIVITY_SMALL,
+                  )}
+                >
+                  <ModelDetail settings={settings} />
+                  {tokens && (
+                    <span className="flex items-center gap-0.5">
+                      <HugeiconsIcon
+                        icon={TOKENS_ICON}
+                        className="size-3 shrink-0 opacity-70"
+                        strokeWidth={1.8}
+                        aria-hidden="true"
+                      />
+                      {tokenTotalText(tokens)}
+                    </span>
+                  )}
+                </span>
+                {now && <RunTime since={now.since} />}
+                {running && (
+                  <CardCount
+                    project={project}
+                    session={session}
+                    card={session.card}
+                  />
+                )}
+              </>
+            }
+            under={
+              activity === "awaiting" ? (
+                <span className="text-destructive font-medium">{text}</span>
+              ) : (
+                now?.step && <StepText step={now.step} />
+              )
+            }
           />
-        ) : (
-          <StatusPing inline tone={tone} className="ring-0" />
-        )}
-        <span className="sr-only">{text}</span>
-      </TooltipTrigger>
-      <TooltipContent>{text}</TooltipContent>
-    </Tooltip>
+        </TooltipTrigger>
+        <TooltipContent side="left" className="flex-col items-start gap-1.5">
+          <span className="font-medium">{session.title}</span>
+          <span>{text}</span>
+          <ModelDetail agent={session.agent} settings={settings} />
+          {tokens && <TokenBreakdown tokens={tokens} />}
+        </TooltipContent>
+      </Tooltip>
+      <SubagentRows
+        subs={subs}
+        kind={session.agent}
+        ring="ring-card"
+        onOpen={(sub) => {
+          // Until the stream names its transcript, its session shows it.
+          if (!sub.agent || !isTerminalAgent(session.agent)) return open();
+          useSidePane.getState().openSubagent({
+            slug,
+            conversation: session.id,
+            sub: sub.agent,
+            agent: session.agent,
+            title: sub.title,
+          });
+        }}
+      />
+    </li>
+  );
+}
+
+/** One running sub-agent of this chat, with what the stream says of it. */
+function SubagentRow({
+  project,
+  conversation,
+  kind,
+  sub,
+  onOpen,
+}: {
+  project: string;
+  conversation: string;
+  kind: HarnessAgent;
+  sub: AgentSubagent;
+  onOpen: () => void;
+}) {
+  // NOTE: By its transcript's id once the stream named it, else by the title
+  // its call gave it, which the listing reads too.
+  const told = useActivityOf(project, conversation)?.subagents.find((entry) =>
+    entry.agent ? entry.agent === sub.id : entry.title === sub.title,
+  );
+  return (
+    <li className="relative">
+      <TreeBranch className={BRANCH} />
+      <button
+        type="button"
+        onClick={onOpen}
+        className="hover:bg-foreground/[0.04] flex w-full min-w-0 rounded-md px-1.5 py-1 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors"
+      >
+        <SubagentLine
+          kind={kind}
+          ring="ring-card"
+          sub={{
+            id: sub.id,
+            agent: sub.id,
+            title: sub.title,
+            type: sub.type,
+            since: told?.since ?? null,
+            step: told?.step ?? null,
+          }}
+        />
+      </button>
+    </li>
   );
 }
 
@@ -164,6 +323,7 @@ function Capsule({
   meta,
   aside,
   rows,
+  drawn,
   running: going,
 }: {
   title: string;
@@ -171,6 +331,8 @@ function Capsule({
   /** Beside the count: what the rows add up to, such as their tokens. */
   aside?: ReactNode;
   rows: CapsuleRow[];
+  /** List items before `rows`, for a kind with a row of its own. */
+  drawn?: ReactNode;
   /** How many are going, when the rows alone do not say; else theirs. */
   running?: number;
 }) {
@@ -182,7 +344,7 @@ function Capsule({
   return (
     <section
       aria-label={title}
-      className="bg-card border-border rounded-xl border shadow-xs"
+      className="bg-card border-border @container/capsule rounded-xl border shadow-xs"
     >
       <button
         type="button"
@@ -209,16 +371,20 @@ function Capsule({
         />
       </button>
       {open && (
-        <ul className="border-foreground/10 ms-[21px] me-3 mb-2.5 flex flex-col border-l ps-3">
+        <ul className="ms-[21px] me-3 mb-2.5 flex flex-col ps-[13px]">
+          {drawn}
           {rows.map((row) => (
-            <li key={row.key}>
+            <li key={row.key} className="relative">
+              <TreeBranch className={BRANCH} />
               <button
                 type="button"
                 disabled={!row.onOpen}
                 onClick={row.onOpen}
                 className="hover:bg-foreground/[0.04] flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] disabled:pointer-events-none"
               >
-                {row.icon}
+                <span className="grid w-4 shrink-0 place-items-center">
+                  {row.icon}
+                </span>
                 <span
                   className={cn(
                     "min-w-0 flex-1 truncate",
@@ -227,12 +393,9 @@ function Capsule({
                 >
                   {row.label}
                 </span>
-                {row.detail}
-                {row.status ?? (
-                  <span className="text-muted-foreground shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))]">
-                    {row.value}
-                  </span>
-                )}
+                <span className="text-muted-foreground shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))]">
+                  {row.value}
+                </span>
               </button>
             </li>
           ))}
@@ -273,12 +436,23 @@ export function JobCapsules({
   const { sessions: started } = useConductorSessions(project, conductor);
   // Labels for Codex's and OpenCode's models, as the composer reads them.
   useModels();
+  // Each session's place, as first seen: the listing puts the last one
+  // written to first, and rows one follows must not trade places.
+  const [places] = useState(() => new Map<string, number>());
   const launched = started.filter(
     (entry) =>
       entry.activity !== "idle" ||
       entry.background > 0 ||
       (since !== null && entry.session.updatedAt >= since),
   );
+  for (const {
+    session: { id },
+  } of launched)
+    if (!places.has(id)) places.set(id, places.size);
+  const rank = (entry: (typeof launched)[number]) =>
+    (entry.activity === "idle" && entry.background === 0 ? 1e6 : 0) +
+    (places.get(entry.session.id) ?? 0);
+  launched.sort((a, b) => rank(a) - rank(b));
   const factsById = useSessionFacts(project, launched);
   // Read for a Claude conversation on screen whatever its listing counted:
   // the listing skips a quiet transcript it never read (FE-111/D2).
@@ -327,6 +501,10 @@ export function JobCapsules({
   );
   // A session whose turn ended but left jobs going is background, not working.
   const busy = launched.filter((entry) => entry.activity !== "idle").length;
+  const waiting = launched.filter(
+    (entry) => entry.activity === "awaiting",
+  ).length;
+  const working = busy - waiting;
   const backgroundJobs = launched.reduce(
     (sum, entry) => sum + (entry.activity === "idle" ? entry.background : 0),
     0,
@@ -344,6 +522,17 @@ export function JobCapsules({
     (sum, entry) => addTokens(sum, factsById[entry.session.id]?.tokens ?? null),
     null,
   );
+  const openSub = (sub: AgentSubagent) => {
+    // Only a terminal agent's transcript lists sub-agents.
+    if (!isTerminalAgent(session.agent)) return;
+    useSidePane.getState().openSubagent({
+      slug,
+      conversation: session.id,
+      sub: sub.id,
+      agent: session.agent,
+      title: sub.title,
+    });
+  };
   return (
     <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
       {(busy > 0 || backgroundJobs > 0) && (
@@ -352,7 +541,12 @@ export function JobCapsules({
           meta={
             busy > 0 || backgroundJobs > 0 ? (
               <>
-                {busy > 0 && `${busy} of ${launched.length} working`}
+                {working > 0 &&
+                  (busy === launched.length
+                    ? `${working} working`
+                    : `${working} of ${launched.length} working`)}
+                {working > 0 && waiting > 0 && ", "}
+                {waiting > 0 && `${waiting} waiting for you`}
                 {busy > 0 && backgroundJobs > 0 && (
                   <span className="mx-1">and</span>
                 )}
@@ -372,36 +566,19 @@ export function JobCapsules({
               />
             )
           }
-          rows={launched.map(({ session: started, activity, background }) => {
-            const facts = factsById[started.id];
-            return {
-              key: started.id,
-              label: started.title,
-              detail: (
-                <>
-                  <ModelDetail
-                    agent={started.agent}
-                    settings={facts?.settings ?? null}
-                  />
-                  <TokenTotal tokens={facts?.tokens ?? null} />
-                </>
-              ),
-              value: sessionStatus(activity, background).text,
-              status: (
-                <SessionStatusMark
-                  activity={activity}
-                  background={background}
-                />
-              ),
-              running: activity !== "idle" || background > 0,
-              onOpen: () =>
-                useSidePane.getState().openConversation({
-                  slug,
-                  id: started.id,
-                  title: started.title,
-                }),
-            };
-          })}
+          running={busy + backgroundJobs}
+          rows={[]}
+          drawn={launched.map((entry) => (
+            <SessionRow
+              key={entry.session.id}
+              slug={slug}
+              project={project}
+              session={entry.session}
+              activity={entry.activity}
+              background={entry.background}
+              facts={factsById[entry.session.id]}
+            />
+          ))}
         />
       )}
       {going > 0 && (
@@ -412,24 +589,29 @@ export function JobCapsules({
               ? `${going} of ${subagents.length} working`
               : `${subagents.length} agent${subagents.length === 1 ? "" : "s"}`
           }
-          rows={subagents.map(({ sub, working }) => ({
-            key: sub.id,
-            label: sub.title,
-            value: working ? "working" : (sub.type ?? "done"),
-            running: working,
-            onOpen: () => {
-              // Only a terminal agent's transcript lists sub-agents.
-              const of = session.agent;
-              if (!isTerminalAgent(of)) return;
-              useSidePane.getState().openSubagent({
-                slug,
-                conversation: session.id,
-                sub: sub.id,
-                agent: of,
-                title: sub.title,
-              });
-            },
-          }))}
+          running={going}
+          drawn={subagents
+            .filter((entry) => entry.working)
+            .map(({ sub }) => (
+              <SubagentRow
+                key={sub.id}
+                project={project}
+                conversation={session.id}
+                kind={session.agent}
+                sub={sub}
+                onOpen={() => openSub(sub)}
+              />
+            ))}
+          rows={subagents
+            .filter((entry) => !entry.working)
+            .map(({ sub }) => ({
+              key: sub.id,
+              label: sub.title,
+              value: sub.type ?? "done",
+              running: false,
+              icon: <AgentStateMark kind={session.agent} tone={null} sub />,
+              onOpen: () => openSub(sub),
+            }))}
         />
       )}
       {runningWorkflows.map((task) => {
@@ -454,6 +636,14 @@ export function JobCapsules({
                 label: agent.label,
                 value: agent.working ? "working" : (phase.name ?? "done"),
                 running: agent.working,
+                icon: (
+                  <AgentStateMark
+                    kind="claude"
+                    tone={agent.working ? "working" : null}
+                    sub
+                    className="ring-card"
+                  />
+                ),
                 onOpen: () =>
                   useSidePane.getState().openSubagent({
                     slug,

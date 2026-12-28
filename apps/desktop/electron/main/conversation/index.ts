@@ -58,6 +58,7 @@ import {
   type Awaiting,
   agentOfModel,
   allModels,
+  type ChatActivity,
   CONVERSATION_PAGE_TURNS_MAX,
   CONVERSATION_STATUS_MS,
   CONVERSATION_WINDOW_BYTES,
@@ -282,6 +283,7 @@ import {
 } from "./antigravity-models";
 import { awaitingNotice, createAwaitingLedger } from "./awaiting";
 import { markCardRun } from "./card-runs";
+import { createChatActivity } from "./chat-activity";
 import { createAgentCli, createClaudeCli } from "./claude-cli";
 import { cachedOf, createClaudeModels } from "./claude-models";
 import { claudeJsonFor, isClaudeTrusted } from "./claude-trust";
@@ -2732,8 +2734,18 @@ export function registerConversation(
     cli: () => controlCliPath(),
     browser: agentsAllowed,
   });
+  // FE-299: what each running turn does, told to the windows that show it.
+  const activity = createChatActivity<WebContents>({
+    headOf: (id) => handoffs.now.headOf(id),
+    send: (contents, change) => {
+      if (!contents.isDestroyed())
+        contents.send(conversationChannels.activityChanged, change);
+    },
+  });
+  onConversationEvent(activity.onEvent);
   const engines = createEngines({
     cli: claudeCli,
+    activity,
     noteUsage: (_project, conversation, reply) => {
       const usage = readContextUsage(reply);
       if (usage) void usageStore.remember(conversation, usage);
@@ -6801,9 +6813,41 @@ export function registerConversation(
     backgroundSeen: (agent, conversation) =>
       (sessionStore().getSession(sessionKey(agent, conversation))?.background
         .running ?? 0) > 0,
+    cardOf: (agent, conversation) =>
+      sessionStore().getSession(sessionKey(agent, conversation))?.card ?? null,
     backgroundRunning: (folder, conversation) =>
       runningBackgroundCount(agentHome(), folder, conversation),
   });
+
+  /** The pages main listens to for going away while they follow. */
+  const following = new WeakSet<WebContents>();
+  handle(
+    conversationChannels.followActivity,
+    devUrl,
+    async (args, sender): Promise<ChatActivity[]> => {
+      if (args.length) throw new Error("No arguments are taken");
+      await handoffs.ready();
+      if (sender.isDestroyed()) return [];
+      if (!following.has(sender)) {
+        following.add(sender);
+        // As in `createConversationStream`: a page that goes never says so.
+        const gone = () => activity.unfollow(sender);
+        sender.once("destroyed", gone);
+        sender.on("render-process-gone", gone);
+        sender.on("did-navigate", gone);
+      }
+      return activity.follow(sender);
+    },
+  );
+
+  handle(
+    conversationChannels.unfollowActivity,
+    devUrl,
+    async (args, sender): Promise<void> => {
+      if (args.length) throw new Error("No arguments are taken");
+      activity.unfollow(sender);
+    },
+  );
 
   handle(
     conversationChannels.runningChats,

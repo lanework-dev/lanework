@@ -46,6 +46,7 @@ function chatsOf(live: LiveEngine[], patch: Partial<RunningChatsDeps> = {}) {
     isWorker: () => false,
     titleOf: async () => null,
     backgroundSeen: () => false,
+    cardOf: () => null,
     backgroundRunning: async () => 0,
     platform: "darwin",
     ...patch,

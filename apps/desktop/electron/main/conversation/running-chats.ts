@@ -12,6 +12,7 @@ import type {
   RunningChat,
   RunningChatMemory,
 } from "../../../shared/conversation";
+import type { AgentCard } from "../../../shared/terminal";
 import type { Engines, LiveEngine } from "./engine";
 
 /** `execFile`, awaited. */
@@ -97,6 +98,8 @@ export interface RunningChatsDeps {
   ) => Promise<string | null>;
   /** Whether the store last saw a background task running: what a row says. */
   backgroundSeen: (agent: ConversationAgent, conversation: string) => boolean;
+  /** The card its agent last named, as the store last saw it. */
+  cardOf: (agent: ConversationAgent, conversation: string) => AgentCard | null;
   /** How many of a Claude conversation's background tasks run now. */
   backgroundRunning: (folder: string, conversation: string) => Promise<number>;
   /** The process table; a test's own. */
@@ -158,7 +161,9 @@ export function createRunningChats(deps: RunningChatsDeps) {
                 : "idle",
             since: entry.since,
             kept: entry.kept,
-            background: seen(() => deps.backgroundSeen(agent, conversation)),
+            background:
+              seen(() => deps.backgroundSeen(agent, conversation)) ?? false,
+            card: seen(() => deps.cardOf(agent, conversation)),
             stoppable: entry.idle && !deps.isWorker(project, conversation),
           };
         }),
@@ -211,11 +216,11 @@ export function createRunningChats(deps: RunningChatsDeps) {
   };
 }
 
-/** `read`'s answer; false when the store cannot be read (it is closing). */
-function seen(read: () => boolean): boolean {
+/** `read`'s answer; null when the store cannot be read (it is closing). */
+function seen<T>(read: () => T): T | null {
   try {
     return read();
   } catch {
-    return false;
+    return null;
   }
 }

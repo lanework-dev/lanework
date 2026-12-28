@@ -2,11 +2,24 @@ import { Robot02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import type { PowerSettings } from "#/../shared/conversation";
+import { AGENT_LABELS, type PowerSettings } from "#/../shared/conversation";
 import type { HarnessAgent } from "#/../shared/harness";
 import type { Project } from "#/../shared/projects";
 import { formatBytes } from "#/../shared/storage";
+import type { AgentCard, AgentSubagent } from "#/../shared/terminal";
+import {
+  ActivityLine,
+  AgentStateMark,
+  CardCount,
+  RunTime,
+  ACTIVITY_SMALL as SMALL,
+  StepText,
+  SubagentRows,
+  shownSubagents,
+  useActivityOf,
+} from "#/components/shared/agents/activity-row";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
+import type { StatusTone } from "#/components/shared/agents/status-ping";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
 import { keyOfProject } from "#/components/shared/projects/project-list";
 import { Button } from "#/components/ui/button";
@@ -33,7 +46,7 @@ import { useRunningAgents } from "#/stores/running-agents";
 /** How often memory is read while the popover is open. */
 const MEMORY_MS = 5000;
 
-const SMALL = "text-[length:calc(11px*var(--lw-font-scale,1))] leading-4";
+const NO_SUBAGENTS: AgentSubagent[] = [];
 
 /** One live agent: a chat's engine, or an agent in a terminal tab. */
 interface AgentRow {
@@ -49,8 +62,19 @@ interface AgentRow {
   note: string | null;
   /** What its stop button ends; null for one that is not stopped here. */
   stop: { project: string; conversation: string } | null;
+  /** The card its agent last named, as main read it. */
+  card: AgentCard | null;
+  /** Its listing's sub-agents; none in a project not listed here. */
+  subagents: AgentSubagent[];
   target: { terminalId: string } | { conversation: string };
 }
+
+/** Each state's dot, as the rail's. */
+const TONES: Record<AgentRow["state"], StatusTone | null> = {
+  "needs-you": "awaiting",
+  working: "working",
+  idle: null,
+};
 
 /**
  * Every live agent of every project, in no order.
@@ -89,6 +113,8 @@ function useAgentRows(): AgentRow[] {
             working || !session ? null : new Date(session.updatedAt).getTime(),
           note: null,
           stop: null,
+          card: null,
+          subagents: NO_SUBAGENTS,
           target: { terminalId: tab.id },
         });
       }
@@ -111,6 +137,10 @@ function useAgentRows(): AgentRow[] {
             ? "Kept running"
             : null,
         stop: chat.stoppable ? { project, conversation } : null,
+        card: chat.card,
+        subagents:
+          sessions[project]?.find((entry) => entry.id === conversation)
+            ?.subagents ?? NO_SUBAGENTS,
         target: { conversation },
       });
     }
@@ -202,7 +232,7 @@ export function RunningAgentsStrip() {
           side="top"
           align="end"
           sideOffset={6}
-          className="w-80 max-w-[calc(100vw-16px)] gap-2 p-2"
+          className="w-96 max-w-[calc(100vw-16px)] gap-2 p-2"
           aria-label="Running agents"
           data-testid="running-agents-details"
         >
@@ -313,7 +343,6 @@ function AgentsList({
   const navigate = useNavigate();
   const memory = useMemory();
   const power = usePower();
-  const now = useClock();
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   const [stoppingAll, setStoppingAll] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -401,7 +430,6 @@ function AgentsList({
       <AgentLine
         key={row.key}
         row={row}
-        now={now}
         inProject={inProject}
         memory={hasFigure(row) ? figure(row.key) : memory === null ? null : 0}
         stopping={stoppingAll || stopping.has(row.key)}
@@ -479,10 +507,13 @@ function AgentsList({
   );
 }
 
-/** One agent: its mark, title and state, its memory, and Stop while idle. */
+/**
+ * One agent. While it works or waits, two lines: its title, time and card,
+ * then what it does now, its sub-agents under it (FE-299). Idle, one line
+ * with its memory and Stop.
+ */
 function AgentLine({
   row,
-  now,
   inProject,
   memory,
   stopping,
@@ -490,7 +521,6 @@ function AgentLine({
   onStop,
 }: {
   row: AgentRow;
-  now: number;
   /** Its project's name, for a row outside its project's group. */
   inProject?: string;
   /** Bytes; 0 for no figure, undefined while read, null for no column. */
@@ -500,82 +530,136 @@ function AgentLine({
   onOpen?: () => void;
   onStop: () => void;
 }) {
-  const age = row.since === null ? "" : shortAge(iso(row.since), now);
-  const state =
-    row.state === "needs-you"
-      ? "Needs you"
-      : [
-          row.state === "working" ? "Working" : "Idle",
-          ...(age && age !== "now" ? [age] : []),
-        ].join(" ");
-  const aside = inProject ?? row.note;
-  return (
-    <li
-      data-testid="running-agent"
-      data-state={row.state}
-      className="hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04] flex items-center rounded-md pr-1 transition-colors"
-    >
-      <button
-        type="button"
-        disabled={!onOpen}
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-1 py-1 text-left"
+  const conversation =
+    row.state !== "idle" && "conversation" in row.target
+      ? row.target.conversation
+      : null;
+  const now = useActivityOf(row.project, conversation);
+  const since = now?.since ?? row.since;
+  const figure =
+    memory === undefined ? (
+      <Skeleton className="h-3 w-10 shrink-0" />
+    ) : memory ? (
+      <span
+        className={cn("text-muted-foreground shrink-0 tabular-nums", SMALL)}
       >
-        <AgentMark kind={row.agent} className="mt-0.5 size-3.5 shrink-0" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[length:calc(12px*var(--lw-font-scale,1))] leading-4.5">
-            {row.title}
-          </span>
-          <span className={cn("text-muted-foreground flex gap-2", SMALL)}>
-            <span
-              className={cn(
-                "shrink-0 tabular-nums",
-                row.state === "needs-you" && "text-destructive font-medium",
-                row.state === "working" && "text-tone-blue",
-              )}
-            >
-              {state}
-            </span>
-            {aside && <span className="truncate">{aside}</span>}
-          </span>
-        </span>
-        {memory === undefined ? (
-          <Skeleton className="h-3 w-10 shrink-0 self-center" />
-        ) : memory ? (
-          <span
-            className={cn(
-              "text-muted-foreground shrink-0 self-center tabular-nums",
-              SMALL,
-            )}
+        {formatBytes(memory)}
+      </span>
+    ) : null;
+  const subs =
+    row.state === "working"
+      ? shownSubagents(now?.subagents, row.subagents)
+      : [];
+  const under =
+    row.state === "needs-you" ? (
+      <>
+        <span className="text-destructive font-medium">Needs you</span>
+        {inProject && <span className="ms-2">{inProject}</span>}
+      </>
+    ) : (
+      now?.step && <StepText step={now.step} />
+    );
+  return (
+    <li data-testid="running-agent" data-state={row.state}>
+      <div className="hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04] flex items-start rounded-md pr-1 transition-colors">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                disabled={!onOpen}
+                onClick={onOpen}
+                className="flex min-w-0 flex-1 rounded-md px-1.5 py-1 text-left text-[length:calc(12px*var(--lw-font-scale,1))]"
+              />
+            }
           >
-            {formatBytes(memory)}
-          </span>
-        ) : null}
-      </button>
-      {/* The slot stays for a row without Stop, so the figures line up. */}
-      <span className="flex w-6 shrink-0 justify-end">
-        {row.stop && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="text-muted-foreground"
-                  aria-label={`Stop “${row.title}”`}
-                  disabled={stopping}
-                  onClick={onStop}
+            <ActivityLine
+              lead={
+                <AgentStateMark
+                  kind={row.agent}
+                  tone={TONES[row.state]}
+                  className="ring-popover"
                 />
               }
-            >
-              <StopGlyph className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Stop</TooltipContent>
-          </Tooltip>
-        )}
-      </span>
+              stem={subs.length > 0}
+              title={row.title}
+              facts={
+                row.state === "idle" ? (
+                  <span
+                    className={cn(
+                      "text-muted-foreground flex shrink-0 gap-2 tabular-nums",
+                      SMALL,
+                    )}
+                  >
+                    {row.note && <span>{row.note}</span>}
+                    <IdleTime since={row.since} />
+                  </span>
+                ) : (
+                  <>
+                    {since !== null && <RunTime since={since} />}
+                    {conversation && (
+                      <CardCount
+                        project={row.project}
+                        session={{ agent: row.agent, id: conversation }}
+                        card={row.card}
+                      />
+                    )}
+                  </>
+                )
+              }
+              under={under}
+              aside={figure}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="left" className="flex-col items-start gap-1">
+            <span className="font-medium">{row.title}</span>
+            <span className="flex items-center gap-1">
+              <AgentMark kind={row.agent} className="size-3.5" />
+              {AGENT_LABELS[row.agent]}
+            </span>
+          </TooltipContent>
+        </Tooltip>
+        {/* The slot stays for a row without Stop, so the figures line up. */}
+        <span className="flex h-6.5 w-6 shrink-0 items-center justify-end">
+          {row.stop && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground"
+                    aria-label={`Stop “${row.title}”`}
+                    disabled={stopping}
+                    onClick={onStop}
+                  />
+                }
+              >
+                <StopGlyph className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="top">Stop</TooltipContent>
+            </Tooltip>
+          )}
+        </span>
+      </div>
+      {/* Clear of the Stop slot, so the times line up. */}
+      <div className="pe-7">
+        <SubagentRows
+          subs={subs}
+          kind={row.agent}
+          ring="ring-popover"
+          onOpen={onOpen}
+        />
+      </div>
     </li>
   );
+}
+
+/** `Idle 3m`: only this redraws as time goes. */
+function IdleTime({ since }: { since: number | null }) {
+  const now = useClock();
+  const age = since === null ? "" : shortAge(iso(since), now);
+  return <span>{age && age !== "now" ? `Idle ${age}` : "Idle"}</span>;
 }
 
 /** Epoch ms as the age formatter takes it. */

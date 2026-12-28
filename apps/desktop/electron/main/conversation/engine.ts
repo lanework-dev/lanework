@@ -79,6 +79,7 @@ import {
 } from "./antigravity-engine";
 import { assistantGate } from "./assistant-gate";
 import { cardRunMayUse } from "./card-runs";
+import type { ChatActivityLedger } from "./chat-activity";
 import type { ClaudeCli } from "./claude-cli";
 import { claudeJsonFor, isClaudeTrusted } from "./claude-trust";
 import { CodexEngine } from "./codex-engine";
@@ -156,6 +157,8 @@ interface EngineDeps {
   /** Told each Antigravity session's config options: its model list. */
   antigravityModels?: AntigravityEngineDeps["models"];
   emit: (event: ConversationEvent) => void;
+  /** What `emit` does not tell of a running turn (FE-299). */
+  activity?: Pick<ChatActivityLedger, "item" | "aside">;
   /**
    * How long an engine may sit idle before its process ends, or null for
    * never: Settings → Power saver (FE-126). Absent, 5 minutes.
@@ -953,6 +956,12 @@ export class Engine implements ConversationEngine {
           const said = localStdout(line.content);
           if (said !== null) this.settleSoon(said);
         }
+        if (
+          line.subtype === "task_started" ||
+          line.subtype === "task_progress" ||
+          line.subtype === "task_notification"
+        )
+          this.tellAside(line);
         const mode = permissionOf(line.permissionMode);
         if (mode && this.applied)
           this.applied = { ...this.applied, permission: mode };
@@ -1030,7 +1039,10 @@ export class Engine implements ConversationEngine {
         // FE-87: a write is told as soon as the CLI names it, a sub-agent's
         // too, so a worker's write guard sees it before the tool runs.
         if (line.type === "assistant") this.tellWrites(line);
-        if (line.parent_tool_use_id) return;
+        if (line.parent_tool_use_id) {
+          this.tellAside(line);
+          return;
+        }
         const fromPeer =
           (line.origin as { kind?: unknown } | undefined)?.kind === "peer";
         // A peer's message, or the model answering, with no turn of ours
@@ -1204,6 +1216,13 @@ export class Engine implements ConversationEngine {
       return;
     }
     this.emit({ type: "turn", turn: last });
+  }
+
+  /** Tell main of a sub-agent's line, which no `turn` event holds. */
+  tellAside(line: Record<string, unknown>): void {
+    safely(() =>
+      this.deps.activity?.aside(this.project, this.conversation, line),
+    );
   }
 
   /** Tell orchestration the files an assistant line's tool calls write. */
@@ -1938,6 +1957,7 @@ export function createEngines(input: EngineDeps) {
         : Promise.reject(new Error("Codex is not available.")),
     emit: deps.emit,
     remember: deps.remember,
+    activity: deps.activity,
     spawn: deps.spawn,
     localMcp: deps.localMcp,
     board: deps.board,

@@ -2059,7 +2059,63 @@ export interface RunningChat {
   background: boolean;
   /** Idle, and not a worker, which only its run ends. */
   stoppable: boolean;
+  /** The card its agent last named to the Lanework MCP, while it works. */
+  card: AgentCard | null;
 }
+
+/**
+ * What an agent does at this moment, told by its engine's events (FE-299).
+ *
+ * Between two tool calls it is `thinking`, or `writing` while its text
+ * streams. {@link AgentStep.detail} is what the words name: a file (never its
+ * path), a pattern, a command or its description, a sub-agent's title. One
+ * line, cut in main at {@link STEP_DETAIL_MAX}; empty when there is none.
+ */
+export interface AgentStep {
+  kind: ToolKind | "thinking" | "writing" | "compacting";
+  /** The tool as its CLI names it; null when no call runs. */
+  tool: string | null;
+  detail: string;
+}
+
+/** The longest {@link AgentStep.detail} and sub-agent title sent. */
+export const STEP_DETAIL_MAX = 120;
+
+/** A sub-agent a running turn waits for, or left going in the background. */
+export interface SubagentActivity {
+  /** The call that started it. */
+  id: string;
+  /** Its transcript's id, once the stream names it; null before. */
+  agent: string | null;
+  title: string;
+  /** Its kind as the CLI names it (`Explore`), or null. */
+  type: string | null;
+  /** Epoch ms it started. */
+  since: number;
+  /** Null when its engine does not say. */
+  step: AgentStep | null;
+}
+
+/** One running turn as a row shows it: what it does, and its sub-agents. */
+export interface ChatActivity {
+  project: string;
+  /** Its thread's id, as the page names it. */
+  conversation: string;
+  /** Epoch ms its turn began. */
+  since: number;
+  /** Null when its engine does not say. */
+  step: AgentStep | null;
+  subagents: SubagentActivity[];
+}
+
+/** Main → a window that follows: the turns that changed, and those that ended. */
+export interface ChatActivityChange {
+  changed: ChatActivity[];
+  ended: Pick<ChatActivity, "project" | "conversation">[];
+}
+
+/** A window that follows hears of the running turns at most this often. */
+export const CHAT_ACTIVITY_MS = 1000;
 
 /** What one agent's process tree holds in memory (FE-277). */
 export interface RunningChatMemory {
@@ -2701,6 +2757,11 @@ export const conversationChannels = {
   stopAllIdle: "conversation:stop-all-idle",
   /** Main → renderer: an agent's process ended with no `state` event. */
   runningChanged: "conversation:running-changed",
+  /** Follow what every running turn does (FE-299); answers how they stand. */
+  followActivity: "conversation:follow-activity",
+  unfollowActivity: "conversation:unfollow-activity",
+  /** Main → a window that follows: a {@link ChatActivityChange}. */
+  activityChanged: "conversation:activity-changed",
   /** Settings → Power saver (FE-126). */
   powerGet: "conversation:power-get",
   powerSet: "conversation:power-set",
@@ -2946,6 +3007,18 @@ export interface DesktopConversationApi {
   stopAllIdle: () => Promise<number>;
   /** An agent's process ended with no `state` event: read them again. */
   onRunningChanged: (listener: () => void) => () => void;
+  /**
+   * Send this window what every running turn does, until `unfollowActivity`:
+   * a change at most every {@link CHAT_ACTIVITY_MS}, only what changed.
+   *
+   * NOTE: Followed only while a view shows it. Main keeps it from the
+   * engines' events and reads no transcript for it.
+   */
+  followActivity: () => Promise<ChatActivity[]>;
+  unfollowActivity: () => Promise<void>;
+  onActivityChanged: (
+    listener: (change: ChatActivityChange) => void,
+  ) => () => void;
   /** Settings → Power saver (FE-126). */
   power: () => Promise<PowerSettings>;
   setPower: (settings: PowerSettings) => Promise<PowerSettings>;
