@@ -26,6 +26,7 @@ import type {
   UserTurn,
 } from "#/../shared/conversation";
 import { splitHandoffText, splitSummary } from "#/../shared/conversation";
+import { sameParts, type TurnPart } from "#/../shared/exchanges";
 import { pickWords } from "#/../shared/pick";
 import {
   MessengerContext,
@@ -81,6 +82,7 @@ import {
 } from "./turn-view.chips";
 import { CompactionDivider } from "./turn-view.compaction";
 import { TurnEdits } from "./turn-view.edits";
+import { ExchangeLine } from "./turn-view.exchange";
 import { HandoffDivider } from "./turn-view.handoff";
 import { LaunchedSessionCard } from "./turn-view.launched-session";
 import { launchedSessions } from "./turn-view.launched-session.utils";
@@ -492,6 +494,7 @@ export interface TurnHandlers {
 
 function AssistantView({
   turn,
+  parts,
   delta,
   live,
   since,
@@ -501,6 +504,8 @@ function AssistantView({
   forking,
 }: {
   turn: AssistantTurn;
+  /** Its blocks without the messages it sent across projects (FE-301). */
+  parts?: TurnPart[];
   delta: string;
   live: boolean;
   since: string | null;
@@ -511,13 +516,17 @@ function AssistantView({
 }) {
   // Streamed text joins the turn's last text, or starts a new one. The app's
   // envelopes never show, not even half-streamed (FE-91/U2).
-  const blocks = turn.blocks.map((block) =>
+  const blocks = (parts ?? turn.blocks).map((block) =>
     block.type === "text" && block.text.includes("<lanework_")
       ? { ...block, text: withoutEnvelopes(block.text, false) }
       : block,
   );
   if (delta) {
-    const last = blocks[blocks.length - 1];
+    // Its last text, unless it did something since that is drawn elsewhere.
+    const last =
+      turn.blocks.at(-1)?.type === "text"
+        ? blocks[blocks.length - 1]
+        : undefined;
     const before = last?.type === "text" ? last.text : "";
     const joined = withoutEnvelopes(
       before + deltaAfterOpen(delta, before),
@@ -527,8 +536,15 @@ function AssistantView({
       blocks[blocks.length - 1] = { type: "text", text: joined };
     else blocks.push({ type: "text", text: joined });
   }
-  const text = turnText({ ...turn, blocks });
+  const text = turnText({
+    ...turn,
+    blocks: blocks.filter((block) => block.type !== "exchange"),
+  });
   const lastIndex = blocks.length - 1;
+  // Which of its texts each one is: a block's own name, as an exchange's line
+  // comes between two of them and goes (FE-301).
+  let texts = 0;
+  const nth = blocks.map((block) => (block.type === "text" ? texts++ : texts));
   // Its tools say "Working" while they are the last thing of it, between two
   // calls as well; after its words, a row of its own does, unless those
   // words end the turn (the row came and went under every answer).
@@ -536,7 +552,7 @@ function AssistantView({
     live &&
     !turn.said &&
     !delta &&
-    lastIndex >= 0 &&
+    turn.blocks.length > 0 &&
     blocks[lastIndex]?.type !== "tools";
   // The pages it stands on, once it is written: its searches and fetches,
   // and the links in its text.
@@ -548,7 +564,15 @@ function AssistantView({
   const sourcesId = useId();
   const messenger = useContext(MessengerContext);
   const { maskText } = useBroadcast();
-  const actions = !turn.open && (
+  // A reply that only sent messages says nothing to copy, save or answer.
+  const silent =
+    parts !== undefined &&
+    blocks.every(
+      (block) =>
+        block.type === "exchange" ||
+        (block.type === "text" && !block.text.trim()),
+    );
+  const actions = !turn.open && !silent && (
     <AssistantActions
       text={text}
       time={relativeClock(turn.endedAt ?? turn.at)}
@@ -598,17 +622,27 @@ function AssistantView({
             if (segment.kind === "card") {
               entries.push({
                 kind: "card",
-                key: `card-${index}-${at}-${segAt}`,
+                key: `card-${nth[index]}-${at}-${segAt}`,
                 block: segment.block,
               });
             } else {
               entries.push({
                 kind: "bubble",
-                key: `text-${index}-${at}-${segAt}`,
+                key: `text-${nth[index]}-${at}-${segAt}`,
                 blocks: segment.blocks,
               });
             }
           });
+        });
+      else if (block.type === "exchange")
+        entries.push({
+          kind: "aside",
+          key: block.exchange.messages[0]?.id ?? `exchange-${index}`,
+          node: (
+            <div className="max-w-[78%] min-w-0">
+              <ExchangeLine exchange={block.exchange} />
+            </div>
+          ),
         });
       else if (block.type === "tools") {
         const key = block.calls[0]?.id ?? `tools-${index}`;
@@ -713,8 +747,7 @@ function AssistantView({
           if (!block.text.trim()) return null;
           return (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: a turn's blocks only grow at the end — the index is the block's identity.
-              key={`text-${index}`}
+              key={`text-${nth[index]}`}
               data-find-text=""
               className="min-w-0"
             >
@@ -768,6 +801,13 @@ function AssistantView({
             </div>
           );
         }
+        if (block.type === "exchange")
+          return (
+            <ExchangeLine
+              key={block.exchange.messages[0]?.id ?? `exchange-${index}`}
+              exchange={block.exchange}
+            />
+          );
         // A permission waiting is asked where the prompt is typed
         // (conversation-view), as a question is; an answered one is gone.
         return null;
@@ -808,6 +848,7 @@ const sameFiles = (a: TurnFile[] = [], b: TurnFile[] = []) =>
 export const TurnView = memo(
   function TurnView({
     turn,
+    parts,
     delta,
     live = false,
     since = null,
@@ -819,6 +860,8 @@ export const TurnView = memo(
     compacted = false,
   }: {
     turn: Turn;
+    /** What to draw of a reply that sent messages to other projects. */
+    parts?: TurnPart[];
     delta: string;
     /** The agent is at work on this turn right now: it says "Working". */
     live?: boolean;
@@ -880,6 +923,7 @@ export const TurnView = memo(
       >
         <AssistantView
           turn={turn}
+          parts={parts}
           delta={delta}
           live={live}
           since={since}
@@ -901,7 +945,8 @@ export const TurnView = memo(
       a.live !== b.live ||
       a.since !== b.since ||
       a.forking !== b.forking ||
-      a.compacted !== b.compacted
+      a.compacted !== b.compacted ||
+      !sameParts(a.parts, b.parts)
     )
       return false;
     if (a.turn === b.turn) return true;

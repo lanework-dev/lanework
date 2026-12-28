@@ -20,6 +20,7 @@ Start with the row that fits you. Every page is short and links onward.
 - [Lanework Kit](architecture/lanework-kit.md): code search for agents, on `lwk`.
 - [Dictation](architecture/dictation.md): speech to text in the composer.
 - [Handoff](architecture/handoff.md): continuing a chat on another agent, and the context it carries.
+- [Messages between projects](architecture/project-messages.md): who may send one, the switch that stops them, and the line the chat draws.
 - [Adding an AI provider](architecture/adding-a-provider.md): integrating a new harness end-to-end, using Antigravity (`agy`) as the reference.
 - [Mobile gateway protocol](protocol.md): the wire protocol the desktop serves to a paired phone, for the phone team and relay work.
 - [Mobile gateway threat model](mobile-threat-model.md): assets, attackers, mitigations, kill switch and known limits.

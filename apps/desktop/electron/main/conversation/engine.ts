@@ -288,10 +288,16 @@ interface EngineDeps {
   ) => Promise<number | null>;
   /**
    * Why a conductor's Claude may not run `tool` now, null when it may: a
-   * roll-over's turn runs none but its own (BE-80). Asked before each tool,
-   * whatever the permission mode.
+   * roll-over's turn runs none but its own (BE-80), and none may message a
+   * project turned off (FE-301). Asked before each tool, whatever the
+   * permission mode; the tool waits on a promise.
    */
-  toolDeny?: (conversation: string, tool: string) => string | null;
+  toolDeny?: (
+    conversation: string,
+    tool: string,
+    input: unknown,
+    project: string,
+  ) => string | null | Promise<string | null>;
   /**
    * Where each send goes (BE-80): the newest session of its thread. Absent,
    * the conversation it names.
@@ -1325,29 +1331,37 @@ export class Engine implements ConversationEngine {
     if (typeof id !== "string") return;
     if (request.subtype === "hook_callback") {
       // The one hook asked for in `start`: a tool about to run.
-      const { tool_name: tool } = (request.input ?? {}) as {
+      const { tool_name: tool, tool_input: input } = (request.input ?? {}) as {
         tool_name?: unknown;
+        tool_input?: unknown;
       };
+      const answer = (why: string | null | undefined) =>
+        this.write({
+          type: "control_response",
+          response: {
+            subtype: "success",
+            request_id: id,
+            response: why
+              ? {
+                  hookSpecificOutput: {
+                    hookEventName: "PreToolUse",
+                    permissionDecision: "deny",
+                    permissionDecisionReason: why,
+                  },
+                }
+              : {},
+          },
+        });
       const why = this.deps.toolDeny?.(
         this.conversation,
         typeof tool === "string" ? tool : "",
+        input,
+        this.project,
       );
-      this.write({
-        type: "control_response",
-        response: {
-          subtype: "success",
-          request_id: id,
-          response: why
-            ? {
-                hookSpecificOutput: {
-                  hookEventName: "PreToolUse",
-                  permissionDecision: "deny",
-                  permissionDecisionReason: why,
-                },
-              }
-            : {},
-        },
-      });
+      // Its process may be gone by then: nothing is left to answer.
+      if (why instanceof Promise)
+        void why.then((said) => safely(() => answer(said))).catch(() => {});
+      else answer(why);
       return;
     }
     if (request.subtype !== "can_use_tool") {

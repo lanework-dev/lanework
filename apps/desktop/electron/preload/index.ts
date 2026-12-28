@@ -497,6 +497,10 @@ const conversation: DesktopConversationApi = {
     ipcRenderer.invoke(conversationChannels.readToolCalls, project, id, tools),
   summary: (project, id) =>
     ipcRenderer.invoke(conversationChannels.summary, project, id),
+  projectMessages: (project) =>
+    ipcRenderer.invoke(conversationChannels.projectMessages, project),
+  setProjectMessages: (project, on) =>
+    ipcRenderer.invoke(conversationChannels.setProjectMessages, project, on),
   toolOutput: (project, id, call) =>
     ipcRenderer.invoke(conversationChannels.toolOutput, project, id, call),
   sentImage: (project, id, turn, index) =>

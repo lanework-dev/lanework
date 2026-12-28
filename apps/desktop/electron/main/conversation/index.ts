@@ -359,6 +359,7 @@ import {
   namedProject,
   projectsAround,
 } from "./messaging/across";
+import { directDenied } from "./messaging/direct";
 import {
   claudePeerAdapter,
   type Endpoint,
@@ -367,11 +368,12 @@ import {
   MessagingError,
 } from "./messaging/gateway";
 import {
-  allowedPairsOf,
   type Consent,
   conductorPairOf,
   consentQuestion,
   createMessagingPolicy,
+  type MessagingPolicy,
+  messagingAnswersOf,
 } from "./messaging/policy";
 import { unopenedConductors } from "./messaging/unopened";
 import { openCodeClient } from "./opencode-client";
@@ -525,6 +527,14 @@ let sessions: ConductorSessions | null = null;
  * view registered.
  */
 let stoppable: Omit<ConductorStopDeps, "runsOf" | "stopRun"> | null = null;
+
+/** The messaging policy, once the conversations are registered (FE-301). */
+let movable: Pick<MessagingPolicy, "moved"> | null = null;
+
+/** Project `from` is now filed as `to`: its messages switch goes along. */
+export function moveProjectMessages(from: string, to: string): void {
+  movable?.moved(from, to);
+}
 
 /**
  * The chat's side of a conductor's Stop: its engines, its sessions, its
@@ -2940,7 +2950,18 @@ export function registerConversation(
     bashOutputCap: (env, folder) => bashOutputCap(env, folder, agentHome()),
     gate,
     taking: (_project, conversation) => rolls?.taking(conversation),
-    toolDeny: (conversation, tool) => rolls?.denies(conversation, tool) ?? null,
+    toolDeny: (conversation, tool, input, project) =>
+      rolls?.denies(conversation, tool) ??
+      directDenied(
+        {
+          policy: messagingPolicy,
+          projectOf: (pid) => engines.byPid(pid)?.project ?? null,
+          named: projectsNamed,
+        },
+        project,
+        tool,
+        input,
+      ),
     threadAgent: (conversation) =>
       handoffs.now
         .chainOf(conversation)
@@ -3925,7 +3946,11 @@ export function registerConversation(
         ? ("waiting" as const)
         : ("idle" as const);
   const messagingPolicy = createMessagingPolicy({
-    allowed: settingSlot("messaging", allowedPairsOf, allowedPairsOf(null)),
+    answers: settingSlot(
+      "messaging",
+      messagingAnswersOf,
+      messagingAnswersOf(null),
+    ),
     ask: async (from, to, preview): Promise<Consent> => {
       const window =
         BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -3942,6 +3967,25 @@ export function registerConversation(
       return response === 0 ? "once" : response === 1 ? "always" : "deny";
     },
   });
+  movable = messagingPolicy;
+  // FE-301: the switch in a project's settings.
+  handle(
+    conversationChannels.projectMessages,
+    devUrl,
+    async (args): Promise<boolean> => {
+      if (args.length !== 1) throw new Error("A project is required");
+      return messagingPolicy.isOn(key(args[0], "project"));
+    },
+  );
+  handle(
+    conversationChannels.setProjectMessages,
+    devUrl,
+    async (args): Promise<void> => {
+      if (args.length !== 2 || typeof args[1] !== "boolean")
+        throw new Error("A project and on or off are required");
+      messagingPolicy.setOn(key(args[0], "project"), args[1]);
+    },
+  );
   const lanework = laneworkAdapter({
     body: (message) => withSummary(message.summary, message.text),
     deliver: async (to, text) => {
@@ -3983,6 +4027,14 @@ export function registerConversation(
     lanework,
   ]);
   // ─── Between projects (BE-73) ─────────────────────────────────────────────
+  /** Projects `keys` by name; by its key one the list does not have now. */
+  const projectsNamed = async (keys: string[]) => {
+    const listed = await menuBarProjects().catch(() => []);
+    return keys.map((id) => ({
+      id,
+      name: listed.find((one) => (one.id ?? one.slug) === id)?.name ?? id,
+    }));
+  };
   /**
    * The conductor whose conversation `native` is, with the projects around
    * it on this machine.
@@ -4025,9 +4077,15 @@ export function registerConversation(
   ): Promise<SessionResults["conversations.list"]> => {
     const { conductor, own, others } = await aroundOf(project, native);
     if (named === own.id) return messagingList(project, native, {});
+    messagingPolicy.assertOn(own);
     const you = { name: await conductorName(project, conductor), conductor };
-    if (named === ALL_PROJECTS) return { you, projects: others };
+    if (named === ALL_PROJECTS)
+      return {
+        you,
+        projects: others.filter((other) => messagingPolicy.isOn(other.id)),
+      };
     const target = namedProject(others, named);
+    messagingPolicy.assertOn(target);
     return {
       you,
       project: target,
@@ -4051,7 +4109,11 @@ export function registerConversation(
       const { project: _own, ...rest } = input;
       return messagingSend(project, native, rest);
     }
+    // Before anything of the other project is looked at, and again with the
+    // question (`admit`), which the user may answer much later.
+    messagingPolicy.assertOn(own);
     const target = namedProject(others, input.project);
+    messagingPolicy.assertOn(target);
     const row = (await conductorsElsewhere(target.id)).find(
       (entry) => entry.to === input.to,
     );

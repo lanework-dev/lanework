@@ -196,7 +196,7 @@ export function ProjectsSection({ slug }: { slug: string }) {
                   title: "Project",
                   hideTitle: true,
                   keywords:
-                    "project rename folders import danger remove all issues purge delete clear reset ready readiness sync cloud worker setup worktree env dependencies install",
+                    "project rename folders import danger remove all issues purge delete clear reset ready readiness sync cloud worker setup worktree env dependencies install messages conductors other projects",
                   content: (
                     <SelectedProjectSection
                       // A fresh section per project, so a "Removed 12 issues" line

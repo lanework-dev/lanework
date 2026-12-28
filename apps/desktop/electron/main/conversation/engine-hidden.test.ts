@@ -348,8 +348,11 @@ describe("a hidden turn's tools", () => {
     withToken();
     const asked: string[] = [];
     const { engines, started } = setup({
-      toolDeny: (conversation, tool) => {
+      toolDeny: (conversation, tool, input, project) => {
         asked.push(`${conversation} ${tool}`);
+        // FE-301: with where it goes, and answered later.
+        if (tool === "SendMessage")
+          return Promise.resolve(`${project} ${JSON.stringify(input)}`);
         return tool === "Read" ? null : "Not now.";
       },
     });
@@ -364,6 +367,7 @@ describe("a hidden turn's tools", () => {
       ["1", { tool_name: "Bash" }],
       ["2", { tool_name: "Read" }],
       ["3", {}],
+      ["4", { tool_name: "SendMessage", tool_input: { to: "x" } }],
     ] as const)
       cli.say({
         type: "control_request",
@@ -377,12 +381,26 @@ describe("a hidden turn's tools", () => {
         (line) =>
           (
             line.response as {
-              response: { hookSpecificOutput?: { permissionDecision: string } };
+              response: {
+                hookSpecificOutput?: {
+                  permissionDecision: string;
+                  permissionDecisionReason: string;
+                };
+              };
             }
-          ).response.hookSpecificOutput?.permissionDecision,
+          ).response.hookSpecificOutput,
       );
-    assert.deepEqual(said, ["deny", undefined, "deny"]);
-    assert.deepEqual(asked, [`${ID} Bash`, `${ID} Read`, `${ID} `]);
+    assert.deepEqual(
+      said.map((output) => output?.permissionDecision),
+      ["deny", undefined, "deny", "deny"],
+    );
+    assert.equal(said[3]?.permissionDecisionReason, 'p {"to":"x"}');
+    assert.deepEqual(asked, [
+      `${ID} Bash`,
+      `${ID} Read`,
+      `${ID} `,
+      `${ID} SendMessage`,
+    ]);
     engines.killAll();
   });
 

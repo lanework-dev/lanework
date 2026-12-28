@@ -57,6 +57,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
+import { Switch } from "#/components/ui/switch";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
@@ -70,6 +71,7 @@ import { ProjectAvatarDialog } from "./project-avatar-dialog";
 import { ReadinessFixDialog } from "./readiness-fix-dialog";
 import { ReadinessLinkDialog } from "./readiness-link-dialog";
 import { ReadinessList } from "./readiness-list";
+import { useProjectMessages } from "./selected-project-section.messages";
 import { WorkerSetupCard } from "./selected-project-section.worker-setup";
 
 /** One row of the section's card: what it is on the left, the action right. */
@@ -220,6 +222,34 @@ function ProjectDefaultRow({ slug }: { slug: string }) {
             effort,
           });
         }}
+      />
+    </Row>
+  );
+}
+
+/** Whether its conductors and other projects' message each other (FE-301). */
+function ProjectMessagesRow({ slug }: { slug: string }) {
+  const { on, error, change } = useProjectMessages(slug);
+  return (
+    <Row
+      label="Messages with other projects"
+      description={
+        <>
+          Conductors here and in other projects can message each other, once you
+          allow it. Turning this off also forgets each “Always allow”.
+          {error && (
+            <span role="alert" className="text-destructive block">
+              {error}
+            </span>
+          )}
+        </>
+      }
+    >
+      <Switch
+        aria-label="Messages with other projects"
+        checked={on ?? true}
+        disabled={on === null}
+        onCheckedChange={change}
       />
     </Row>
   );
@@ -622,6 +652,7 @@ export function SelectedProjectSection({
           </Row>
         )}
         <ProjectDefaultRow slug={project.slug} />
+        <ProjectMessagesRow slug={project.slug} />
         {extraRows}
       </SettingsCard>
 

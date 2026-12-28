@@ -64,6 +64,7 @@ import {
   conductorEngines,
   conductorMemory,
   conductorSessionsControl,
+  moveProjectMessages,
   pendingPermission,
   pidFileBridge,
   registerConversation,
@@ -815,6 +816,7 @@ app
     onProjectMoved(async (from, to) => {
       moveProjectSessions(from, to);
       worktreeSetups.move(from, to);
+      moveProjectMessages(from, to);
       await moveConductors(from, to);
     });
     void adoptMovedProjects();

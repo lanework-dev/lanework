@@ -280,6 +280,7 @@ function peerOf(
   return {
     from: read.from,
     name: read.name ?? (typeof origin.name === "string" ? origin.name : null),
+    ...(read.project ? { project: read.project } : {}),
     mode: read.mode,
     pid:
       typeof pid === "number" && Number.isInteger(pid)

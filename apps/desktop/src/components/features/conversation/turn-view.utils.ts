@@ -3,6 +3,19 @@ import { splitHandoffText, splitSummary } from "#/../shared/conversation";
 import { pickWords } from "#/../shared/pick";
 import { firstLine, textLines, turnText } from "#/lib/conversation-format";
 
+/**
+ * The folded line under `root` that turn `turnId` is in while it is not drawn
+ * itself (FE-301), or null. Sent a `beforematch`, it unfolds.
+ */
+export function foldHolding(
+  root: ParentNode,
+  turnId: string,
+): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `[data-holds~="${CSS.escape(turnId)}"]`,
+  );
+}
+
 /** A TOC entry: a prompt, its answer's first line, and the next. */
 export interface PromptLine {
   id: string;

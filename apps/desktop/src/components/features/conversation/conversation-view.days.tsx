@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AssistantDayMarker } from "#/../shared/assistant";
 import type { Turn } from "#/../shared/conversation";
+import { peerOfUserTurn } from "#/../shared/exchanges";
 
 /**
  * Where the Assistant's evening wrap closed a day (FE-206), in this
@@ -39,7 +40,10 @@ export function useDayBreaks(
     for (const mark of marks) {
       // The first turn of the user's after the wrap opens the next day.
       const next = turns.find(
-        (turn) => turn.role === "user" && Date.parse(turn.at) > mark.at,
+        (turn) =>
+          turn.role === "user" &&
+          Date.parse(turn.at) > mark.at &&
+          !peerOfUserTurn(turn),
       );
       if (next && !breaks.has(next.id)) breaks.set(next.id, mark.at);
     }

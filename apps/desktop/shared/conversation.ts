@@ -906,6 +906,11 @@ export interface PeerTurn {
    * it writes from another project (BE-73).
    */
   name: string | null;
+  /**
+   * The other project it was sent from (BE-73): its id, and its name then.
+   * Absent for a message from this one.
+   */
+  project?: { id: string; name: string };
   /** The sender's permission mode (`bypass`, `default`…), when said. */
   mode: string | null;
   /** The sender's process id, as Claude verified it; null when not said. */
@@ -952,6 +957,9 @@ export type Turn =
 const CROSS_SESSION =
   /<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>/;
 
+/** A sender in another project: its project's id, then its conversation's. */
+const PROJECT_SENDER = /^lanework-project:(.+)\/[^/]*$/;
+
 /** What comes before the tag: nothing, or the line Claude or Lanework adds. */
 const CROSS_SESSION_LEAD =
   /^\s*(?:Another (?:Claude session|Lanework conversation) sent a message:\s*)?$/;
@@ -979,6 +987,7 @@ export function readCrossSession(
 ): {
   from: string;
   name: string | null;
+  project?: { id: string; name: string };
   mode: string | null;
   text: string;
 } | null {
@@ -992,9 +1001,12 @@ export function readCrossSession(
   const name = attr("from-name");
   // BE-73: a sender of another project is always shown with that project.
   const project = attr("from-project");
+  const from = attr("from") ?? "";
+  const id = PROJECT_SENDER.exec(from)?.[1];
   return {
-    from: attr("from") ?? "",
+    from,
     name: name && project ? `${name} in ${project}` : name,
+    ...(id && project ? { project: { id, name: project } } : {}),
     mode: attr("from-mode"),
     text: (match[2] ?? "")
       .replace(/&lt;(?=\/cross-session-message)/gi, "<")
@@ -2733,6 +2745,9 @@ export const conversationChannels = {
   readBefore: "conversation:read-before",
   /** Only the tool calls with some names, from every turn (a summary). */
   readToolCalls: "conversation:read-tool-calls",
+  /** Whether a project exchanges messages with other projects (FE-301). */
+  projectMessages: "conversation:project-messages",
+  setProjectMessages: "conversation:set-project-messages",
   /** Small facts of the whole conversation (its web pages), not its turns. */
   summary: "conversation:summary",
   /** One tool call's whole result, when the read sent only its start. */
@@ -2996,6 +3011,18 @@ export interface DesktopConversationApi {
   fork: (project: string, conversation: string) => Promise<string>;
   takeOver: (project: string, conversation: string) => Promise<EngineState>;
   release: (project: string, conversation: string) => Promise<void>;
+  /**
+   * Whether `project`'s conductors send messages to other projects and take
+   * theirs (FE-301): on until the user turns it off.
+   */
+  projectMessages: (project: string) => Promise<boolean>;
+  /**
+   * Turn them on or off. Off also forgets every "always allow" to and from
+   * `project`.
+   *
+   * @throws When it could not be saved: it then holds until Lanework quits.
+   */
+  setProjectMessages: (project: string, on: boolean) => Promise<void>;
   /**
    * FE-245: the MCP servers a Claude session got: state, tool count and each
    * server's Instructions. Read-only; main strips every token, header and

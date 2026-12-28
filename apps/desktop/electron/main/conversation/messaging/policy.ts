@@ -1,7 +1,8 @@
-// Who may message whom, and how often (PD-06/D2, D4). Nothing here imports
-// Electron: the question to the user and where the allowed pairs are kept
-// (the `messaging` row of the app database's settings, BE-10) are main's
-// (deps).
+// Who may message whom, and how often (PD-06/D2, D4), and which projects take
+// no part in messages between projects (FE-301). Nothing here imports
+// Electron: the question to the user and where the answers are kept (the
+// `messaging` row of the app database's settings, BE-10) are main's (deps).
+import type { ProjectRef } from "../../../../shared/conductor-sessions";
 import type { SettingSlot } from "../../app-db/settings";
 import type { Endpoint } from "./gateway";
 import { isAcross, MessagingError } from "./gateway";
@@ -13,26 +14,31 @@ const HOUR_MS = 60 * 60_000;
 /** The user's answer to the first message of a pair (D2). */
 export type Consent = "once" | "always" | "deny";
 
-/** What is kept: the pairs the user always allows. */
-export interface AllowedPairs {
+/** What is kept of the user's answers. */
+export interface MessagingAnswers {
   v: 1;
+  /** The pairs the user always allows. */
   pairs: string[];
+  /**
+   * The projects, by their key, whose messages with other projects the user
+   * turned off (FE-301). Any other project has them on.
+   */
+  off: string[];
 }
 
-/** The kept pairs, checked: anything that is not a pair is dropped. */
-export function allowedPairsOf(raw: unknown): AllowedPairs {
-  const pairs = (raw as { pairs?: unknown } | null)?.pairs;
-  return {
-    v: 1,
-    pairs: Array.isArray(pairs)
-      ? pairs.filter((pair): pair is string => typeof pair === "string")
-      : [],
-  };
+/** The kept answers, checked: anything that is not one is dropped. */
+export function messagingAnswersOf(raw: unknown): MessagingAnswers {
+  const kept = raw as { pairs?: unknown; off?: unknown } | null;
+  const strings = (value: unknown) =>
+    Array.isArray(value)
+      ? value.filter((entry): entry is string => typeof entry === "string")
+      : [];
+  return { v: 1, pairs: strings(kept?.pairs), off: strings(kept?.off) };
 }
 
 export interface MessagingPolicyDeps {
-  /** Where the pairs the user always allows are kept. */
-  allowed: SettingSlot<AllowedPairs>;
+  /** Where the user's answers are kept. */
+  answers: SettingSlot<MessagingAnswers>;
   /** Ask the user about the first message from `from` to `to`. */
   ask: (from: Endpoint, to: Endpoint, preview: string) => Promise<Consent>;
   now?: () => number;
@@ -62,6 +68,17 @@ export const conductorPairOf = (
   to: string,
 ): string => `${project}\0conductor:${from}\0conductor:${to}`;
 
+/** Whether `pair` is one across projects with `project` at either end. */
+function crosses(pair: string, project: string): boolean {
+  const parts = pair.split("\0");
+  return parts.length === 4 && (parts[0] === project || parts[2] === project);
+}
+
+const refOf = (end: Endpoint): ProjectRef => ({
+  id: end.project,
+  name: end.projectName ?? end.project,
+});
+
 /** What the user is asked on a pair's first message, in words. */
 export function consentQuestion(
   from: Endpoint,
@@ -89,9 +106,12 @@ export function consentQuestion(
   };
 }
 
+export type MessagingPolicy = ReturnType<typeof createMessagingPolicy>;
+
 export function createMessagingPolicy(deps: MessagingPolicyDeps) {
   const now = deps.now ?? Date.now;
   let allowed: Set<string> | null = null;
+  let off: Set<string> | null = null;
   const sent = new Map<string, number[]>();
   /** One question per pair at a time: a second message waits on it. */
   const asking = new Map<string, Promise<Consent>>();
@@ -102,24 +122,81 @@ export function createMessagingPolicy(deps: MessagingPolicyDeps) {
   const denied = new Set<string>();
 
   function load(): Set<string> {
-    allowed ??= new Set(deps.allowed.get().pairs);
+    allowed ??= new Set(deps.answers.get().pairs);
     return allowed;
   }
 
-  /** A failed write is dropped: the pair stays allowed for this run. */
-  function save(pairs: Set<string>): void {
-    try {
-      deps.allowed.set({ v: 1, pairs: [...pairs] });
-    } catch {
-      // Not saved: the next launch asks again.
-    }
+  function loadOff(): Set<string> {
+    off ??= new Set(deps.answers.get().off);
+    return off;
+  }
+
+  /** @throws When it could not be written; it holds for this run all the same. */
+  function save(): void {
+    deps.answers.set({ v: 1, pairs: [...load()], off: [...loadOff()] });
   }
 
   const policy = {
+    /** Whether `project` exchanges messages with other projects (FE-301). */
+    isOn(project: string): boolean {
+      return !loadOff().has(project);
+    },
+
+    /**
+     * The user's switch for `project`. Off also forgets the pairs always
+     * allowed to and from it, so on again asks about each.
+     *
+     * @throws When it could not be saved; it holds for this run all the same.
+     */
+    setOn(project: string, on: boolean): void {
+      if (on) loadOff().delete(project);
+      else {
+        loadOff().add(project);
+        for (const pair of [...load()])
+          if (crosses(pair, project)) load().delete(pair);
+      }
+      save();
+    },
+
+    /**
+     * `from` is now filed as `to` (a local board synced to the cloud): its
+     * switch goes along, or a project turned off would be on again.
+     */
+    moved(from: string, to: string): void {
+      if (!loadOff().delete(from)) return;
+      loadOff().add(to);
+      save();
+    },
+
+    /**
+     * What a sender is told when the user turned any of `projects` off, naming
+     * which; null when all are on.
+     */
+    offReason(...projects: ProjectRef[]): string | null {
+      const named = projects
+        .filter((project) => !policy.isOn(project.id))
+        .map((project) => project.name);
+      return named.length
+        ? `Messages with other projects are turned off for ${named.join(" and ")}: the user did this in the project's settings. Nothing was sent. Do not try again; tell the user if you need it.`
+        : null;
+    },
+
+    /**
+     * Refuse what would leave or reach a project the user turned off.
+     *
+     * @throws {MessagingError} With {@link offReason}.
+     */
+    assertOn(...projects: ProjectRef[]): void {
+      const why = policy.offReason(...projects);
+      if (why) throw new MessagingError(why);
+    },
+
     /**
      * Let the message through, or refuse it: over the hourly limit (D4), or
-     * the user did not allow the pair (D2, asked on its first message). A
-     * `to` with no conversation yet has an empty `head` and `conversation`.
+     * the user did not allow the pair (D2, asked on its first message). Over
+     * all of it, across projects, either project turned off (FE-301): never
+     * asked about. A `to` with no conversation yet has an empty `head` and
+     * `conversation`.
      *
      * NOTE: The senders' permission modes are never read here, so none of
      * them, full access included, skips the question.
@@ -134,6 +211,7 @@ export function createMessagingPolicy(deps: MessagingPolicyDeps) {
       pair?: string,
     ): Promise<void> {
       const across = isAcross(from, to);
+      if (across) policy.assertOn(refOf(from), refOf(to));
       // Across projects only the two conversations themselves are a pair.
       const key = across ? pairOf(from, to) : (pair ?? pairOf(from, to));
       const refused = () =>
@@ -166,6 +244,9 @@ export function createMessagingPolicy(deps: MessagingPolicyDeps) {
           void answer.finally(() => asking.delete(key)).catch(() => {});
         }
         const consent = await answer;
+        // Turned off while the question was open: the answer comes too late,
+        // and "always" is not kept.
+        if (across) policy.assertOn(refOf(from), refOf(to));
         // Across projects, "once" is for the message the user read: one that
         // only waited on that question is asked about itself.
         if (across && open && consent === "once") {
@@ -178,7 +259,11 @@ export function createMessagingPolicy(deps: MessagingPolicyDeps) {
         }
         if (consent === "always" && !pairs.has(key)) {
           pairs.add(key);
-          save(pairs);
+          try {
+            save();
+          } catch {
+            // Not saved: the next launch asks again.
+          }
         }
       }
       // Counted again: others of the pair may have gone while the user was

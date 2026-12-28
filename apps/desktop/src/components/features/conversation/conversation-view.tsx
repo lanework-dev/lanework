@@ -41,6 +41,7 @@ import {
   type UserTurn,
   withoutAttachmentPlaceholders,
 } from "#/../shared/conversation";
+import { foldPeers, placesOf } from "#/../shared/exchanges";
 import { canLead, type TeamLead } from "#/../shared/orchestration";
 import { PROPOSAL_TAG } from "#/../shared/orchestration-proposals";
 import { pickWords } from "#/../shared/pick";
@@ -64,19 +65,22 @@ import {
 import {
   ConductorNames,
   ConductorOpener,
-  MessengerContext,
   QuoteOpener,
 } from "#/components/features/conversation/turn-view.context";
+import { ChatDrawing } from "#/components/features/conversation/turn-view.exchange";
 import {
   MessengerDay,
   newDay,
   TypingBubble,
 } from "#/components/features/conversation/turn-view.messenger";
 import {
-  foldPeers,
+  ExchangeBlock,
   PeerBlock,
 } from "#/components/features/conversation/turn-view.reports";
-import { promptLines } from "#/components/features/conversation/turn-view.utils";
+import {
+  foldHolding,
+  promptLines,
+} from "#/components/features/conversation/turn-view.utils";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { ContextButton } from "#/components/shared/agents/conversation-facts";
 import {
@@ -220,6 +224,7 @@ import { ManagedNotice, WorkerNotice } from "./conversation-view.managed";
 import { useMcpPanel } from "./conversation-view.mcp";
 import { OutdatedNotice, useOutdated } from "./conversation-view.outdated";
 import { usePacedTurns } from "./conversation-view.paced";
+import { KeepPlace } from "./conversation-view.place";
 import { WorkingLine } from "./conversation-view.working-line";
 import {
   ContextCostNotice,
@@ -764,8 +769,10 @@ function ConversationPage({
     () => (firstShown > 0 ? shown.slice(firstShown) : shown),
     [shown, firstShown],
   );
-  // FE-244/D6: messages from other conversations, back to back, one block.
+  // FE-244/D6: messages from other conversations, back to back, one block;
+  // FE-301: those with another project, both ways, one line.
   const rows = useMemo(() => foldPeers(visible), [visible]);
+  const places = useMemo(() => placesOf(rows), [rows]);
   const awaiting = useAwaitingProposal(orchestration);
   // A settled run, after the reply that proposed it (FE-134).
   const runsInPlace = useRunsInPlace(orchestration);
@@ -1265,7 +1272,9 @@ function ConversationPage({
     const root =
       turnId === null
         ? null
-        : box.querySelector<HTMLElement>(`[data-turn="${CSS.escape(turnId)}"]`);
+        : (box.querySelector<HTMLElement>(
+            `[data-turn="${CSS.escape(turnId)}"]`,
+          ) ?? foldHolding(box, turnId));
     if (root) {
       const node = quotedElement(root, lines);
       stopGlide();
@@ -2287,6 +2296,16 @@ function ConversationPage({
                     messenger ? "gap-2" : "gap-6",
                   )}
                 >
+                  <KeepPlace
+                    places={places}
+                    scroller={scroller}
+                    held={() =>
+                      atBottom.current ||
+                      glide.current !== null ||
+                      keepFromEnd.current !== null ||
+                      restoring.current === true
+                    }
+                  />
                   {/* Only once every page is in: before that, its start is
                       only further up. */}
                   {conversation?.truncated && earlier === 0 && (
@@ -2338,7 +2357,7 @@ function ConversationPage({
                     <ConductorNames.Provider value={conductorNames}>
                       <ConductorOpener.Provider value={openConductor}>
                         <QuoteOpener.Provider value={openQuote}>
-                          <MessengerContext.Provider value={messenger}>
+                          <ChatDrawing messenger={messenger}>
                             <FileOpenerProvider
                               slug={slug}
                               project={project}
@@ -2376,20 +2395,18 @@ function ConversationPage({
                                 </div>
                               )}
                               {rows.map((row) => {
-                                const first =
-                                  row.kind === "turn" ? row.turn : row.turns[0];
+                                const first = visible[row.index];
                                 if (!first) return null;
                                 const placed =
-                                  row.kind === "turn" ? [row.turn] : row.turns;
+                                  row.kind === "peers" ? row.turns : [first];
                                 return (
                                   <Fragment key={first.id}>
                                     {messenger
-                                      ? newDay(
-                                          visible[row.index - 1]?.at ?? null,
-                                          first.at,
-                                        ) && <MessengerDay at={first.at} />
+                                      ? newDay(row.before, first.at) && (
+                                          <MessengerDay at={first.at} />
+                                        )
                                       : dayBreaks.has(first.id) &&
-                                        visible[row.index]?.role === "user" && (
+                                        first.role === "user" && (
                                           <DayDivider at={first.at} />
                                         )}
                                     {row.kind === "peers" ? (
@@ -2401,9 +2418,18 @@ function ConversationPage({
                                           compactedBefore
                                         }
                                       />
+                                    ) : row.kind === "exchange" ? (
+                                      <ExchangeBlock
+                                        exchange={row.exchange}
+                                        compacted={
+                                          firstShown + row.index <
+                                          compactedBefore
+                                        }
+                                      />
                                     ) : (
                                       <TurnView
                                         turn={row.turn}
+                                        parts={row.parts}
                                         delta={
                                           row.turn === lastOpen ? delta : ""
                                         }
@@ -2512,7 +2538,7 @@ function ConversationPage({
                                 orchestration={earlierRuns.panel}
                               />
                             </FileOpenerProvider>
-                          </MessengerContext.Provider>
+                          </ChatDrawing>
                         </QuoteOpener.Provider>
                       </ConductorOpener.Provider>
                     </ConductorNames.Provider>

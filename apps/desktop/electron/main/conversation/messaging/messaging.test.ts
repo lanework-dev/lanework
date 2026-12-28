@@ -21,13 +21,13 @@ import {
   peerEnvelope,
 } from "./gateway";
 import {
-  type AllowedPairs,
-  allowedPairsOf,
   type Consent,
   conductorPairOf,
   consentQuestion,
   createMessagingPolicy,
   MESSAGES_PER_HOUR,
+  type MessagingAnswers,
+  messagingAnswersOf,
   pairOf,
 } from "./policy";
 
@@ -48,14 +48,18 @@ const shop = end("p-shop", "a", { projectName: "Shop" });
 const billing = end("p-billing", "b", { projectName: "Billing" });
 
 /** A policy over kept `pairs`, answering each question with `answers`. */
-function policyWith(pairs: string[], answers: Consent[] = []) {
-  let kept: AllowedPairs = allowedPairsOf({ v: 1, pairs });
+function policyWith(
+  pairs: string[],
+  answers: Consent[] = [],
+  off: string[] = [],
+) {
+  let kept: MessagingAnswers = messagingAnswersOf({ v: 1, pairs, off });
   let at = 0;
   const asked: string[] = [];
   const policy = createMessagingPolicy({
-    allowed: {
+    answers: {
       get: () => kept,
-      set: (value: AllowedPairs) => {
+      set: (value: MessagingAnswers) => {
         kept = value;
       },
     },
@@ -71,6 +75,7 @@ function policyWith(pairs: string[], answers: Consent[] = []) {
     policy,
     asked,
     pairs: () => kept.pairs,
+    off: () => kept.off,
     pass: (ms: number) => {
       at += ms;
     },
@@ -176,6 +181,104 @@ describe("consent", () => {
   });
 });
 
+describe("a project's switch (FE-301)", () => {
+  const always = [pairOf(shop, billing), pairOf(billing, shop)];
+  const OFF = /turned off for Billing: .* Nothing was sent/;
+
+  test("on until turned off, for each project alone", () => {
+    const { policy, off } = policyWith([]);
+    assert.equal(policy.isOn("p-billing"), true);
+    policy.setOn("p-billing", false);
+    assert.equal(policy.isOn("p-billing"), false);
+    assert.equal(policy.isOn("p-shop"), true);
+    assert.deepEqual(off(), ["p-billing"]);
+    policy.setOn("p-billing", true);
+    assert.deepEqual(off(), []);
+  });
+
+  test("off, neither way goes, and nobody is asked", async () => {
+    // Kept pairs too: an answer from before does not outrank the switch.
+    const { policy, asked } = policyWith(always, [], ["p-billing"]);
+    await assert.rejects(policy.admit(shop, billing, "in"), OFF);
+    await assert.rejects(policy.admit(billing, shop, "out"), OFF);
+    assert.deepEqual(asked, []);
+  });
+
+  test("both off, the sender is told both", () => {
+    const { policy } = policyWith([], [], ["p-billing", "p-shop"]);
+    assert.throws(
+      () =>
+        policy.assertOn(
+          { id: "p-shop", name: "Shop" },
+          { id: "p-billing", name: "Billing" },
+        ),
+      /turned off for Shop and Billing/,
+    );
+  });
+
+  test("messages inside the project still go", async () => {
+    const { policy, asked } = policyWith(
+      ["p-billing\0a\0b"],
+      ["once"],
+      ["p-billing"],
+    );
+    const inside = (head: string) => end("p-billing", head);
+    await policy.admit(inside("a"), inside("b"), "kept");
+    await policy.admit(inside("b"), inside("a"), "asked as ever");
+    assert.deepEqual(asked, ["asked as ever"]);
+  });
+
+  test("off forgets its always-allowed pairs, both ways, and no other", async () => {
+    const other = pairOf(shop, end("p-other", "b"));
+    const inside = ["p-billing\0a\0b", conductorPairOf("p-billing", "a", "b")];
+    const { policy, asked, pairs } = policyWith(
+      [...always, other, ...inside],
+      ["once"],
+    );
+    policy.setOn("p-billing", false);
+    assert.deepEqual(pairs(), [other, ...inside]);
+    policy.setOn("p-billing", true);
+    await policy.admit(shop, billing, "again");
+    assert.deepEqual(asked, ["again"]);
+  });
+
+  test("turned off while the question is open, the answer comes too late", async () => {
+    let answer: (consent: Consent) => void = () => {};
+    let kept = messagingAnswersOf(null);
+    const policy = createMessagingPolicy({
+      answers: {
+        get: () => kept,
+        set: (value) => {
+          kept = value;
+        },
+      },
+      ask: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const sent = policy.admit(shop, billing, "waiting");
+    policy.setOn("p-billing", false);
+    answer("always");
+    await assert.rejects(sent, OFF);
+    assert.deepEqual(kept.pairs, []);
+  });
+
+  test("another pair's answer does not turn it on again", async () => {
+    const { policy, off } = policyWith([], ["always"], ["p-billing"]);
+    await policy.admit(shop, end("p-other", "b"), "hi");
+    assert.deepEqual(off(), ["p-billing"]);
+  });
+
+  test("a board synced to the cloud keeps it under its new id", () => {
+    const { policy, off } = policyWith([], [], ["local-1"]);
+    policy.moved("local-1", "p-cloud");
+    policy.moved("local-2", "p-shop");
+    assert.deepEqual(off(), ["p-cloud"]);
+    assert.equal(policy.isOn("p-shop"), true);
+  });
+});
+
 describe("the hourly limit", () => {
   test("applies across projects, and opens again after an hour", async () => {
     const { policy, pass } = policyWith([pairOf(shop, billing)]);
@@ -272,6 +375,7 @@ describe("the delivered message", () => {
     assert.deepEqual(readCrossSession(envelope), {
       from: "lanework-project:p-shop/a",
       name: "Conductor a in Shop",
+      project: { id: "p-shop", name: "Shop" },
       mode: "lanework",
       text: "Ship it?",
     });
