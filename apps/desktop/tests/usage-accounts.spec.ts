@@ -207,6 +207,13 @@ test.describe("an account's forecast lines", () => {
     expect(forecastLines(claude, history, SETTINGS, NOW)).toEqual({});
   });
 
+  test("keeps a time in one piece (FE-291)", () => {
+    // Where the clock names AM or PM, the space before it does not break.
+    const noon = new Date(2026, 0, 5, 11, 29).getTime();
+    expect(formatTime(noon, noon)).toContain("11:29");
+    expect(formatTime(noon, noon)).not.toMatch(/11:29 /);
+  });
+
   test("says nothing for a window that lasts, or has run out", () => {
     for (const used of [40, 100])
       expect(

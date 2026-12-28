@@ -10,6 +10,7 @@ import {
   type ConversationEvent,
   type PermissionRequest,
 } from "../../../shared/conversation";
+import { askedLine } from "../../../shared/permission-words";
 
 /** How many conversations are kept; the oldest goes first. */
 const LIMIT = 64;
@@ -100,6 +101,7 @@ export function createAwaitingLedger(
         id: request.id,
         tool: request.tool,
         summary: request.summary,
+        input: request.input,
         question: request.questions?.[0]?.question ?? null,
         at: now(),
       });
@@ -134,8 +136,8 @@ export type AwaitingLedger = ReturnType<typeof createAwaitingLedger>;
  * The desktop notification for a new request: who asks, and what.
  *
  * A question card says the agent is asking; any other tool, that it needs
- * permission. The body is the first question, else the request's summary, on
- * one line and cut at {@link BODY_MAX} characters.
+ * permission. The body is the first question, else what the request asks
+ * ({@link askedLine}), on one line and cut at {@link BODY_MAX} characters.
  */
 export function awaitingNotice(
   agent: ConversationAgent,
@@ -143,9 +145,7 @@ export function awaitingNotice(
 ): { title: string; body: string } {
   const who = AGENT_LABELS[agent];
   const question = request.questions?.[0]?.question;
-  const text = (question || request.summary || request.tool)
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = (question || askedLine(request)).replace(/\s+/g, " ").trim();
   return {
     title: request.questions ? `${who} is asking` : `${who} needs permission`,
     body:

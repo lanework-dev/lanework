@@ -120,7 +120,7 @@ export function FindBar({
         role="search"
         aria-label="Find in chat"
         onKeyDown={handleKeyDown}
-        className="bg-popover border-border h-9 w-full rounded-lg shadow-md"
+        className="bg-popover dark:bg-popover border-border h-9 w-full rounded-lg shadow-md"
       >
         <InputGroupInput
           ref={inputRef}

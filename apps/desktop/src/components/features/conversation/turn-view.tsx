@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
+  Clock01Icon,
   QuoteDownIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -213,8 +214,8 @@ export function UserBubble({
   turn?: SentTurn | null;
   time: string | null;
   fullTime?: string | null;
-  /** Sent from here, not in the transcript yet: queued or starting. */
-  pending?: string;
+  /** Sent from here, not in the transcript yet; `Queued` for the next step. */
+  pending?: "Sending" | "Queued";
   /**
    * The few words a conductor or run lead gave it (BE-06): shown as the
    * bubble's title, its text folded under it until opened.
@@ -444,23 +445,33 @@ export function UserBubble({
       </div>
       {pending ? (
         // Signal's "sending" mark: a dashed ring turning slowly, then the word.
+        // A clock that stands still for one the agent has yet to come to.
         <span
           role="status"
           className="text-muted-foreground flex h-8 items-center gap-1.5 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
         >
-          <svg
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeDasharray="5 3.2"
-            className="size-3 shrink-0 animate-spin [animation-duration:2.4s] motion-reduce:animate-none"
-            aria-hidden="true"
-          >
-            <circle cx="7" cy="7" r="5.5" />
-          </svg>
-          {pending.replace(/\s*(…|\.{3})$/, "")}
+          {pending === "Queued" ? (
+            <HugeiconsIcon
+              icon={Clock01Icon}
+              className="size-3 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : (
+            <svg
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeDasharray="5 3.2"
+              className="size-3 shrink-0 animate-spin [animation-duration:2.4s] motion-reduce:animate-none"
+              aria-hidden="true"
+            >
+              <circle cx="7" cy="7" r="5.5" />
+            </svg>
+          )}
+          {pending}
         </span>
       ) : (
         <UserActions

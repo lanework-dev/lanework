@@ -24,6 +24,7 @@ import {
   type PermissionAnswer,
   type PermissionRequest,
 } from "#/../shared/conversation";
+import { bashCommand, isJsonLine } from "#/../shared/permission-words";
 import { maskToolNames } from "#/../shared/tool-names";
 import { PermissionAlwaysAllow } from "#/components/features/conversation/permission-always-allow";
 import logo from "#/components/shared/common/lanework-logo.png";
@@ -148,22 +149,8 @@ export function PermissionCard({
   );
 }
 
-/** A Bash request's `command`, or null when the input holds none. */
-function bashCommand(input: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(input);
-    const command =
-      parsed && typeof parsed === "object"
-        ? (parsed as { command?: unknown }).command
-        : null;
-    return typeof command === "string" && command !== "" ? command : null;
-  } catch {
-    return null;
-  }
-}
-
 /** What the open board says of a call's card and lane; no request is made. */
-function useBoardNames(): BoardNames {
+export function useBoardNames(): BoardNames {
   const view = useBoard((state) => state.view);
   return useMemo(() => {
     const on = (board: string) =>
@@ -436,9 +423,7 @@ function ToolPermissionCard({
   );
   // A line cut from the JSON (an MCP tool's first argument) says nothing the
   // raw input does not: only a readable summary shows under the title.
-  const summary = /^\s*["{[]/.test(request.summary ?? "")
-    ? null
-    : request.summary;
+  const summary = isJsonLine(request.summary) ? null : request.summary;
   // FE-235: Claude Code's Bash command, readable. Display only: the raw
   // input stays as it was.
   const command = useMemo(

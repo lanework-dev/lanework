@@ -166,7 +166,7 @@ export function PullDetail() {
 
           The top row is the pane's header (FE-58, FE-144), as Codex draws a
           thread's header. */}
-      <WindowTitlebar>
+      <WindowTitlebar className="@container/pull-header">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <HugeiconsIcon
             icon={GitPullRequestIcon}

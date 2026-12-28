@@ -1424,6 +1424,8 @@ export interface Awaiting {
     id: string;
     tool: string;
     summary: string;
+    /** As {@link PermissionRequest.input}: what the island reads its words from. */
+    input: string;
     /** `AskUserQuestion`'s first question; null for a tool's permission. */
     question: string | null;
   }[];

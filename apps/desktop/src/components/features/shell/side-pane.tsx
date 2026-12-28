@@ -587,12 +587,12 @@ function SidePaneLauncherBody({
                   {tile.label}
                 </span>
                 {tile.keys ? (
-                  <KbdGroup
-                    aria-label={tile.keysLabel}
-                    className="shrink-0 opacity-70 group-hover/tile:opacity-100"
-                  >
+                  <KbdGroup aria-label={tile.keysLabel} className="shrink-0">
                     {tile.keys.map((key) => (
-                      <Kbd key={key} className="bg-transparent">
+                      <Kbd
+                        key={key}
+                        className="bg-transparent text-[length:calc(12px*var(--lw-font-scale,1))]"
+                      >
                         {key}
                       </Kbd>
                     ))}

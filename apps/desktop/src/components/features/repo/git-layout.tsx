@@ -34,6 +34,7 @@ import { ChangesDiff } from "./changes-diff";
 import { ChangesActions, ChangesHeader, ChangesList } from "./changes-list";
 import { CommitBox } from "./commit-box";
 import { CommitDetail } from "./commit-detail";
+import { BackToChanges, useGitStack } from "./git-layout.stack";
 import { GitTabs, useGitTabNavigate } from "./git-tabs";
 import { HistoryEmpty } from "./history-empty";
 import { HistoryFileFilter } from "./history-file";
@@ -281,8 +282,23 @@ export function GitLayout({
     </SourceHeader>
   );
 
+  const { box, narrow, reading, back } = useGitStack(embedded);
+  const onlyDiff = reading && tab === "changes";
+  const column = (list: ReactNode, hidden = false) => (
+    <aside
+      aria-label="Commits"
+      hidden={hidden}
+      className={cn(
+        "bg-background flex h-full min-h-0 flex-col",
+        hidden && "hidden",
+      )}
+    >
+      {header}
+      {list}
+    </aside>
+  );
   /** The two panels, in every state: the column under its header, and the pane. */
-  const split = (list: ReactNode, pane: ReactNode) => (
+  const panels = (list: ReactNode, pane: ReactNode) => (
     <ResizablePanelGroup
       id="lanework:git"
       defaultLayout={defaultLayout}
@@ -296,13 +312,7 @@ export function GitLayout({
         maxSize="45%"
         groupResizeBehavior="preserve-pixel-size"
       >
-        <aside
-          aria-label="Commits"
-          className="bg-background flex h-full min-h-0 flex-col"
-        >
-          {header}
-          {list}
-        </aside>
+        {column(list)}
       </ResizablePanel>
       <ResizableHandle aria-label="Resize Git column" />
       <ResizablePanel id="pane" minSize="40%">
@@ -310,6 +320,23 @@ export function GitLayout({
       </ResizablePanel>
     </ResizablePanelGroup>
   );
+  const split = (list: ReactNode, pane: ReactNode) =>
+    embedded ? (
+      // A narrow side pane shows one of the two (`useGitStack`). The list
+      // stays mounted behind the diff, with its scroll and its folds.
+      <div ref={box} className="min-h-0 min-w-0 flex-1">
+        {narrow ? (
+          <>
+            {column(list, onlyDiff)}
+            {onlyDiff && <div className="flex h-full min-h-0">{pane}</div>}
+          </>
+        ) : (
+          panels(list, pane)
+        )}
+      </div>
+    ) : (
+      panels(list, pane)
+    );
 
   // Until there is a repository to show, the pane is headed by the tab's
   // name, as Inbox's pane is by "Pull requests" before one is open.
@@ -366,8 +393,15 @@ export function GitLayout({
             <ChangesList files={files} />
           ) : (
             // The pane says there is nothing; this only holds the commit
-            // box at the foot.
-            <div className="min-h-0 flex-1" />
+            // box at the foot. Alone in a narrow side pane, it says so itself.
+            <div className="flex min-h-0 flex-1">
+              {narrow && (
+                <RepoMessage
+                  title="No changes"
+                  description="The working tree matches the last commit."
+                />
+              )}
+            </div>
           )}
           <CommitBox
             files={files}
@@ -384,7 +418,7 @@ export function GitLayout({
             shown={tab === "history"}
             query={query}
             file={file}
-            paneSays={!historySha}
+            paneSays={!historySha && !narrow}
             onOpen={() => setPressedAt(Date.now())}
           />
         </Shown>
@@ -394,6 +428,7 @@ export function GitLayout({
       {seen.changes && ready && (
         <Shown shown={tab === "changes"}>
           <WindowTitlebar className="border-b">
+            {onlyDiff && <BackToChanges onBack={back} />}
             <h1 className={WINDOW_TITLE}>Changes</h1>
             <ChangesActions files={files} />
           </WindowTitlebar>

@@ -50,6 +50,7 @@ export const TD_NUM = `${TD} text-right tabular-nums whitespace-nowrap`;
 export function ReportSection({
   id,
   title,
+  named = true,
   hint,
   summary,
   controls,
@@ -57,6 +58,11 @@ export function ReportSection({
 }: {
   id: string;
   title: string;
+  /**
+   * Whether the title stands on the page. Off where the section switch above
+   * already says the same word; the section keeps it as its name.
+   */
+  named?: boolean;
   /** What the section counts and how, opened from the title. */
   hint?: ReactNode;
   /** A few figures beside the title. */
@@ -65,15 +71,20 @@ export function ReportSection({
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2.5">
+    <section
+      {...(named ? { "aria-labelledby": id } : { "aria-label": title })}
+      className="flex min-w-0 flex-col gap-2.5"
+    >
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2 px-1">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <h2
-            id={id}
-            className="text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold"
-          >
-            {hint ? <HintLabel hint={hint}>{title}</HintLabel> : title}
-          </h2>
+          {named && (
+            <h2
+              id={id}
+              className="text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold"
+            >
+              {hint ? <HintLabel hint={hint}>{title}</HintLabel> : title}
+            </h2>
+          )}
           {summary && (
             <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
               {summary}

@@ -708,7 +708,7 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     await expect(chat.getByText("pong", { exact: true })).toBeVisible();
     // In the transcript now, read back: the bubble is the transcript's, not
     // the optimistic one, and there is one of each.
-    await expect(chat.getByText("Sending…")).toHaveCount(0);
+    await expect(chat.getByText("Sending")).toHaveCount(0);
     await expect(
       chat.getByText("ping from the composer", { exact: true }),
     ).toHaveCount(1);

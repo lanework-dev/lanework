@@ -2151,7 +2151,7 @@ export const Composer = forwardRef<
 
           <div
             className={cn(
-              "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-x-1",
+              "@container/field grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-x-1",
               stacked
                 ? "[grid-template-areas:'field_field_field'_'plus_gap_actions']"
                 : "[grid-template-areas:'plus_field_actions']",
@@ -2197,6 +2197,7 @@ export const Composer = forwardRef<
                     ? "Listening…"
                     : "Ask, build, / for commands, @ for references…"
               }
+              shortPlaceholder={dictating ? undefined : "Ask or build…"}
               onChange={(next, at) => {
                 lastCaret.current = at;
                 setText(next);

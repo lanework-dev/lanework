@@ -1,12 +1,17 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENT_LABELS } from "#/../shared/conversation";
+import { askedText } from "#/../shared/permission-words";
 import { userMayActOn } from "#/../shared/terminal";
 import {
   HarnessIcon,
   ISLAND_LEAVE_MS,
 } from "#/components/shared/agents/harness-island";
+import { laneworkPrompt } from "#/components/shared/conversation/lanework-prompt";
+import { useBoardNames } from "#/components/shared/conversation/permission-card";
+import { ToolName } from "#/components/shared/conversation/tool-name";
 import { Button } from "#/components/ui/button";
+import { useBroadcast } from "#/hooks/use-broadcast";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
 import { type AwaitingEntry, useAwaiting } from "#/stores/awaiting";
@@ -261,6 +266,38 @@ function Pill({ waiting, onOpen }: { waiting: Waiting[]; onOpen: () => void }) {
 }
 
 /**
+ * What a tool's request asks, in the words of its card in the chat: a Bash
+ * command alone, one of Lanework's own tools by its title ("Move FE-288 to
+ * Done"), any other by its name and what it is called on.
+ */
+function Asked({
+  agent,
+  request,
+}: {
+  agent: Waiting["agent"];
+  request: Waiting["requests"][number];
+}) {
+  const names = useBoardNames();
+  const { maskText } = useBroadcast();
+  const { tool, input } = request;
+  const title =
+    agent === "claude" ? laneworkPrompt(tool, input, names)?.title : undefined;
+  if (title) return maskText(title);
+  const text = maskText(askedText(request));
+  if (tool === "Bash" && text)
+    return (
+      <code className="font-mono text-[length:calc(11px*var(--lw-font-scale,1))] [overflow-wrap:anywhere]">
+        {text}
+      </code>
+    );
+  return (
+    <>
+      <ToolName tool={tool} className="font-medium text-white" /> {text}
+    </>
+  );
+}
+
+/**
  * The open island: what the oldest asks, where, and Open.
  *
  * Several waiting, it says how many more; Open still goes to the oldest.
@@ -280,7 +317,6 @@ function Panel({
   const [error, setError] = useState<string | null>(null);
   if (!oldest) return null;
   const request = oldest.requests[0];
-  const asked = request?.question ?? request?.summary ?? "";
   const more = waiting.length - 1;
   // A tool's permission is answered here; a question needs its card.
   const answerable = request && !request.question;
@@ -320,17 +356,10 @@ function Panel({
           <h2 className="text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold tracking-tight">
             {headline(oldest)}
           </h2>
-          {asked && (
+          {request && (
             <p className="line-clamp-3 text-[length:calc(12px*var(--lw-font-scale,1))] text-white/80">
-              {request?.question ? (
-                asked
-              ) : (
-                <>
-                  <span className="font-medium text-white">
-                    {request?.tool}
-                  </span>{" "}
-                  {asked}
-                </>
+              {request.question ?? (
+                <Asked agent={oldest.agent} request={request} />
               )}
             </p>
           )}

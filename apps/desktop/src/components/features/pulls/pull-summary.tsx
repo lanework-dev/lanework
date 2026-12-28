@@ -322,11 +322,12 @@ export function PullSummary({ detail }: { detail: PullDetail }) {
 
         {/* The four things someone checks before reading further, side by
             side in one strip rather than a label column down the page. */}
-        {/* Four across when the pane has room, two by two when it does not;
-            the lines between cells are the grid's gap over the border tint,
-            so they stay right in either shape. */}
+        {/* Four across when the pane has room, two by two when it does not,
+            one column when even two would cut their words; the lines between
+            cells are the grid's gap over the border tint, so they stay right
+            in any shape. */}
         <div className="@container overflow-hidden rounded-xl border">
-          <div className="bg-border grid grid-cols-2 gap-px @2xl:grid-cols-4">
+          <div className="bg-border grid grid-cols-1 gap-px @[22rem]:grid-cols-2 @2xl:grid-cols-4">
             <Fact label="Review" icon={review.icon} tone={review.tone}>
               {review.label}
             </Fact>

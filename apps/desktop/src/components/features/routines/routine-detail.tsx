@@ -302,11 +302,14 @@ function Summary({
   // as a title.
   return (
     <div className="@container overflow-hidden rounded-xl border">
-      <dl className="bg-border grid grid-cols-2 gap-px @2xl:grid-cols-4">
+      {/* A quarter each, but the schedule's column takes what its words need,
+          up to 40%. One column where even two would cut them. */}
+      <dl className="bg-border grid grid-cols-1 gap-px @[22rem]:grid-cols-2 @2xl:grid-cols-[fit-content(40%)_repeat(3,minmax(0,1fr))]">
         <Fact
           label="Schedule"
           icon={TimeScheduleIcon}
           title={`${schedule}, read in ${routine.timezone}`}
+          className="@2xl:min-w-[25cqw]"
         >
           {schedule}
         </Fact>

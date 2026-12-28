@@ -103,7 +103,7 @@ export function DiffFileHeader({
     // `h-9` and a hairline, not `h-11` with a gap around it: the rows carry
     // one line each and sit flush, so the rule separates them. 44px of height
     // plus 8px of gap read as a card, and forty of them scrolled like one.
-    <div className="group hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04] border-sidebar-border flex h-9 min-w-0 items-center gap-2 border-b px-4">
+    <div className="group @container/file hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04] border-sidebar-border flex h-9 min-w-0 items-center gap-2 border-b px-4">
       {leading}
       <FileTypeIcon path={path} className="size-4 shrink-0" />
 
@@ -121,11 +121,12 @@ export function DiffFileHeader({
           // `direction: rtl` puts the ellipsis at the START of the directory.
           // A path truncated from the right loses the filename, the only part
           // of it anybody was reading.
-          <span className="text-muted-foreground min-w-0 truncate [direction:rtl]">
+          // It gives way first (`shrink-[999]`), and only then the name.
+          <span className="text-muted-foreground min-w-0 shrink-[999] truncate [direction:rtl]">
             <bdi>{dir}</bdi>
           </span>
         )}
-        <span className="shrink-0 font-medium">{name}</span>
+        <span className="min-w-0 truncate font-medium">{name}</span>
       </button>
 
       {previousPath !== null && (
@@ -150,7 +151,8 @@ export function DiffFileHeader({
         )}
       </span>
 
-      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      {/* In a narrow row they take no room until they show. */}
+      <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 @max-[18rem]/file:hidden @max-[18rem]/file:group-focus-within:flex @max-[18rem]/file:group-hover:flex">
         <CopyPath path={path} />
         <button
           type="button"

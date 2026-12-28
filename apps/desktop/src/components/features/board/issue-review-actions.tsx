@@ -18,7 +18,6 @@ import { reviewLanes } from "#/lib/board-view";
  *   for the reason, a refused Done opens the checklist, a conflict is told.
  *   A local board keeps no reason, so there the issue just goes back.
  * - Nothing outside a review lane, and no button for a lane the board lacks.
- * - Request changes is its icon alone where the page is narrow.
  */
 export function IssueReviewActions({ card }: { card: BoardCard }) {
   const status = useLaneStatus(card);
@@ -32,7 +31,6 @@ export function IssueReviewActions({ card }: { card: BoardCard }) {
               <Button
                 variant="outline"
                 size="sm"
-                aria-label="Request changes"
                 disabled={status.disabled}
                 onClick={() => status.move(active.key)}
               />
@@ -44,7 +42,7 @@ export function IssueReviewActions({ card }: { card: BoardCard }) {
               data-icon="inline-start"
               aria-hidden="true"
             />
-            <span className="hidden @sm:inline">Request changes</span>
+            Request changes
           </TooltipTrigger>
           <TooltipContent>
             Request changes: back to {active.name}

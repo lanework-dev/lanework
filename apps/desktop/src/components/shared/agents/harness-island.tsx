@@ -40,9 +40,12 @@ export const ISLAND_HOST =
   "pointer-events-none fixed inset-x-0 z-[70] flex justify-center px-4";
 export const ISLAND_HOST_TOP =
   "calc((var(--titlebar-height, 44px) - 28px) / 2)";
-/** The black capsule itself, the same in both themes. */
+/**
+ * The black capsule itself, the same in both themes. The light hairline
+ * inside its edge is what sets it off from a dark page.
+ */
 export const ISLAND_SURFACE =
-  "pointer-events-auto relative overflow-hidden bg-black text-white [app-region:no-drag] shadow-[0_8px_30px_rgb(0_0_0/0.28),0_0_0_1px_rgb(255_255_255/0.06)_inset] select-none";
+  "pointer-events-auto relative overflow-hidden bg-black text-white [app-region:no-drag] shadow-[0_8px_30px_rgb(0_0_0/0.28),0_0_0_1px_rgb(255_255_255/0.16)_inset] select-none";
 
 /** The mark of a harness, drawn for a black surface in both themes. */
 export function HarnessIcon({

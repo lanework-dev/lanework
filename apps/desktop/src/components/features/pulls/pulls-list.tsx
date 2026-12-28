@@ -210,13 +210,17 @@ function Row({
                 <span className="max-w-24 truncate">{pull.author.login}</span>
               </span>
             )}
-            <span
-              className="bg-foreground/[0.05] min-w-0 truncate rounded px-1.5 py-px font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))]"
-              title={`${pull.headRef} into ${pull.baseRef}`}
-            >
-              {maskText(pull.headRef)}
+            {/* A branch with no room for a useful length of its name wraps to
+                a second line, which is cut off: hidden, not one letter. */}
+            <span className="flex h-[1.5em] min-w-0 flex-1 flex-wrap items-center overflow-hidden before:h-full before:w-0">
+              <span
+                className="bg-foreground/[0.05] max-w-max min-w-0 grow basis-20 truncate rounded px-1.5 py-px font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))]"
+                title={`${pull.headRef} into ${pull.baseRef}`}
+              >
+                {maskText(pull.headRef)}
+              </span>
             </span>
-            <span className="ml-auto flex shrink-0 items-center gap-2">
+            <span className="flex shrink-0 items-center gap-2">
               {pull.draft && pull.state === "open" && (
                 <span className="border-border rounded border px-1 text-[length:calc(10.5px*var(--lw-font-scale,1))] leading-4">
                   Draft

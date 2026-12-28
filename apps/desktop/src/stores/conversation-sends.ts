@@ -15,6 +15,8 @@ export interface SentMessage {
   since: string | null;
   /** User turns after `since` at which the transcript has this message; null in queue. */
   expect: number | null;
+  /** Sent into a running turn: the agent reads it at its next step. */
+  queued?: boolean;
 }
 
 /** User turns after `since`; all of them when it is null or read past. */

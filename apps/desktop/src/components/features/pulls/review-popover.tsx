@@ -1,6 +1,7 @@
 import { Cancel01Icon, Comment01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useState } from "react";
+import { HiddenLabelTooltip } from "#/components/shared/common/hidden-label-tooltip";
 import { Button } from "#/components/ui/button";
 import {
   Popover,
@@ -97,14 +98,26 @@ function ReviewPopoverFor({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
+      {/* The icon alone in a narrow header, so the title keeps its words. */}
+      <HiddenLabelTooltip
+        label="Review"
         render={
-          <Button size="sm" variant="outline">
-            <HugeiconsIcon icon={Comment01Icon} aria-hidden="true" />
-            Review
-          </Button>
+          <PopoverTrigger
+            render={
+              <Button
+                size="sm"
+                variant="outline"
+                className="@max-[30rem]/pull-header:gap-0 @max-[30rem]/pull-header:px-1.5"
+              />
+            }
+          />
         }
-      />
+      >
+        <HugeiconsIcon icon={Comment01Icon} aria-hidden="true" />
+        <span data-hidden-label="" className="@max-[30rem]/pull-header:sr-only">
+          Review
+        </span>
+      </HiddenLabelTooltip>
       <PopoverContent
         align="end"
         sideOffset={6}

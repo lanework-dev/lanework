@@ -1,6 +1,7 @@
 import { Undo02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useMemo, useState } from "react";
+import { HiddenLabelTooltip } from "#/components/shared/common/hidden-label-tooltip";
 import { type LoadSides, PatchView } from "#/components/shared/diff/patch-view";
 import { parsePatch } from "#/components/shared/diff/patch-view.lines";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
@@ -88,11 +89,16 @@ export function ChangesDiff({
       const file = byPath.get(path);
       if (!file) return null;
       return (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setRestoring([file])}
-          aria-label={`Discard changes to ${path}`}
+        <HiddenLabelTooltip
+          label="Restore"
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setRestoring([file])}
+              aria-label={`Discard changes to ${path}`}
+            />
+          }
         >
           <HugeiconsIcon
             icon={Undo02Icon}
@@ -100,8 +106,10 @@ export function ChangesDiff({
             data-icon="inline-start"
             aria-hidden="true"
           />
-          Restore
-        </Button>
+          <span data-hidden-label className="@max-[18rem]/file:sr-only">
+            Restore
+          </span>
+        </HiddenLabelTooltip>
       );
     },
     [byPath],

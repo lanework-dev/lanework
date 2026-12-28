@@ -667,7 +667,7 @@ function ConversationPage({
         )
           return [];
         flying++;
-        return [{ ...entry, since, expect: flying }];
+        return [{ ...entry, since, expect: flying, queued: true }];
       });
       return changed ? next : previous;
     });
@@ -1461,6 +1461,7 @@ function ConversationPage({
         })),
         expect:
           previous.filter((e) => e.expect !== null && !landed(e)).length + 1,
+        queued: running,
       },
     ]);
     atBottom.current = true;
@@ -2448,7 +2449,9 @@ function ConversationPage({
                                   pending={
                                     compacting && isClaudeCommand(entry.text)
                                       ? undefined
-                                      : "Sending…"
+                                      : entry.queued && running
+                                        ? "Queued"
+                                        : "Sending"
                                   }
                                 />
                               ))}

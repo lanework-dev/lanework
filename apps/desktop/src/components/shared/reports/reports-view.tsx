@@ -375,8 +375,17 @@ function ReportsView({
 
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", SERIES_SCOPE)}>
-      <WindowTitlebar className="justify-between">
-        <h1 className={WINDOW_TITLE}>
+      {/* The switches go under the title when the row does not hold both; the
+          title's own line keeps the bar's height, so it stands still: 48px,
+          or 44px beside the window's buttons (app.css, "clear the window's
+          buttons", whose fixed height this row must not keep). */}
+      <WindowTitlebar className="h-auto! flex-wrap justify-between gap-y-0">
+        <h1
+          className={cn(
+            WINDOW_TITLE,
+            "leading-12 [html[data-vibrancy=true][data-rail-hidden=true]_&]:leading-11",
+          )}
+        >
           Reports
           {project !== null && (
             <span className="text-muted-foreground ml-2 font-normal">

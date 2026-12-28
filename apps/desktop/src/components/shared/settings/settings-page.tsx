@@ -267,10 +267,11 @@ export function SettingsHeading({
 }) {
   return (
     <>
-      <div className="flex min-w-0 items-center gap-3">
+      {/* Actions too wide to stand beside the title go under it. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <h1
           className={cn(
-            "min-w-0 flex-1 font-medium tracking-tight",
+            "min-w-min flex-1 font-medium tracking-tight",
             compact ? "text-base" : "text-2xl",
           )}
         >

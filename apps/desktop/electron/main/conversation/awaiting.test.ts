@@ -1,11 +1,12 @@
 // Run with `bun test ./electron/main/conversation/awaiting.test.ts`.
 //
 // The ledger tells its follower (FE-194: the Dock and the menu bar) of a
-// request that came or went, and of nothing else.
+// request that came or went, and of nothing else. A notification says what is
+// asked in words, never the input's JSON (FE-291).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationEvent } from "../../../shared/conversation";
-import { createAwaitingLedger } from "./awaiting";
+import { awaitingNotice, createAwaitingLedger } from "./awaiting";
 
 const event = (body: object) =>
   ({ project: "p", conversation: "c", ...body }) as ConversationEvent;
@@ -48,4 +49,40 @@ test("a change is told once, and an event that changes nothing is not", () => {
   apply(state("idle"));
   assert.equal(told, 4);
   assert.deepEqual(ledger.list(), []);
+});
+
+test("a notification says the command or the file, never JSON", () => {
+  const body = (tool: string, summary: string, input: object) =>
+    awaitingNotice("claude", {
+      id: "r1",
+      tool,
+      summary,
+      input: JSON.stringify(input, null, 2),
+      suggestMode: null,
+      questions: null,
+    }).body;
+
+  assert.equal(
+    body("Bash", '"command": "npm run publish",', {
+      command: "npm run publish",
+      timeout: 1000,
+    }),
+    "npm run publish",
+  );
+  assert.equal(body("Bash", "List the files", { command: "ls" }), "ls");
+  assert.equal(
+    body("Edit", '"file_path": "/shop/README.md",', {
+      file_path: "/shop/README.md",
+    }),
+    "Edit /shop/README.md",
+  );
+  // The CLI's own words stay as they are; an input with no words leaves the tool.
+  assert.equal(body("WebFetch", "Read a page", {}), "Read a page");
+  assert.equal(body("Sleep", '"seconds": 3', { seconds: 3 }), "Sleep");
+  assert.doesNotMatch(
+    body("mcp__lanework__set_status", '"board_id": "b6a4",', {
+      board_id: "b6a4",
+    }),
+    /board_id|b6a4/,
+  );
 });
