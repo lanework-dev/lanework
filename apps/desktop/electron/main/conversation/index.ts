@@ -32,6 +32,7 @@ import {
   conductorTurn,
   DEFAULT_MAX_WORKERS,
   enabledConnectorNames,
+  lastRulesAt,
   wrapUpPrompt,
 } from "../../../shared/conductor-prompt";
 import {
@@ -1674,6 +1675,7 @@ function summaryOf(
   return {
     conductorContext,
     compactedSinceRules: compactedSinceRules(turns),
+    rulesAt: lastRulesAt(turns),
     model,
     proposals,
     anchor,

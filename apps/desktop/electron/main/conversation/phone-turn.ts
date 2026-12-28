@@ -23,6 +23,7 @@ import {
   conductorTurn,
   lastConductorContext,
   lastContextFiles,
+  lastRulesAt,
 } from "../../../shared/conductor-prompt";
 import type { ConductorMemory } from "../../../shared/conductor-sessions";
 import type { ConversationAgent, Turn } from "../../../shared/conversation";
@@ -109,6 +110,7 @@ export function createPhoneTurns(max = 64): PhoneTurns {
         lastContextFiles(input.turns),
         null,
         input.profile,
+        lastRulesAt(input.turns),
       );
       const sent = readConductorEnvelope(text);
       const before = pending;

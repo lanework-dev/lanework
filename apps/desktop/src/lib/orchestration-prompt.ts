@@ -73,6 +73,7 @@ export {
   HANDOFF_MAX,
   lastConductorContext,
   lastContextFiles,
+  lastRulesAt,
   parseHandoff,
   pendingConductorContext,
   planningPrompt,

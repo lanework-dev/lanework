@@ -1074,6 +1074,11 @@ export interface ConversationSummary {
    * conductor rules: its next turn sends them again.
    */
   compactedSinceRules: boolean;
+  /**
+   * When it was last sent its whole conductor rules (`lastRulesAt`, BE-79),
+   * or null: the ledger sent with them again lists what ended since.
+   */
+  rulesAt: number | null;
   /** The model its last answer came from, or null. */
   model: string | null;
   /** The proposals planned before the window, oldest first (FE-134). */

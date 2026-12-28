@@ -150,6 +150,7 @@ import {
   conductorTurn,
   lastConductorContext,
   lastContextFiles,
+  lastRulesAt,
   visibleText as orchestrationText,
   pendingConductorContext,
   readConductorEnvelope,
@@ -1443,6 +1444,7 @@ function ConversationPage({
               lastContextFiles(turns),
               null,
               profile,
+              lastRulesAt(turns, conversation?.summary?.rulesAt ?? null),
             ),
           )
         : typed;
