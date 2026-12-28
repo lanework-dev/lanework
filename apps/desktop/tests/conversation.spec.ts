@@ -692,8 +692,12 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     const tableTurn = page.locator('[data-turn="a-1"]');
     await tableTurn.hover();
     await tableTurn.getByRole("button", { name: "Usage" }).hover();
-    await expect(page.getByText(/Cache hit \d+%/)).toBeVisible();
-    await expect(page.getByText(/input .* output .* cached/)).toBeVisible();
+    const usageTip = page.locator('[data-slot="tooltip-content"]', {
+      hasText: "Total",
+    });
+    await expect(usageTip).toContainText(
+      /Total[\d,]+Input[\d,]+Output[\d,]+Cache read[\d,]+Cache write[\d,]+Cache hit\d+%/,
+    );
     await page.screenshot({ path: join(SHOTS, "usage-tooltip.png") });
     await page.mouse.move(10, 10);
     await setTheme(app, page, "light");

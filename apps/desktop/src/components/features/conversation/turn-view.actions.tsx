@@ -8,15 +8,15 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { TurnUsage } from "#/../shared/conversation";
+import { TokenBreakdown } from "#/components/shared/conversation/token-total";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
-import { compact } from "#/lib/conversation-format";
 import { cn } from "#/lib/utils";
 
 /** One icon-only action; its tooltip names it before a click. */
@@ -54,11 +54,7 @@ function Action({
           aria-hidden="true"
         />
       </TooltipTrigger>
-      <TooltipContent
-        className={tip ? "flex-col items-start gap-0.5 px-3 py-2" : undefined}
-      >
-        {tip ?? label}
-      </TooltipContent>
+      <TooltipContent>{tip ?? label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -150,36 +146,25 @@ export function UserActions({
   );
 }
 
-/** The Usage tooltip's two lines. */
+/** The Usage tooltip: the token breakdown, then its cache hit and speed. */
 function usageTip(usage: TurnUsage): ReactNode {
-  const head = [
-    usage.cacheHitPct !== null
-      ? `Cache hit ${Math.round(usage.cacheHitPct)}%`
-      : null,
-    usage.tokPerSec !== null
-      ? `Output ${Math.round(usage.tokPerSec)} tok/s`
-      : null,
-  ].filter((part) => part !== null);
+  const cacheWrite = usage.cacheWrite ?? null;
+  const rates: [string, string][] = [];
+  if (usage.cacheHitPct !== null)
+    rates.push(["Cache hit", `${Math.round(usage.cacheHitPct)}%`]);
+  if (usage.tokPerSec !== null)
+    rates.push(["Speed", `${Math.round(usage.tokPerSec)} tok/s`]);
   return (
-    <>
-      {/* Figures set apart by space; the " " between them is for reading
-          the text out, flex draws none of it. */}
-      {head.length > 0 && (
-        <span className="flex gap-3">
-          {head.map((part, index) => (
-            <Fragment key={part}>
-              {index > 0 && " "}
-              <span>{part}</span>
-            </Fragment>
-          ))}
-        </span>
-      )}
-      <span className="flex gap-3 opacity-60">
-        <span>{compact(usage.input)} input</span>{" "}
-        <span>{compact(usage.output)} output</span>{" "}
-        <span>{compact(usage.cached)} cached</span>
-      </span>
-    </>
+    <TokenBreakdown
+      tokens={{
+        input: usage.input - (cacheWrite ?? 0),
+        output: usage.output,
+        cacheRead: usage.cached,
+        cacheWrite,
+        subagents: false,
+      }}
+      rates={rates}
+    />
   );
 }
 

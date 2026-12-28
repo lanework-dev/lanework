@@ -734,6 +734,8 @@ export interface TurnFileDiff {
 export interface TurnUsage {
   /** Uncached input tokens: `input_tokens + cache_creation_input_tokens`. */
   input: number;
+  /** The part of `input` written to the cache; absent when the CLI does not say. */
+  cacheWrite?: number;
   output: number;
   /** `cache_read_input_tokens`. */
   cached: number;

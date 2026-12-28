@@ -375,6 +375,7 @@ function promptOf(
 interface Usage {
   /** Input tokens, cache writes included. */
   input: number;
+  cacheWrite: number;
   output: number;
   /** Input tokens read from the cache. */
   cached: number;
@@ -392,8 +393,10 @@ const num = (value: unknown): number =>
 function usageOf(message: Record<string, unknown>): Usage | null {
   const usage = record(message.usage);
   if (!Object.keys(usage).length) return null;
+  const cacheWrite = num(usage.cache_creation_input_tokens);
   return {
-    input: num(usage.input_tokens) + num(usage.cache_creation_input_tokens),
+    input: num(usage.input_tokens) + cacheWrite,
+    cacheWrite,
     output: num(usage.output_tokens),
     cached: num(usage.cache_read_input_tokens),
   };
@@ -422,10 +425,12 @@ interface Building {
 function finishUsage(building: Building): TurnUsage | null {
   if (building.usage.size === 0) return null;
   let input = 0;
+  let cacheWrite = 0;
   let output = 0;
   let cached = 0;
   for (const usage of building.usage.values()) {
     input += usage.input;
+    cacheWrite += usage.cacheWrite;
     output += usage.output;
     cached += usage.cached;
   }
@@ -441,6 +446,7 @@ function finishUsage(building: Building): TurnUsage | null {
       : 0;
   return {
     input,
+    cacheWrite,
     output,
     cached,
     cacheHitPct:
@@ -751,6 +757,7 @@ export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
           seen
             ? {
                 input: Math.max(seen.input, usage.input),
+                cacheWrite: Math.max(seen.cacheWrite, usage.cacheWrite),
                 output: Math.max(seen.output, usage.output),
                 cached: Math.max(seen.cached, usage.cached),
               }
