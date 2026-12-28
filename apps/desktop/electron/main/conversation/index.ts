@@ -515,6 +515,8 @@ export interface PendingPermissionCard {
   /** Its checkout: a worker's own worktree. */
   folder: string;
   request: PermissionRequest;
+  /** What `request.input` is cut from, whole: for main only. */
+  input: unknown;
 }
 
 let pendingCards:
@@ -4453,6 +4455,7 @@ export function registerConversation(
         routineFolderOf(native.conversation) ??
         (await folderOf(native.project)),
       request,
+      input: engines.permissionInput(native.project, native.conversation, id),
     };
   };
   stoppable = {

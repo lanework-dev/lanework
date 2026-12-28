@@ -1,37 +1,74 @@
 import {
   ArrowDown01Icon,
-  ArrowRight01Icon,
   ArrowUp01Icon,
   Cancel01Icon,
+  CodeIcon,
+  Copy01Icon,
   GitCommitIcon,
+  MoreHorizontalIcon,
   SquareUnlock02Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { displayCommand, gitTitle } from "#/../shared/command-display";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  displayCommand,
+  gitTitle,
+  shownFolder,
+} from "#/../shared/command-display";
 import {
   ANSWER_MAX,
   type AskQuestion,
   PERMISSION_COPY,
+  type Permission,
   type PermissionAnswer,
   type PermissionRequest,
 } from "#/../shared/conversation";
 import { maskToolNames } from "#/../shared/tool-names";
 import { PermissionAlwaysAllow } from "#/components/features/conversation/permission-always-allow";
 import logo from "#/components/shared/common/lanework-logo.png";
-import { laneworkPrompt } from "#/components/shared/conversation/lanework-prompt";
+import { PermissionIcon } from "#/components/shared/conversation/composer.menus";
 import {
-  CommandBlock,
-  CopyCommand,
-} from "#/components/shared/conversation/permission-card.command";
+  type BoardNames,
+  hasContent,
+  laneworkPrompt,
+  mapPrompt,
+} from "#/components/shared/conversation/lanework-prompt";
+import { CommandBlock } from "#/components/shared/conversation/permission-card.command";
+import {
+  EditBlock,
+  EditCounts,
+  EditFolder,
+  isEditTool,
+  useEditPreview,
+} from "#/components/shared/conversation/permission-card.edit";
 import { JsonCode } from "#/components/shared/conversation/permission-card.json-code";
-import { LanePromptBody } from "#/components/shared/conversation/permission-card.lanework";
+import {
+  LanePromptBody,
+  PageControl,
+} from "#/components/shared/conversation/permission-card.lanework";
+import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
+import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { Button } from "#/components/ui/button";
+import { ButtonGroup } from "#/components/ui/button-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
-import { readProjectRoots } from "#/hooks/use-project-folders";
+import { useCopy } from "#/hooks/use-copy";
+import { readProjectRoots, useProjectRoots } from "#/hooks/use-project-folders";
 import { canBeRule, seededAskFor, seededReason } from "#/lib/permission-rules";
 import { cn } from "#/lib/utils";
+import { useBoard } from "#/stores/board";
+import { useBroadcastStore } from "#/stores/broadcast";
 import { ToolName } from "./tool-name";
 
 /** Both cards' shell: a white card lifted by a soft, wide shadow. */
@@ -58,14 +95,15 @@ function Pending({ children }: { children: ReactNode }) {
 /**
  * The CLI asked to use a tool and is waiting for an answer.
  *
- * Shows what it would do, its input on demand, and the answers: Allow, Allow
- * and switch the session's mode when the CLI offers it, or Deny.
+ * Shows what it would do and the two answers, Allow and Deny. The wider ways
+ * to allow (with the session's mode switched when the CLI offers it, Always
+ * allow…) are behind Allow's arrow; the raw input and its copy in a ⋯ menu.
  */
 export function PermissionCard({
   request,
   agent = "Claude",
   onAnswer,
-  inputOpen = true,
+  front = true,
   pending,
   project = null,
   conductor = null,
@@ -75,15 +113,15 @@ export function PermissionCard({
   /** Who asks, by name: Claude, Codex or OpenCode. */
   agent?: string;
   onAnswer: (id: string, answer: PermissionAnswer) => Promise<void>;
-  /** Whether a tool's Input shows until the user opens or closes it. */
-  inputOpen?: boolean;
+  /** False behind another card in a stack: out of reach, its menu closed. */
+  front?: boolean;
   /** The stack's count and Show all, by the title; none for one request. */
   pending?: ReactNode;
   /** The project's key: "Always allow…" saves its rule there (FE-165). */
   project?: string | null;
   /** The conductor whose conversation this is, for "Only for this conductor". */
   conductor?: string | null;
-  /** The conversation this card belongs to: where a `git add` is previewed. */
+  /** The conversation this card belongs to: where its request is previewed. */
   conversation?: string | null;
 }) {
   if (request.questions)
@@ -101,7 +139,7 @@ export function PermissionCard({
       request={request}
       agent={agent}
       onAnswer={onAnswer}
-      inputOpen={inputOpen}
+      front={front}
       pending={pending}
       project={project}
       conductor={conductor}
@@ -124,11 +162,226 @@ function bashCommand(input: string): string | null {
   }
 }
 
+/** What the open board says of a call's card and lane; no request is made. */
+function useBoardNames(): BoardNames {
+  const view = useBoard((state) => state.view);
+  return useMemo(() => {
+    const on = (board: string) =>
+      view && view.projectId === board ? view : null;
+    return {
+      card: (board, card) => {
+        const found = on(board)?.cards.filter(
+          (entry) => entry.id === card || entry.taskId === card,
+        );
+        return found?.length === 1 && found[0] ? found[0] : null;
+      },
+      lane: (board, key) =>
+        on(board)?.columns.find((column) => column.key === key)?.name || null,
+    };
+  }, [view]);
+}
+
+/** Under a git command's title: the folder its leading `cd` runs it in. */
+function CommandFolder({
+  path,
+  project,
+}: {
+  path: string;
+  project: string | null;
+}) {
+  const { maskText } = useBroadcast();
+  const home = useBroadcastStore((state) => state.context.homeDir);
+  const roots = useProjectRoots(project);
+  const { text, full } = shownFolder(path, roots?.primary ?? null, home);
+  return (
+    <p
+      className={cn(
+        "text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4] [overflow-wrap:anywhere]",
+        // Its room is kept: the words wait for the project's folder.
+        project !== null && !roots && "invisible",
+      )}
+    >
+      in{" "}
+      <Tooltip>
+        <TooltipTrigger render={<span />}>{maskText(text)}</TooltipTrigger>
+        <TooltipContent className="[overflow-wrap:anywhere]">
+          {full === null
+            ? "From the folder the command starts in"
+            : maskText(full)}
+        </TooltipContent>
+      </Tooltip>
+    </p>
+  );
+}
+
+/** The card's ⋯: what is not the answer itself. */
+function MoreMenu({
+  front,
+  open,
+  onOpen,
+  copyLabel,
+  copyText,
+}: {
+  front: boolean;
+  /** Whether the raw input shows. */
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  copyLabel: string;
+  /** Copied exactly as it will run. */
+  copyText: string;
+}) {
+  const [shown, setShown] = useState(false);
+  const [copied, copy] = useCopy();
+  return (
+    <DropdownMenu open={shown && front} onOpenChange={setShown}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="More options"
+                  className="text-muted-foreground -my-1 self-center"
+                />
+              }
+            />
+          }
+        >
+          <HugeiconsIcon
+            icon={copied ? Tick02Icon : MoreHorizontalIcon}
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span role="status" className="sr-only">
+            {copied ? "Copied" : ""}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{copied ? "Copied" : "More options"}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-auto min-w-40">
+        <DropdownMenuItem onClick={() => onOpen(!open)}>
+          <HugeiconsIcon icon={CodeIcon} strokeWidth={1.8} />
+          {open ? "Hide input" : "Show input"}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => copy("input", copyText)}>
+          <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.8} />
+          {copyLabel}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * Allow, and behind its arrow the wider ways to: with the session's mode
+ * switched, or with a rule. A lone Allow where there is neither.
+ */
+function AllowButton({
+  front,
+  busy,
+  onAllow,
+  suggested,
+  onAlways,
+  blocked,
+}: {
+  front: boolean;
+  busy: boolean;
+  onAllow: (mode?: Permission) => void;
+  /** The mode the CLI offers to switch to, or null. */
+  suggested: Permission | null;
+  /** Opens the rule editor; null where no rule can be made. */
+  onAlways: (() => void) | null;
+  /** Why a built-in rule refuses "Always allow" here, or null. */
+  blocked: string | null;
+}) {
+  const [shown, setShown] = useState(false);
+  const more = suggested !== null || onAlways !== null || blocked !== null;
+  const allow = (
+    <Button
+      size="sm"
+      className={cn(PERMISSION_PILL, more && "min-w-0 border-r-0 pr-2.5")}
+      disabled={busy}
+      onClick={() => onAllow()}
+    >
+      Allow
+    </Button>
+  );
+  if (!more) return allow;
+  return (
+    // One pill in two parts, a hairline between them.
+    <ButtonGroup className="[&>[data-slot]:not(:has(~[data-slot]))]:rounded-r-full!">
+      {allow}
+      <DropdownMenu open={shown && front} onOpenChange={setShown}>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    size="sm"
+                    aria-label="More ways to allow"
+                    className="h-8 rounded-full pr-2 pl-1.5 shadow-[inset_1px_0_0_color-mix(in_srgb,currentColor_30%,transparent)]"
+                    disabled={busy}
+                  />
+                }
+              />
+            }
+          >
+            <HugeiconsIcon
+              icon={ArrowDown01Icon}
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          </TooltipTrigger>
+          <TooltipContent>More ways to allow</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent
+          align="end"
+          className={
+            blocked && !suggested ? "w-64" : "w-auto max-w-72 min-w-40"
+          }
+        >
+          {suggested && (
+            <DropdownMenuItem onClick={() => onAllow(suggested)}>
+              <PermissionIcon permission={suggested} className="size-3.5" />
+              Allow and switch to {PERMISSION_COPY[suggested].label}
+            </DropdownMenuItem>
+          )}
+          {onAlways && (
+            <DropdownMenuItem onClick={onAlways}>
+              <HugeiconsIcon icon={SquareUnlock02Icon} strokeWidth={1.8} />
+              Always allow…
+            </DropdownMenuItem>
+          )}
+          {blocked && (
+            // Where Always allow would be, why it is not: read, never pressed.
+            <DropdownMenuItem
+              disabled
+              className="text-muted-foreground items-start data-disabled:opacity-100"
+            >
+              <HugeiconsIcon
+                icon={SquareUnlock02Icon}
+                strokeWidth={1.8}
+                className="mt-[0.2em]"
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {blocked}
+              </span>
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ButtonGroup>
+  );
+}
+
 function ToolPermissionCard({
   request,
   agent,
   onAnswer,
-  inputOpen,
+  front,
   pending,
   project,
   conductor,
@@ -137,15 +390,14 @@ function ToolPermissionCard({
   request: PermissionRequest;
   agent: string;
   onAnswer: (id: string, answer: PermissionAnswer) => Promise<void>;
-  inputOpen: boolean;
+  front: boolean;
   pending: ReactNode;
   project: string | null;
   conductor: string | null;
   conversation: string | null;
 }) {
-  // The Input follows `inputOpen` (open alone, closed in a stack) until the
-  // user opens or closes it; then it stays as they left it. A Bash command
-  // shown readably (FE-235) keeps its raw JSON closed: one click away.
+  // The raw input shows until the user opens or closes it when it is all that
+  // says what will happen; one shown readably (FE-235, FE-237) starts closed.
   const [chosen, setChosen] = useState<boolean | null>(null);
   const { maskText } = useBroadcast();
   // FE-176: an agent may call a tool before loading its schema (a deferred
@@ -183,12 +435,12 @@ function ToolPermissionCard({
     [ruleable, request.tool, request.input, checkout],
   );
   // A line cut from the JSON (an MCP tool's first argument) says nothing the
-  // Input does not: only a readable summary shows under the title.
+  // raw input does not: only a readable summary shows under the title.
   const summary = /^\s*["{[]/.test(request.summary ?? "")
     ? null
     : request.summary;
   // FE-235: Claude Code's Bash command, readable. Display only: the raw
-  // Input below stays as it was.
+  // input stays as it was.
   const command = useMemo(
     () =>
       agent === "Claude" && request.tool === "Bash"
@@ -198,185 +450,219 @@ function ToolPermissionCard({
   );
   // A git command reads as what it does ("Add, commit and push"), under a git
   // icon; the full command is in the block below, so no subtitle repeats it.
-  const git = useMemo(() => {
-    if (command === null) return null;
-    const shown = displayCommand(command);
-    return shown.ok ? gitTitle(shown.steps) : null;
+  const { git, folder } = useMemo(() => {
+    const shown = command === null ? null : displayCommand(command);
+    const git = shown?.ok ? gitTitle(shown.steps) : null;
+    return { git, folder: git === null ? undefined : shown?.folder };
   }, [command]);
   // FE-237: one of Lanework's own tools, readable; same rules as the command.
-  const lane = useMemo(
-    () =>
-      agent === "Claude" ? laneworkPrompt(request.tool, request.input) : null,
-    [agent, request.tool, request.input],
+  const names = useBoardNames();
+  const lane = useMemo(() => {
+    const prompt =
+      agent === "Claude"
+        ? laneworkPrompt(request.tool, request.input, names)
+        : null;
+    return prompt && mapPrompt(prompt, maskText);
+  }, [agent, request.tool, request.input, names, maskText]);
+  // FE-293: a file tool's change as a diff, which main makes; with none, the
+  // raw input is what shows.
+  const card = useRef<HTMLElement>(null);
+  const edits =
+    isEditTool(agent, request.tool) &&
+    project !== null &&
+    conversation !== null;
+  const edit = useEditPreview(
+    edits ? { project, conversation, requestId: request.id } : null,
+    card,
+    front,
   );
-  const open = chosen ?? (command !== null || lane ? false : inputOpen);
-  const card = (
+  const editing = edits && edit !== null;
+  const open = chosen ?? !(command !== null || lane || editing || bare);
+  // FE-289: with nothing to show but its title, the card is one block with
+  // the answers beside it; anything more puts them under it.
+  const short =
+    command === null &&
+    !editing &&
+    !(lane && hasContent(lane)) &&
+    !open &&
+    !always;
+  const said = bare ? "Called with no arguments." : maskText(summary ?? "");
+  return (
     <section
+      ref={card}
       aria-label={`Permission for ${request.tool}`}
-      className={PERMISSION_CARD}
+      className={cn(PERMISSION_CARD, "@container")}
     >
-      {/* The question card's shell (AskUserQuestion): a title, its detail,
-          then the answers at the bottom right. */}
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <h3 className="flex min-w-0 items-start gap-2 text-[length:calc(14px*var(--lw-font-scale,1))] leading-snug font-medium text-pretty">
+      {/* By the card's own width, never the window's: it also stands in the
+          side pane. A stack's count needs more room beside the answers. */}
+      <div
+        className={cn(
+          "flex min-w-0 flex-col gap-3",
+          short &&
+            (pending
+              ? "@xl:flex-row @xl:items-center"
+              : "@md:flex-row @md:items-center"),
+        )}
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1.5 @md:flex-nowrap">
           {lane ? (
             <img
               src={logo}
               alt=""
-              className="mt-[0.2em] size-4 shrink-0 rounded-[4px]"
+              className="mt-[0.1em] size-4 shrink-0 rounded-[4px]"
+            />
+          ) : edit ? (
+            <FileTypeIcon
+              path={edit.path}
+              className="mt-[0.1em] size-4 shrink-0"
             />
           ) : (
             <HugeiconsIcon
               icon={git ? GitCommitIcon : SquareUnlock02Icon}
-              className="text-tone-amber mt-[0.2em] size-4 shrink-0"
+              className="text-tone-amber mt-[0.1em] size-4 shrink-0"
               strokeWidth={1.8}
               aria-hidden="true"
             />
           )}
-          <span className="min-w-0 flex-1">
-            {lane?.title ?? git ?? (
-              <>
-                {agent} wants to use <ToolName tool={request.tool} />
-              </>
-            )}
-          </span>
-          {command !== null && (
-            <CopyCommand
-              command={command}
-              className="-my-1 shrink-0 self-center"
-            />
-          )}
-          {lane && (
-            <CopyCommand
-              command={request.input}
-              tip="Copy the raw input"
-              className="-my-1 shrink-0 self-center"
-            />
-          )}
-          <Pending>{pending}</Pending>
-        </h3>
-        {(bare || summary) && !git && !lane && (
-          <p className="text-muted-foreground ps-6 text-[length:calc(13px*var(--lw-font-scale,1))] [overflow-wrap:anywhere]">
-            {bare ? "Called with no arguments." : maskText(summary ?? "")}
-          </p>
-        )}
-      </div>
-      {command !== null && (
-        <CommandBlock
-          command={command}
-          source={
-            project && conversation
-              ? { project, conversation, requestId: request.id }
-              : null
-          }
-        />
-      )}
-      {lane && <LanePromptBody prompt={lane} conversation={conversation} />}
-      {open && (
-        <pre className="bg-foreground/[0.04] max-h-64 overflow-auto rounded-lg p-3 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] leading-relaxed whitespace-pre-wrap break-all">
-          <code>
-            {bare ? (
-              "No arguments."
-            ) : (
-              <JsonCode text={maskText(request.input)} />
-            )}
-          </code>
-        </pre>
-      )}
-      {always && project && (
-        <PermissionAlwaysAllow
-          project={project}
-          tool={request.tool}
-          input={request.input}
-          conductor={conductor}
-          onAllow={() => onAnswer(request.id, { behavior: "allow" })}
-          onCancel={() => setAlways(false)}
-        />
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setChosen(!open)}
-          className="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs transition-colors"
-        >
-          <HugeiconsIcon
-            icon={ArrowRight01Icon}
+          {/* Two lines in a picked element's sizes (`PickCard`); a file's
+              change is one, where its folder fits. */}
+          <div
             className={cn(
-              "size-3 transition-transform motion-reduce:transition-none",
-              open && "rotate-90",
+              "min-w-0 flex-1",
+              edit && "flex flex-wrap items-baseline gap-x-2",
             )}
-            strokeWidth={2}
-            aria-hidden="true"
+          >
+            <h3 className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-[1.4] font-medium text-pretty [overflow-wrap:anywhere]">
+              {lane?.title ??
+                git ??
+                (edit ? (
+                  <>
+                    {/* Seen, the diff and its counts say it. */}
+                    <span className="sr-only">
+                      {agent} wants to {edit.verb}{" "}
+                    </span>
+                    {maskText(splitPath(edit.path).name)}
+                  </>
+                ) : (
+                  <>
+                    {agent} wants to use <ToolName tool={request.tool} />
+                  </>
+                ))}
+            </h3>
+            {edit && <EditFolder preview={edit} />}
+            {folder !== undefined && (
+              <CommandFolder path={folder} project={project} />
+            )}
+            {lane ? (
+              <>
+                {lane.subtitle && (
+                  <p className="text-muted-foreground truncate text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4]">
+                    {lane.subtitle}
+                  </p>
+                )}
+                {lane.control && (
+                  <p className="text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4] [overflow-wrap:anywhere]">
+                    <PageControl
+                      conversation={conversation}
+                      control={lane.control}
+                    />
+                  </p>
+                )}
+              </>
+            ) : (
+              said &&
+              !git &&
+              // The CLI's own words of an edit are its path, said above.
+              !edit && (
+                <p className="text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))] leading-[1.4] [overflow-wrap:anywhere]">
+                  {said}
+                </p>
+              )
+            )}
+          </div>
+          {pending && (
+            // On a line of its own where the title needs the width.
+            <span className="order-first flex w-full @md:order-none @md:-my-1 @md:w-auto @md:self-center">
+              <Pending>{pending}</Pending>
+            </span>
+          )}
+          {edit && <EditCounts preview={edit} />}
+          <MoreMenu
+            front={front}
+            open={open}
+            onOpen={setChosen}
+            copyLabel={command === null ? "Copy input" : "Copy command"}
+            copyText={command ?? request.input}
           />
-          Input
-        </button>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-          {/* Not to be pressed here: hidden, the tray below says why. */}
-          {ruleable && blocked === null && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className={PERMISSION_PILL}
-              aria-expanded={always}
-              disabled={busy}
-              onClick={() => setAlways(!always)}
-            >
-              Always allow…
-            </Button>
-          )}
-          {request.suggestMode && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={PERMISSION_PILL}
-              disabled={busy}
-              onClick={() =>
-                answer({
-                  behavior: "allow",
-                  mode: request.suggestMode ?? undefined,
-                })
-              }
-            >
-              Allow and switch to {PERMISSION_COPY[request.suggestMode].label}
-            </Button>
-          )}
-          <span className="flex shrink-0 items-center gap-1.5">
-            <Button
-              size="sm"
-              // Muted: the quiet answer beside Allow.
-              variant="secondary"
-              className={PERMISSION_PILL}
-              disabled={busy}
-              onClick={() => answer({ behavior: "deny" })}
-            >
-              Deny
-            </Button>
-            <Button
-              size="sm"
-              className={PERMISSION_PILL}
-              disabled={busy}
-              onClick={() => answer({ behavior: "allow" })}
-            >
-              Allow
-            </Button>
-          </span>
+        </div>
+        {!short && (
+          // The card's whole width: the same room on both sides.
+          <div className="flex min-w-0 flex-col gap-3 empty:hidden">
+            {command !== null && (
+              <CommandBlock
+                command={command}
+                titled={git !== null}
+                source={
+                  project && conversation
+                    ? { project, conversation, requestId: request.id }
+                    : null
+                }
+              />
+            )}
+            {lane && <LanePromptBody prompt={lane} />}
+            {editing && <EditBlock preview={edit} />}
+            {open && (
+              <pre className="bg-foreground/[0.04] max-h-64 overflow-auto rounded-lg p-3 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] leading-relaxed whitespace-pre-wrap break-all">
+                <code>
+                  {bare ? (
+                    "No arguments."
+                  ) : (
+                    <JsonCode text={maskText(request.input)} />
+                  )}
+                </code>
+              </pre>
+            )}
+            {always && project && (
+              <PermissionAlwaysAllow
+                project={project}
+                tool={request.tool}
+                input={request.input}
+                conductor={conductor}
+                onAllow={() => onAnswer(request.id, { behavior: "allow" })}
+                onCancel={() => setAlways(false)}
+              />
+            )}
+          </div>
+        )}
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          <Button
+            size="sm"
+            // Muted: the quiet answer beside Allow.
+            variant="secondary"
+            className={PERMISSION_PILL}
+            disabled={busy}
+            onClick={() => answer({ behavior: "deny" })}
+          >
+            Deny
+          </Button>
+          <AllowButton
+            front={front}
+            busy={busy}
+            onAllow={(mode) =>
+              answer({ behavior: "allow", ...(mode && { mode }) })
+            }
+            suggested={request.suggestMode}
+            onAlways={
+              ruleable && blocked === null ? () => setAlways(true) : null
+            }
+            blocked={
+              blocked &&
+              `Always allow is unavailable here. ${maskToolNames(seededReason(blocked))}`
+            }
+          />
         </div>
       </div>
     </section>
-  );
-  if (!blocked) return card;
-  // Why Always allow is off: on a tray under the card, not inside it.
-  return (
-    <div className="bg-muted/70 flex flex-col rounded-2xl dark:bg-foreground/[0.05]">
-      {card}
-      <p
-        id={`${request.id}-always`}
-        className="text-muted-foreground px-4 pt-2 pb-2.5 text-xs leading-relaxed"
-      >
-        Always allow is unavailable here. {maskToolNames(seededReason(blocked))}
-      </p>
-    </div>
   );
 }
 

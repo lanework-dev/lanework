@@ -12,6 +12,8 @@ import {
   gitTitle,
   layoutSteps,
   type MessageSpan,
+  runsOnFailure,
+  shownFolder,
 } from "./command-display";
 
 const joined = (input: string) =>
@@ -61,7 +63,7 @@ test("a chain splits at && and labels the push", () => {
     ],
   );
   assert.equal(out.steps[0].sep, " && ");
-  assert.deepEqual(out.steps[2].risk, ["push origin main"]);
+  assert.deepEqual(out.steps[2].risk, ["push"]);
   // A -m message has no block: the step line holds it.
   assert.equal(out.steps[1].message, undefined);
   assert.equal(out.steps[1].text, 'git commit -m "fix: x"');
@@ -98,7 +100,7 @@ test("a heredoc commit keeps its message as one block, then the push", () => {
   );
   assert.equal(input.slice(message.end, commit.end), "EOF");
   assert.equal(commit.sep, "\n");
-  assert.deepEqual(out.steps[2].risk, ["push origin main"]);
+  assert.deepEqual(out.steps[2].risk, ["push"]);
 });
 
 test("a line that starts with && after the end marker still splits", () => {
@@ -118,7 +120,7 @@ test("the push line may chain more after the heredoc", () => {
       "git log --oneline -1",
     ],
   );
-  assert.deepEqual(out.steps[1].risk, ["push origin main"]);
+  assert.deepEqual(out.steps[1].risk, ["push"]);
   assert.deepEqual(out.steps[2].risk, []);
 });
 
@@ -133,7 +135,7 @@ test("several -m values stay in one step, with no message block", () => {
 test("risky git steps are named", () => {
   assert.deepEqual(
     read("git push --force-with-lease -u origin feature/x").steps[0].risk,
-    ["push origin feature/x", "force push"],
+    ["push", "force push"],
   );
   assert.deepEqual(read("git push origin --delete old").steps[0].risk, [
     "push",
@@ -141,7 +143,7 @@ test("risky git steps are named", () => {
   ]);
   assert.deepEqual(read("git push --tags").steps[0].risk, ["push", "tag"]);
   assert.deepEqual(read("git push -f origin main").steps[0].risk, [
-    "push origin main",
+    "push",
     "force push",
   ]);
   assert.deepEqual(read("git push origin +main").steps[0].risk, [
@@ -328,19 +330,22 @@ test("git title: one writing step", () => {
 test("git title: steps join in order, deduplicated", () => {
   assert.equal(
     title('git add a && git commit -m "x" && git push origin main'),
-    "Add, commit and push",
+    "Commit and push",
   );
-  assert.equal(
-    title("git add a && git add b && git commit -m x"),
-    "Add and commit",
-  );
+  assert.equal(title("git add a && git add b && git commit -m x"), "Commit");
   // Read-only steps add nothing beside a writing one.
   assert.equal(
     title(
       "git add a && git commit -m x && git log --oneline -1 && git status --short",
     ),
-    "Add and commit",
+    "Commit",
   );
+  // What matters stands first; an add after the last commit is still said.
+  assert.equal(
+    title("git pull && git add a && git commit -m x && git push"),
+    "Commit, push and pull",
+  );
+  assert.equal(title("git commit -m x && git add b"), "Commit and add");
 });
 
 test("git title: a force push, a hard reset and a delete are said", () => {
@@ -372,26 +377,26 @@ test("git title: more than three verbs keep every risky one", () => {
     title(
       "git add a && git commit -m x && git pull && git merge dev && git tag v1 && git fetch",
     ),
-    "Add, commit, tag and 3 more",
+    "Commit, tag, pull and 2 more",
   );
   assert.equal(
     title(
       "git add a && git commit -m x && git pull && git merge dev && git push origin main",
     ),
-    "Add, commit, push and 2 more",
+    "Commit, push, pull and 1 more",
   );
   assert.equal(
     title(
       "git add a && git commit -m x && git fetch && git merge dev && git push -f origin main",
     ),
-    "Add, commit, force push and 2 more",
+    "Commit, force push, fetch and 1 more",
   );
 });
 
 test("git title: non-git steps are counted at the end, a risky one is a verb", () => {
   assert.equal(
     title("cd x && git commit -m y && bun run build"),
-    "Commit, plus 2 other steps",
+    "Commit, plus 1 other step",
   );
   assert.equal(title("git add a && make"), "Add, plus 1 other step");
   assert.equal(title("git status && ls"), "Git status, plus 1 other step");
@@ -403,7 +408,7 @@ test("git title: non-git steps are counted at the end, a risky one is a verb", (
     title(
       "git add a && git commit -m x && git pull && git merge dev && git push -f o m && ls",
     ),
-    "Add, commit, force push and 2 more, plus 1 other step",
+    "Commit, force push, pull and 1 more, plus 1 other step",
   );
 });
 
@@ -487,11 +492,22 @@ test("add: odd forms read as null", () => {
     assert.equal(addTarget(cmd), null, cmd);
 });
 
-test("add on a step: set for a plain add, not after a cd", () => {
+test("add on a step: set for a plain add, not past a cd that is not the first step", () => {
   const out = read("git add a && cd x && git add b && git commit -m y");
   assert.deepEqual(out.steps[0].add, { kind: "paths", paths: ["a"] });
   assert.equal(out.steps[2].add, undefined);
   assert.equal(out.steps[3].add, undefined);
+  for (const input of [
+    "cd x && cd y && git add b",
+    "cd $X && git add b",
+    "cd x > /dev/null; git add b",
+    "FOO=1 cd x; git add b",
+    "true || cd x; git add b",
+  ])
+    assert.equal(read(input).steps.at(-1)?.add, undefined, input);
+  const led = read("cd /w/x; set -e\ngit add b");
+  assert.equal(led.folder, "/w/x");
+  assert.deepEqual(led.steps[2].add, { kind: "paths", paths: ["b"] });
 });
 
 // Flags beyond the plain form, shown as labels where a block replaces the step.
@@ -569,11 +585,13 @@ test("flags on a step only when its whole text is accounted for", () => {
 
 // Read-only steps and the body's layout.
 const reads = (input: string) => read(input).steps.map((s) => !!s.readOnly);
-const layout = (input: string) =>
-  layoutSteps(read(input).steps).map((item) =>
+const layout = (input: string, titled = true) =>
+  layoutSteps(read(input).steps, titled).map((item) =>
     item.kind === "section"
       ? `section ${item.n}/${item.of} adds:${item.adds.join(",")} commit:${item.commit}`
-      : `${item.kind} ${item.step}`,
+      : item.kind === "lines"
+        ? `${item.place ?? "only"} ${item.steps.join(",")}`
+        : `${item.kind} ${item.step}`,
   );
 
 test("read-only: plain reads of the listed subcommands", () => {
@@ -623,14 +641,15 @@ test("layout: reads are hidden beside other steps, kept alone", () => {
     layout(
       "git push origin main && git log --oneline -3 && git status --short",
     ),
-    ["line 0"],
+    ["only 0"],
   );
-  assert.deepEqual(layout("git status && git log --oneline"), [
-    "line 0",
-    "line 1",
-  ]);
-  assert.deepEqual(layout("git diff --output=x && git status"), ["line 0"]);
-  assert.deepEqual(layout("git branch -D x && git branch"), ["line 0"]);
+  assert.deepEqual(layout("git status && git log --oneline"), ["only 0,1"]);
+  assert.deepEqual(layout("git diff --output=x && git status"), ["only 0"]);
+  assert.deepEqual(layout("git branch -D x && git branch"), ["only 0"]);
+  // A folder the title names is not something else to show.
+  assert.deepEqual(layout("cd /x && git status"), ["only 1"]);
+  // Beside a `||` a read decides what runs.
+  assert.deepEqual(layout("git status || git push"), ["only 0,1"]);
 });
 
 test("layout: an add and its commit are one section; one commit, one of one", () => {
@@ -647,7 +666,7 @@ test("layout: two commits are paired in order, a push stays a line", () => {
     layout(
       'git add a && git commit -m "feat: a" && git add b && git commit -m "fix: b" && git push origin main',
     ),
-    ["section 1/2 adds:0 commit:1", "section 2/2 adds:2 commit:3", "line 4"],
+    ["section 1/2 adds:0 commit:1", "section 2/2 adds:2 commit:3", "then 4"],
   );
 });
 
@@ -663,17 +682,21 @@ test("layout: consecutive adds stack in one section; a bare commit is alone", ()
 test("layout: an add with no commit after it, or a changing step between, is not paired", () => {
   assert.deepEqual(layout("git add a && git push origin main"), [
     "files 0",
-    "line 1",
+    "then 1",
   ]);
   assert.deepEqual(layout('git add a && cd x && git commit -m "feat: x"'), [
     "files 0",
-    "line 1",
+    "then 1",
     "message 2",
   ]);
-  assert.deepEqual(layout('git add a ; git commit -m "feat: x"'), [
+  assert.deepEqual(layout('git add a || git commit -m "feat: x"'), [
     "files 0",
     "message 1",
   ]);
+  for (const sep of [" ; ", "\n", "\n\n"])
+    assert.deepEqual(layout(`git add a${sep}git commit -m "feat: x"`), [
+      "section 1/1 adds:0 commit:1",
+    ]);
   // A read between an add and its commit is hidden and does not break it.
   assert.deepEqual(
     layout('git add a && git status && git commit -m "feat: x"'),
@@ -691,9 +714,234 @@ test("git title: several commits read as N commits", () => {
     "2 commits and force push",
   );
   assert.equal(title(`${two} && make`), "2 commits, plus 1 other step");
-  assert.equal(title('git add a && git commit -m "feat: a"'), "Add and commit");
+  assert.equal(title('git add a && git commit -m "feat: a"'), "Commit");
   assert.equal(
     title(`${two} && git tag v1 && git pull && git push origin main`),
     "2 commits, tag, push and 1 more",
   );
+});
+
+// FE-298: a command as Claude writes it, its message both ways.
+const MESSAGE = [
+  "feat: add 16 recorded sounds",
+  "",
+  "Boxing bell | glass smash, and `library/` $5 of it.",
+  "",
+  "Co-Authored-By: Claude <noreply@anthropic.com>",
+].join("\n");
+const picture = (commit: string) =>
+  [
+    "cd /Users/pp/x/sfx; set -e",
+    "git add README.md library/sounds.json shared/catalog.ts vite.config.ts",
+    commit,
+    "git push -q origin main; git status -sb; bun run deploy 2>&1 | tail -12",
+    "bun run sounds push 2>&1 | tail -22",
+  ].join("\n");
+const byFile = picture(`git commit -q -F - <<'EOF'\n${MESSAGE}\nEOF`);
+const byCat = picture(`git commit -q -m "$(cat <<'EOF'\n${MESSAGE}\nEOF\n)"`);
+/** The message a card shows, or undefined where the step stays raw. */
+const messageIn = (input: string) => {
+  const step = read(input).steps.find((s) => s.git?.sub === "commit");
+  return step?.flags && step.spans
+    ? step.spans.map((x) => input.slice(x.start, x.end)).join("")
+    : undefined;
+};
+
+test("the whole command: title, folder, files, message and the rest", () => {
+  for (const input of [byFile, byCat]) {
+    const out = read(input);
+    assert.equal(title(input), "Commit, push and deploy, plus 1 other step");
+    assert.equal(out.folder, "/Users/pp/x/sfx");
+    assert.deepEqual(layout(input), [
+      "section 1/1 adds:2 commit:3",
+      "then 4,5,6,7",
+    ]);
+    assert.equal(messageIn(input)?.trimEnd(), MESSAGE);
+    assert.deepEqual(
+      out.steps.slice(4).map((s) => s.risk),
+      [["push"], [], ["deploy"], []],
+    );
+    // A card that cannot name the folder keeps every line.
+    assert.deepEqual(layout(input, false)[0], "first 0,1");
+  }
+});
+
+test("folder: only a leading cd to a literal path", () => {
+  for (const [path, folder] of [
+    ["/a/b", "/a/b"],
+    ["../b", "../b"],
+    ["~", "~"],
+    ["~/a", "~/a"],
+    ["'/a b'", "/a b"],
+    ["/a\\ b", "/a b"],
+  ]) {
+    const out = read(`cd ${path} && git push`);
+    assert.equal(out.folder, folder, path);
+    assert.deepEqual(layout(`cd ${path} && git push`), ["only 1"]);
+  }
+  for (const start of [
+    "cd",
+    "cd -",
+    "cd -P /a",
+    "cd /a /b",
+    'cd "$HOME/x"',
+    "cd `pwd`",
+    "cd /a/*",
+    "cd /{a,b}",
+    "cd ~pat/x",
+    "cd '~/x'",
+    "cd /a 2>/dev/null",
+    "FOO=1 cd /a",
+    "pushd /a",
+  ]) {
+    const input = `${start} && git push`;
+    assert.equal(read(input).folder, undefined, start);
+    assert.deepEqual(layout(input), ["only 0,1"], start);
+    assert.equal(title(input), "Push, plus 1 other step", start);
+  }
+  // Not first, a second one, or one that may fail quietly.
+  assert.deepEqual(layout("bun test && cd /a && git push"), ["only 0,1,2"]);
+  assert.deepEqual(layout("cd /a && cd b && git push"), ["only 1,2"]);
+  assert.deepEqual(layout("cd /a || exit 1; git push"), ["only 0,1,2"]);
+});
+
+test("a leading set -e takes no line, any other set does", () => {
+  for (const set of ["-e", "-eu", "-euo pipefail", "-e -o pipefail", "-u"])
+    assert.deepEqual(layout(`set ${set}\ngit push`), ["only 1"], set);
+  for (const set of ["-x", "-ex", "+e", "-o noglob", "-- a", "-e > x"])
+    assert.deepEqual(layout(`set ${set}\ngit push`), ["only 0,1"], set);
+  assert.deepEqual(layout("git fetch; set -e; git push"), ["only 0,1,2"]);
+});
+
+test("a message from cat is read, whatever its marker", () => {
+  const from = (opener: string, body: string, end = "EOF") =>
+    messageIn(`git commit -m "$(cat ${opener}\n${body}\n${end}\n)"`);
+  assert.equal(from("<<'EOF'", "fix: `a` $b \\n"), "fix: `a` $b \\n");
+  assert.equal(from('<<"MSG"', "fix: $b", "MSG"), "fix: $b");
+  assert.equal(from("<<'E-1'", "fix: it's", "E-1"), "fix: it's");
+  assert.equal(from("<<EOF", "fix: a"), "fix: a");
+  assert.equal(from("<<'EOF'", "fix: a\n\n"), "fix: a");
+  assert.equal(
+    from("<<-'EOF'", "\tfix: a\n\n\t\tb\tc", "\tEOF"),
+    "fix: a\n\nb\tc",
+  );
+  assert.equal(from("<<'EOF'", "\tfix: a"), "\tfix: a");
+  assert.equal(
+    messageIn("git commit -F - <<-'EOF'\n\tfix: a\n\tEOF"),
+    "fix: a\n",
+  );
+  // The shell would change these, or something else runs beside them.
+  assert.equal(from("<<EOF", "fix: $b"), undefined);
+  assert.equal(from("<<EOF", "fix: `b`"), undefined);
+  assert.equal(from("<<EOF", "fix: a\\\\b"), undefined);
+  assert.equal(messageIn("git commit -F - <<EOF\nfix: $b\nEOF"), undefined);
+  assert.equal(from("<<'EOF' | sh", "fix: a"), undefined);
+  assert.equal(from("x <<'EOF'", "fix: a"), undefined);
+  for (const word of [
+    "\"$(cat <<'EOF'\nfix: a\nEOF\nrm x)\"",
+    "\"$(cat <<'EOF'\nfix: a\nEOF\n) b\"",
+    "\"a $(cat <<'EOF'\nfix: a\nEOF\n)\"",
+    "$(cat <<'EOF'\nfix: a\nEOF\n)",
+  ]) {
+    assert.equal(messageIn(`git commit -m ${word}`), undefined, word);
+    assert.equal(title(`git commit -m ${word}`), null, word);
+  }
+});
+
+test("what stands before the add or commit runs first", () => {
+  assert.deepEqual(
+    layout('bun test && git add a && git commit -m "x" && git push'),
+    ["first 0", "section 1/1 adds:1 commit:2", "then 3"],
+  );
+});
+
+test("a || is kept, with the step it leads to", () => {
+  const { steps } = read('git add a || git commit -m "x" || git push; ls');
+  assert.deepEqual(
+    steps.map((_, i) => runsOnFailure(steps, i)),
+    [false, true, true, false],
+  );
+});
+
+test("inside an if or a loop every step stays a line", () => {
+  for (const input of [
+    'if bun test; then git add a; git commit -m "x"; git push; fi',
+    "cd /a; for f in a b; do git add $f; done; git status; git push",
+    "cd /a && { git add a; git push; }",
+  ]) {
+    const { steps } = read(input);
+    assert.deepEqual(layout(input), [`only ${steps.map((_, i) => i)}`], input);
+  }
+});
+
+test("deploy and publish are named", () => {
+  const label = (input: string) => read(input).steps[0].risk.join();
+  for (const input of [
+    "bun run deploy",
+    "bun run deploy:prod 2>&1 | tail -12",
+    "bun deploy",
+    "npm --prefix web run deploy",
+    "pnpm --filter web run deploy",
+    "pnpm deploy:prod",
+    "yarn deploy > out.log",
+    "mise run deploy",
+    "CI=1 wrangler deploy --env prod",
+    "npx wrangler@4 pages deploy dist",
+    "bunx -y wrangler publish",
+    "vercel",
+    "vercel --prod --token abc",
+    "npx vercel deploy --prebuilt",
+    "netlify deploy --prod",
+    "fly deploy",
+    "firebase deploy --only hosting",
+  ])
+    assert.equal(label(input), "deploy", input);
+  for (const input of [
+    "npm publish --access public",
+    "bun publish",
+    "pnpm -r publish",
+    "npm run publish:next",
+    "docker push a/b:1",
+    "cargo publish",
+  ])
+    assert.equal(label(input), "publish", input);
+  for (const input of [
+    "bun run deploy-docs",
+    "bun run sounds push",
+    "bun run predeploy",
+    "pnpm deploy out",
+    "npm publish --dry-run",
+    "wrangler deploy --dry-run --outdir x",
+    "wrangler dev",
+    "vercel env ls",
+    "vercel --version",
+    "docker build .",
+    "echo deploy",
+    "rm -r dist",
+  ])
+    assert.equal(label(input), "", input);
+  assert.equal(title("git push && npm publish"), "Push and publish");
+});
+
+test("git title: a message or a shortened output does not hide it", () => {
+  assert.equal(title('git commit -m "a & b | c"'), "Commit");
+  assert.equal(title("git push origin main 2>&1 | tail -5"), "Push");
+  assert.equal(title("git push | tee log"), null);
+  assert.equal(title("git add a & rm b"), null);
+});
+
+test("a folder is said from the project, else from home", () => {
+  const said = (path: string) =>
+    shownFolder(path, "/Users/pp/app", "/Users/pp");
+  assert.deepEqual(said("/Users/pp/app/web/"), {
+    text: "web",
+    full: "/Users/pp/app/web",
+  });
+  assert.equal(said("/Users/pp/app").text, "~/app");
+  assert.equal(said("/Users/pp/apple").text, "~/apple");
+  assert.deepEqual(said("~/x"), { text: "~/x", full: "/Users/pp/x" });
+  assert.equal(said("~").text, "~");
+  assert.equal(said("/").text, "/");
+  assert.equal(said("/opt/x").text, "/opt/x");
+  assert.deepEqual(said("web"), { text: "web", full: null });
 });

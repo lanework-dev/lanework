@@ -41,7 +41,10 @@ export type SpanKind =
   | "key" // `Co-Authored-By:` of a trailer line
   | "value"; // the rest of a trailer line
 
-/** `input.slice(start, end)`; a step's spans are contiguous, in order. */
+/**
+ * `input.slice(start, end)`; a step's spans are in order and contiguous, but
+ * for the leading tabs a `<<-` drops. Joined, they are the message.
+ */
 export interface MessageSpan {
   start: number;
   end: number;
@@ -69,21 +72,22 @@ export interface CommandStep {
    * the whitespace after it. Empty after a fallback's only step.
    */
   sep: string;
-  /** Short labels for what the step does when it matters: "push origin main". */
+  /** Short labels for what the step does when it matters: "push", "deploy". */
   risk: string[];
   message?: CommandMessage;
   /**
    * The commit message cut into coloured ranges: the heredoc body when
-   * `message` is set, else the inside of the quotes of the step's single
-   * `-m "…"` or `-m '…'`. Absent for anything odder (`$'…'`, a variable,
-   * several `-m`): plain text.
+   * `message` is set, else what the step's single `-m` holds: the inside of
+   * its quotes, or the body of its `"$(cat <<'EOF' … )"`. Absent for anything
+   * odder (`$'…'`, a variable, several `-m`): plain text.
    */
   spans?: MessageSpan[];
   /** Set for a `git` step: its subcommand and first positional argument. */
   git?: { sub: string; arg?: string };
   /**
-   * Set for a plain `git add` read with confidence, and not after a `cd`
-   * (the paths would be relative to another folder).
+   * Set for a plain `git add` read with confidence. Its paths are relative to
+   * {@link CommandDisplay.folder}, or with none to where the command starts;
+   * after any other `cd` it is left off.
    */
   add?: AddTarget;
   /**
@@ -92,6 +96,14 @@ export interface CommandStep {
    * then show the paths or the message in the step's place, flags as labels.
    */
   flags?: string[];
+  /**
+   * A leading `cd` whose folder is {@link CommandDisplay.folder}, or a leading
+   * `set -e`, `-u` or `-o pipefail`: a card that names the folder may leave
+   * its line out.
+   */
+  lead?: true;
+  /** Something else may run inside this git step: a pipe, `&` or `$( )`. */
+  mixed?: true;
   /**
    * A plain read of git state (log, status, diff…): a card may leave its line
    * out when something else is shown ({@link layoutSteps}).
@@ -103,6 +115,11 @@ export interface CommandDisplay {
   /** False: not read with confidence; one verbatim step holds everything. */
   ok: boolean;
   steps: CommandStep[];
+  /**
+   * Where the command moves before its first step: the literal path of a
+   * leading `cd`, as written; a leading `~` is the home folder.
+   */
+  folder?: string;
 }
 
 class Unreadable extends Error {}
@@ -117,6 +134,8 @@ interface Heredoc {
   marker: string;
   /** `<<-`: leading tabs of a body line (and the marker's) do not count. */
   strip: boolean;
+  /** A quoted marker: the shell expands nothing in the body. */
+  quoted: boolean;
   bodyStart: number;
   /** Where the end marker's line starts. */
   bodyEnd: number;
@@ -173,7 +192,7 @@ function skipBrace(t: string, i: number): number {
 function readOpener(
   t: string,
   i: number,
-): { marker: string; strip: boolean; next: number } | null {
+): (Pick<Heredoc, "marker" | "strip" | "quoted"> & { next: number }) | null {
   if (t[i + 2] === "<") return null;
   let k = i + 2;
   const strip = t[k] === "-";
@@ -198,7 +217,8 @@ function readOpener(
     }
   }
   if (k === first || marker === "") fail();
-  return { marker, strip, next: k };
+  const quoted = /['"\\]/.test(t.slice(first, k));
+  return { marker, strip, quoted, next: k };
 }
 
 /**
@@ -250,6 +270,7 @@ function skipParen(t: string, i: number): number {
         pending.push({
           marker: opener.marker,
           strip: opener.strip,
+          quoted: opener.quoted,
           bodyStart: 0,
           bodyEnd: 0,
           markerEnd: 0,
@@ -331,6 +352,7 @@ function cut(t: string): Cut[] {
         const h: Heredoc = {
           marker: opener.marker,
           strip: opener.strip,
+          quoted: opener.quoted,
           bodyStart: 0,
           bodyEnd: 0,
           markerEnd: 0,
@@ -417,7 +439,6 @@ function words(t: string, from: number, to: number): Word[] {
   }
 }
 
-const PLAIN = /^[A-Za-z0-9._/@-]+$/;
 const PUSH_VALUE_FLAGS = new Set([
   "-o",
   "--push-option",
@@ -455,7 +476,6 @@ function gitLabels(args: Word[]): {
   const values = rest.map((w) => w.value);
   const risk: string[] = [];
   if (sub === "push") {
-    const positional: string[] = [];
     let force = false;
     let tags = false;
     let del = false;
@@ -469,14 +489,11 @@ function gitLabels(args: Word[]): {
         if (v === "--delete" || (!v.startsWith("--") && cluster(v, "d")))
           del = true;
       } else {
-        positional.push(v);
         if (v.startsWith("+")) force = true;
         if (v.startsWith(":") && v.length > 1) del = true;
       }
     }
-    const plain =
-      positional.length === 2 && !del && positional.every((p) => PLAIN.test(p));
-    risk.push(plain ? `push ${positional[0]} ${positional[1]}` : "push");
+    risk.push("push");
     if (force) risk.push("force push");
     if (tags) risk.push("tag");
     if (del) risk.push("branch delete");
@@ -551,11 +568,14 @@ const INLINE = /`[^`\n]+`|\*\*[^*\n]+\*\*/g;
  * Cuts `t.slice(from, to)` into coloured ranges that join back into it. Line
  * breaks stay in `text` ranges; nothing is unescaped (`\n` and `\"` are just
  * characters here).
+ *
+ * @param strip Leaves out each line's leading tabs, as `<<-` does.
  */
 export function messageSpans(
   t: string,
   from: number,
   to: number,
+  strip = false,
 ): MessageSpan[] {
   const out: MessageSpan[] = [];
   const push = (start: number, end: number, kind: SpanKind) => {
@@ -583,6 +603,7 @@ export function messageSpans(
   let ls = from;
   let first = true;
   while (ls < to) {
+    while (strip && ls < to && t[ls] === "\t") ls++;
     const nl = t.indexOf("\n", ls);
     const le = nl < 0 || nl >= to ? to : nl;
     const line = t.slice(ls, le);
@@ -609,15 +630,49 @@ export function messageSpans(
   return out;
 }
 
+/** Where a commit's message stands in the text. */
+interface Region {
+  start: number;
+  end: number;
+  /** Its lines lose their leading tabs (`<<-`). */
+  strip?: boolean;
+}
+
+/** Whether the shell hands a heredoc's body on as it is written. */
+const literalBody = (t: string, h: Heredoc): boolean =>
+  h.quoted || !/[$`\\]/.test(t.slice(h.bodyStart, h.bodyEnd));
+
 /**
- * The inside of the quotes of a step's one `-m "…"` / `-m '…'`, as offsets;
- * undefined for several `-m`, an unquoted or mixed word, `$'…'`, or a double
- * quoted text that expands something (`$VAR`, `$( )`, backticks).
+ * The body of a word that is only `"$(cat <<'EOF' … EOF)"`, without the line
+ * breaks at its end, which `$( )` drops; undefined when anything else runs
+ * in it or the shell would change the body.
  */
-function inlineMessage(
-  t: string,
-  rest: Word[],
-): { start: number; end: number } | undefined {
+function catMessage(t: string, word: Word): Region | undefined {
+  const head = /^"\$\([ \t\n]*cat[ \t]+(?=<<)/.exec(
+    t.slice(word.start, word.end),
+  );
+  if (!head) return undefined;
+  const at = word.start + head[0].length;
+  const opener = readOpener(t, at);
+  const line = opener && /^[ \t]*\n/.exec(t.slice(opener.next, word.end));
+  if (!opener || !line) return undefined;
+  const { next, ...marked } = opener;
+  const h: Heredoc = { ...marked, bodyStart: 0, bodyEnd: 0, markerEnd: 0 };
+  readBodies(t, next + line[0].length, [h]);
+  if (!/^\s*\)"$/.test(t.slice(h.markerEnd, word.end))) return undefined;
+  if (!literalBody(t, h)) return undefined;
+  let end = h.bodyEnd;
+  while (end > h.bodyStart && t[end - 1] === "\n") end--;
+  return { start: h.bodyStart, end, strip: h.strip };
+}
+
+/**
+ * What a step's one `-m` holds, as offsets: the inside of its quotes, or the
+ * body of {@link catMessage}. Undefined for several `-m`, an unquoted or mixed
+ * word, `$'…'`, or a double quoted text that expands something else (`$VAR`,
+ * `$( )`, backticks).
+ */
+function inlineMessage(t: string, rest: Word[]): Region | undefined {
   let found: Word | undefined;
   for (let j = 0; j < rest.length; j++) {
     const v = rest[j].value;
@@ -635,6 +690,8 @@ function inlineMessage(
       if (skipSingle(t, found.start) !== found.end) return undefined;
     } else if (q === '"') {
       if (skipDouble(t, found.start) !== found.end) return undefined;
+      const body = catMessage(t, found);
+      if (body) return body;
       const inner = t.slice(found.start + 1, found.end - 1);
       if (/(^|[^\\])(\\\\)*[$`]/.test(inner)) return undefined;
     } else return undefined;
@@ -949,48 +1006,136 @@ function isPlainRead(all: Word[], bare: boolean): boolean {
   return true;
 }
 
-function describe(
-  t: string,
-  c: Cut,
-): {
-  risk: string[];
-  message?: CommandMessage;
-  spans?: MessageSpan[];
-  git?: { sub: string; arg?: string };
-  add?: AddTarget;
-  flags?: string[];
-  readOnly?: true;
-} {
+/** The flags of {@link shipLabel}'s tools that take the next word. */
+const SHIP_VALUE_FLAGS =
+  /^(-c|-C|-F|--(config|cwd|dir|filter|prefix|scope|token|workspace))$/;
+
+/**
+ * What puts a build live or a package out, by its words without flags. A
+ * script is one named `deploy` or `publish`, with or without a `:suffix`.
+ */
+const SHIPS: [RegExp, "deploy" | "publish"][] = [
+  [/^(bun|npm|pnpm|yarn) (run|run-script) deploy(:\S+)?( |$)/, "deploy"],
+  [/^(bun|yarn) deploy(:\S+)?( |$)/, "deploy"],
+  // Without a suffix pnpm's own `deploy`, which copies a package to a folder.
+  [/^pnpm deploy:\S/, "deploy"],
+  [/^mise ((run|r) )?deploy(:\S+)?( |$)/, "deploy"],
+  [/^wrangler ((pages|versions) )?(deploy|publish)( |$)/, "deploy"],
+  // Alone or with a folder, `vercel` deploys.
+  [/^(vercel|vc)( deploy( |$)| [./]|$)/, "deploy"],
+  [/^(netlify|fly|flyctl|firebase) deploy( |$)/, "deploy"],
+  [/^(bun|npm|pnpm|yarn) (run|run-script) publish(:\S+)?( |$)/, "publish"],
+  [/^(bun|npm|pnpm|yarn) publish(:\S+)?( |$)/, "publish"],
+  [/^mise ((run|r) )?publish(:\S+)?( |$)/, "publish"],
+  [/^(docker push|cargo publish|yarn npm publish)( |$)/, "publish"],
+];
+
+/** "deploy" or "publish" for a step that does it, by its words; else none. */
+function shipLabel(values: string[]): string[] {
+  if (values.some((v) => /^(--dry-run|--help|-h|--version)$/.test(v)))
+    return [];
+  const plain = values.filter(
+    (v, i) => !isFlag(v) && !(i > 0 && SHIP_VALUE_FLAGS.test(values[i - 1])),
+  );
+  if (plain[0] === "npx" || plain[0] === "bunx") plain.shift();
+  const [tool = "", ...rest] = plain;
+  // `wrangler@4` is wrangler.
+  const said = [tool.replace(/(?<=.)@.*$/, ""), ...rest].join(" ");
+  const found = SHIPS.find(([pattern]) => pattern.test(said));
+  return found ? [found[1]] : [];
+}
+
+/** The literal path of a plain `cd <path>`, or null for any other form. */
+function cdPath(t: string, all: Word[], bare: boolean): string | null {
+  if (!bare || all.length !== 2 || all[0].value !== "cd") return null;
+  const { start, end, value } = all[1];
+  // Also what zsh reads as a pattern, a command (`=x`) or an old folder (`-1`).
+  if (!value || /[$`*?[\]{}()<>#^!\n]/.test(value) || /^[-+=]/.test(value))
+    return null;
+  // Only a bare `~` is the home folder: quoted it is a name, `~x` a person's.
+  if (value.startsWith("~") && !/^~(\/|$)/.test(t.slice(start, end)))
+    return null;
+  return value;
+}
+
+/** `set -e`, `-u`, `-o pipefail` and the like, together or apart. */
+function isStrictMode(all: Word[], bare: boolean): boolean {
+  if (!bare || all.length < 2 || all[0].value !== "set") return false;
+  for (let j = 1; j < all.length; j++) {
+    const v = all[j].value;
+    if (/^-[eu]*o$/.test(v)) {
+      if (!/^(errexit|nounset|pipefail)$/.test(all[++j]?.value ?? ""))
+        return false;
+    } else if (!/^-[eu]+$/.test(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * What a git step runs once its message and a shortening of its output
+ * (`2>&1 | tail -5`) are set aside holds a pipe, `&`, a `$( )` or a backtick.
+ */
+function isMixed(text: string): boolean {
+  const rest = text.replace(
+    /(\s2>&1)?\s*\|\s*(tail|head|cat)(\s+(-n\s*|-)?\d+)?\s*$/,
+    "",
+  );
+  return /[|`]|\$\(|(^|[^<>&])&(?![&>])/.test(rest);
+}
+
+type Described = Pick<
+  CommandStep,
+  "risk" | "message" | "spans" | "git" | "add" | "flags" | "readOnly" | "mixed"
+> & {
+  /** The path of a plain `cd`. */
+  cd?: string;
+  /** A `set` that only makes the command stop on a failure. */
+  strict?: true;
+};
+
+function describe(t: string, c: Cut): Described {
   const all = words(t, c.start, c.end);
   let at = 0;
   while (at < all.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(all[at].value))
     at++;
   const command = all[at]?.value;
   const args = all.slice(at + 1);
+  // Words end at a redirect, a pipe or a comment: text after the last word is
+  // something the words did not account for, so nothing replaces the step.
+  const last = all[all.length - 1];
+  const bare = !!last && t.slice(last.end, c.end).trim() === "";
   if (command === "git") {
     const { risk, sub, rest } = gitLabels(args);
     const git = {
       sub,
       arg: rest.find((w) => !isFlag(w.value))?.value,
     };
-    // Words end at a redirect, a pipe or a comment: text after the last word
-    // is something the words did not account for, so no block replaces it.
-    const last = all[all.length - 1];
-    const bare = t.slice(last.end, c.end).trim() === "";
-    if (isPlainRead(all, bare)) return { risk, git, readOnly: true };
+    const text = t.slice(c.start, c.end);
+    const base = {
+      risk,
+      git,
+      ...(isMixed(text) ? { mixed: true as const } : {}),
+    };
+    if (isPlainRead(all, bare)) return { ...base, readOnly: true };
     if (sub === "add") {
       const add = addTargetOf(all);
-      const flags = bare && add ? extraFlags(t.slice(c.start, c.end)) : null;
+      const flags = bare && add ? extraFlags(text) : null;
       return flags && add
-        ? { risk, git, add, flags }
-        : { risk, git, ...(add && bare ? { add } : {}) };
+        ? { ...base, add, flags }
+        : { ...base, ...(add && bare ? { add } : {}) };
     }
-    if (sub !== "commit") return { risk, git };
+    if (sub !== "commit") return base;
     const message = messageOf(t, rest, c.heredocs);
-    const region =
-      message ?? (c.heredocs.length ? undefined : inlineMessage(t, rest));
+    const [heredoc] = c.heredocs;
+    const region: Region | undefined = message
+      ? literalBody(t, heredoc)
+        ? { start: message.start, end: message.end, strip: heredoc.strip }
+        : undefined
+      : heredoc
+        ? undefined
+        : inlineMessage(t, rest);
     const spans = region
-      ? messageSpans(t, region.start, region.end)
+      ? messageSpans(t, region.start, region.end, region.strip)
       : undefined;
     // Only the commit's own words, its opener and its end marker may sit
     // around the message: nothing else is replaced by the block.
@@ -999,18 +1144,24 @@ function describe(
       const opener = t.slice(last.end, message.start);
       whole =
         /^\s*<<-?\s*(['"]?)[^\s'"]+\1[ \t]*\n$/.test(opener) &&
-        t.slice(message.end, c.end).replace(/^\t+/, "") ===
-          c.heredocs[0].marker;
+        t.slice(message.end, c.end).replace(/^\t+/, "") === heredoc.marker;
     } else if (region) whole = bare;
-    const flags = whole ? extraFlags(t.slice(c.start, c.end)) : null;
+    const flags = whole ? extraFlags(text) : null;
+    // The message is text, whatever it holds: only what is around it runs.
+    const around = region
+      ? `${t.slice(c.start, region.start)}${t.slice(region.end, c.end)}`
+      : text;
     return {
       risk,
       git,
       message,
       spans,
-      ...(flags ? { flags } : {}),
+      ...(flags ? { flags } : isMixed(around) ? { mixed: true } : {}),
     };
   }
+  const cd = cdPath(t, all, bare);
+  if (cd !== null) return { risk: [], cd };
+  if (isStrictMode(all, bare)) return { risk: [], strict: true };
   if (command === "gh") {
     const sub = args.find((w) => !isFlag(w.value))?.value;
     return { risk: sub === "release" ? ["release"] : [] };
@@ -1018,10 +1169,21 @@ function describe(
   if (command === "mise") {
     const rest = args.filter((w) => !isFlag(w.value)).map((w) => w.value);
     const task = rest[0] === "run" || rest[0] === "r" ? rest[1] : rest[0];
-    return { risk: task?.startsWith("release") ? ["release"] : [] };
+    if (task?.startsWith("release")) return { risk: ["release"] };
   }
-  return { risk: [] };
+  return { risk: shipLabel(all.slice(at).map((w) => w.value)) };
 }
+
+/** A `cd`, also one inside a `{ }`, an `if` or a loop. */
+const MOVES =
+  /^\s*((\{|!|if|then|elif|else|while|until|do|time|command|builtin|eval|[A-Za-z_]\w*=\S*)\s+)*(cd|pushd|popd)(\s|$)/;
+
+/** A step that is a part of a `{ }`, an `if`, a loop or a `case`. */
+const COMPOUND =
+  /^([{}]|(if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?![\w./=-]))/;
+
+/** A separator that only puts one step after the other. */
+const isPlainSep = (sep: string): boolean => /^\s*(;|&&)?\s*$/.test(sep);
 
 function verbatim(text: string): CommandDisplay {
   return {
@@ -1039,72 +1201,100 @@ export function displayCommand(text: string): CommandDisplay {
   try {
     const cuts = cut(text);
     if (!cuts.length) return verbatim(text);
-    // After a `cd`, a path no longer names a file of the session's folder.
+    // Past the one `cd` the card can name, a path no longer names a file of
+    // a folder known here.
+    let folder: string | undefined;
+    let leading = true;
     let moved = false;
     const steps: CommandStep[] = cuts.map((c) => {
-      const { risk, message, spans, git, add, flags, readOnly } = describe(
+      const { cd, strict, spans, add, flags, message, ...rest } = describe(
         text,
         c,
       );
+      const own = text.slice(c.start, c.end);
+      const lead =
+        leading &&
+        isPlainSep(c.sep) &&
+        (strict || (cd !== undefined && folder === undefined));
+      if (!lead) leading = false;
+      else if (cd !== undefined) folder = cd;
       const here = !moved;
-      if (/^\s*(cd|pushd|popd)(\s|$)/.test(text.slice(c.start, c.end)))
-        moved = true;
-      // Ranges that do not join back into their region are dropped.
-      const region = message ?? spans?.[0] ?? null;
+      if (!lead && MOVES.test(own)) moved = true;
+      // Ranges that are not the message are dropped.
       const ok =
-        spans?.length &&
-        region &&
-        spans[0].start === region.start &&
-        spans.every((x, i) => i === 0 || x.start === spans[i - 1].end) &&
-        spans.every((x) => x.end > x.start && x.end <= text.length) &&
-        (!message || spans[spans.length - 1].end === message.end) &&
-        spans.map((x) => text.slice(x.start, x.end)).join("") ===
-          text.slice(spans[0].start, spans[spans.length - 1].end);
+        !!spans?.length &&
+        spans.every(
+          (x, i) =>
+            x.end > x.start &&
+            x.end <= text.length &&
+            (i === 0 || /^\t*$/.test(text.slice(spans[i - 1].end, x.start))),
+        ) &&
+        (!message || spans[spans.length - 1].end === message.end);
       return {
         start: c.start,
         end: c.end,
-        text: text.slice(c.start, c.end),
+        text: own,
         sep: c.sep,
-        risk,
+        ...rest,
         ...(message ? { message } : {}),
-        ...(ok && spans ? { spans } : {}),
-        ...(git ? { git } : {}),
+        ...(ok ? { spans } : {}),
         ...(add && here ? { add } : {}),
         // Set only with the thing a block replaces the step by: the paths
         // of an add, the message of a commit.
-        ...(flags && ((add && here) || (ok && spans)) ? { flags } : {}),
-        ...(readOnly ? { readOnly } : {}),
+        ...(flags && ((add && here) || ok) ? { flags } : {}),
+        ...(lead ? { lead: true } : {}),
       };
     });
     // The pieces must be the input, or nothing is shown from them.
     if (steps.map((s) => s.text + s.sep).join("") !== text)
       return verbatim(text);
-    return { ok: true, steps };
+    // Inside an `if` or a loop a step may not run, or run many times: every
+    // one stays a line, where it stands.
+    if (steps.some((s) => COMPOUND.test(s.text)))
+      return {
+        ok: true,
+        steps: steps.map(({ start, end, text, sep, risk, git, mixed }) => ({
+          start,
+          end,
+          text,
+          sep,
+          risk,
+          ...(git ? { git } : {}),
+          ...(mixed ? { mixed } : {}),
+        })),
+      };
+    return {
+      ok: true,
+      steps,
+      ...(folder !== undefined ? { folder } : {}),
+    };
   } catch {
     return verbatim(text);
   }
 }
 
-// FE-235: the permission card's title for a git command.
+// FE-235, FE-298: the permission card's title for a git command.
 //
-// Rules (display only; the block under the title shows every step):
+// Rules (display only; the blocks under the title show the steps):
 // - null unless at least one step is `git`; an unparseable command has no git
-//   step, so it is null too, and so is a command with a `|`, `$(` or backtick
-//   inside a git step (something else may run there: keep the plain header).
+//   step, so it is null too, and so is a command with a `|`, `&`, `$(` or
+//   backtick inside a git step (something else may run there: keep the plain
+//   header). A commit's message and a closing `| tail -5` do not count.
 // - Each writing git step gives a verb: add, commit, push, ... Verbs are
-//   joined in order, deduplicated, first one capitalised: "Add, commit and
-//   push". A subcommand with no verb of its own is its name.
+//   deduplicated and joined, first one capitalised: "Commit and push". An add
+//   is left out when a commit follows it. A subcommand with no verb of its own
+//   is its name.
+// - What matters comes first, in command order: a commit and every risky verb.
+//   A push says "push", a force push (`-f`,
+//   `--force-with-lease`, `+ref`) "force push", `reset --hard` "hard reset",
+//   and a non-git step with a risk label (release, deploy, publish) its label.
 // - Read-only steps (log, status, diff, show, a bare `branch`/`tag`/`remote`,
 //   `stash list`) add no verb when a writing step exists. Only read-only git
 //   steps: one step reads "Git <sub>" ("Git status"), several "Read git state".
-// - Risk is never hidden. A push says "push", a force push (`-f`,
-//   `--force-with-lease`, `+ref`) "force push", `reset --hard` "hard reset",
-//   and a non-git step that carries a risk label ("release") adds its verb.
-//   More than 3 verbs show 3 then "and N more", but every risky verb stays
-//   in the 3 (all of them when there are more than 3).
-// - Other non-git steps (`cd x`, `bun run build`) add no verb, but the title
-//   ends with ", plus N other step(s)" so the header never hides a step. A
-//   non-git step that carries a risk label is a verb, not counted there.
+// - More than 3 verbs show 3 then "and N more", but all that matter stay.
+// - Other steps (`bun run build`) add no verb, but the title ends with ", plus
+//   N other step(s)" so the header never hides one. The leading `cd` and `set`
+//   the card restates ({@link CommandStep.lead}) are not counted.
 
 const READ_ONLY = new Set([
   "log",
@@ -1216,7 +1406,8 @@ function join(words: string[]): string {
 export function gitTitle(steps: CommandStep[]): string | null {
   const gitSteps = steps.filter((s) => s.git);
   if (!gitSteps.length) return null;
-  if (gitSteps.some((s) => /[|`]|\$\(/.test(s.text))) return null;
+  if (gitSteps.some((s) => s.mixed)) return null;
+  const lastCommit = steps.map((s) => s.git?.sub).lastIndexOf("commit");
   const verbs: Verb[] = [];
   let others = 0;
   let commits = 0;
@@ -1225,24 +1416,24 @@ export function gitTitle(steps: CommandStep[]): string | null {
     if (seen) seen.risky ||= v.risky;
     else verbs.push({ ...v });
   };
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
+    if (step.lead) continue;
     if (!step.git) {
-      if (step.risk.includes("release")) add({ text: "release", risky: true });
+      const [label] = step.risk;
+      if (label) add({ text: label, risky: true });
       else others++;
       continue;
     }
+    if (step.git.sub === "add" && index < lastCommit) continue;
     for (const v of gitVerbs(step, step.git.sub, step.git.arg) ?? []) {
       if (v.text === "commit") commits++;
       add(v);
     }
   }
-  // Several commits read as "2 commits": each one's `git add` is part of it.
-  if (commits > 1) {
-    const at = verbs.findIndex((v) => v.text === "commit");
-    verbs[at].text = `${commits} commits`;
-    const adds = verbs.findIndex((v) => v.text === "add");
-    if (adds >= 0) verbs.splice(adds, 1);
-  }
+  const matters = (v: Verb) => v.risky || v.text === "commit";
+  verbs.sort((a, b) => Number(matters(b)) - Number(matters(a)));
+  const commit = verbs.find((v) => v.text === "commit");
+  if (commit && commits > 1) commit.text = `${commits} commits`;
   const plus = others
     ? `, plus ${others} other ${others === 1 ? "step" : "steps"}`
     : "";
@@ -1251,9 +1442,7 @@ export function gitTitle(steps: CommandStep[]): string | null {
     return `Read git state${plus}`;
   }
   if (verbs.length <= 3) return join(verbs.map((v) => v.text)) + plus;
-  const risky = verbs.filter((v) => v.risky).length;
-  let room = Math.max(0, 3 - risky);
-  const shown = verbs.filter((v) => v.risky || room-- > 0);
+  const shown = verbs.slice(0, Math.max(3, verbs.filter(matters).length));
   const more = verbs.length - shown.length;
   const words = shown.map((v) => v.text);
   if (!more) return join(words) + plus;
@@ -1262,41 +1451,77 @@ export function gitTitle(steps: CommandStep[]): string | null {
 }
 
 /**
- * One piece of a card's body, by step index (FE-235).
+ * A command's folder as a card says it: relative to `root`, or from `~`.
+ * `full` is its whole path, null when only the shell knows it: a relative
+ * path starts wherever the command does.
+ */
+export function shownFolder(
+  path: string,
+  root: string | null,
+  home: string,
+): { text: string; full: string | null } {
+  const trim = (p: string) => p.replace(/(?<=.)\/+$/, "");
+  const own = trim(home);
+  const full = trim(own ? path.replace(/^~(?=\/|$)/, own) : path);
+  if (!/^[~/]/.test(full)) return { text: full, full: null };
+  const inside = root === null ? "" : `${trim(root)}/`;
+  if (inside && full.startsWith(inside))
+    return { text: full.slice(inside.length), full };
+  if (own && (full === own || full.startsWith(`${own}/`)))
+    return { text: `~${full.slice(own.length)}`, full };
+  return { text: full, full };
+}
+
+/**
+ * One piece of a card's body, by step index (FE-235, FE-298).
  *
- * - `line`: the step's own text, with its risk labels.
+ * - `lines`: steps shown as their own text, with their labels. `place` says
+ *   where they stand: `first`, before every other block, or `then`, after one;
+ *   null when they are all there is.
  * - `files`, `message`: an add or a commit as its own block, no pairing.
  * - `section`: the adds that lead to a commit, then the commit; `n` of `of`
  *   (number the sections when `of` is above 1). A commit with no add
  *   before it has `adds: []`.
  */
 export type LayoutItem =
-  | { kind: "line"; step: number }
+  | { kind: "lines"; steps: number[]; place: "first" | "then" | null }
   | { kind: "files"; step: number }
   | { kind: "message"; step: number }
   | { kind: "section"; adds: number[]; commit: number; n: number; of: number };
 
+/** Whether a step runs only if the one before it fails: it follows a `||`. */
+export const runsOnFailure = (steps: CommandStep[], index: number): boolean =>
+  index > 0 && !isPlainSep(steps[index - 1].sep);
+
 /**
  * How a card lays its steps out, in command order. Pure.
  *
+ * - With `titled`, the {@link CommandStep.lead} steps are left out: the card
+ *   names the folder itself.
  * - Read-only steps ({@link CommandStep.readOnly}) are left out when any
- *   other step exists; a chain of only reads keeps them all, so the body is
- *   never empty.
+ *   other step is shown and no `||` stands beside them; a chain of only reads
+ *   keeps them all, so the body is never empty.
  * - An add that is shown as a Files block (`add` and `flags`) and the commit
  *   that follows it (`spans` and `flags`) are one section. Consecutive adds
  *   before one commit are stacked in that section, each its own Files block.
  *   A commit with no add before it is a section of its message alone.
  * - Pairing needs the steps from the first add to its commit to be adds or
- *   hidden reads joined by plain `&&`. Any other order (an add with no
- *   commit after it, a changing step or an odd separator between) gives no
- *   sections at all: every add and commit is its own block, in order.
- * - Every other step stays a line, in place.
+ *   hidden reads that simply follow each other. Any other order (an add with
+ *   no commit after it, a changing step or a `||` between) gives no sections
+ *   at all: every add and commit is its own block, in order.
+ * - Every other step stays a line, in place; those side by side are one block.
  */
-export function layoutSteps(steps: CommandStep[]): LayoutItem[] {
-  const hide = steps.some((s) => !s.readOnly);
+export function layoutSteps(
+  steps: CommandStep[],
+  titled: boolean,
+): LayoutItem[] {
+  const hide = steps.some((s) => !s.readOnly && !s.lead);
+  const plain = (i: number) =>
+    isPlainSep(steps[i].sep) && !runsOnFailure(steps, i);
   const shown: number[] = [];
   steps.forEach((s, i) => {
-    if (!(hide && s.readOnly)) shown.push(i);
+    if (s.lead && titled) return;
+    if (!(hide && s.readOnly && plain(i))) shown.push(i);
   });
   const addable = (i: number) => !!(steps[i].add && steps[i].flags);
   const commitable = (i: number) => !!(steps[i].spans && steps[i].flags);
@@ -1305,32 +1530,39 @@ export function layoutSteps(steps: CommandStep[]): LayoutItem[] {
   let pending: number[] = [];
   let paired = true;
   let commits = 0;
+  const line = (list: LayoutItem[], step: number) => {
+    const last = list[list.length - 1];
+    if (last?.kind === "lines") last.steps.push(step);
+    else list.push({ kind: "lines", steps: [step], place: "then" });
+  };
   for (const i of shown) {
     if (addable(i)) pending.push(i);
     else if (commitable(i)) {
-      for (let j = pending[0] ?? i; j < i; j++)
-        if (steps[j].sep.trim() !== "&&") paired = false;
-      items.push({ kind: "section", adds: pending, commit: i, n: 0, of: 0 });
+      for (let j = pending[0] ?? i; j < i; j++) if (!plain(j)) paired = false;
+      items.push({
+        kind: "section",
+        adds: pending,
+        commit: i,
+        n: ++commits,
+        of: 0,
+      });
       pending = [];
-      commits++;
     } else {
       if (pending.length) paired = false;
-      items.push({ kind: "line", step: i });
+      line(items, i);
     }
   }
   if (pending.length) paired = false;
+  let out = items;
   if (!paired) {
-    return shown.map((i): LayoutItem => {
-      if (addable(i)) return { kind: "files", step: i };
-      if (commitable(i)) return { kind: "message", step: i };
-      return { kind: "line", step: i };
-    });
+    out = [];
+    for (const i of shown) {
+      if (addable(i)) out.push({ kind: "files", step: i });
+      else if (commitable(i)) out.push({ kind: "message", step: i });
+      else line(out, i);
+    }
   }
-  let n = 0;
-  for (const item of items) {
-    if (item.kind !== "section") continue;
-    item.n = ++n;
-    item.of = commits;
-  }
-  return items;
+  for (const item of out) if (item.kind === "section") item.of = commits;
+  if (out[0]?.kind === "lines") out[0].place = out.length > 1 ? "first" : null;
+  return out;
 }

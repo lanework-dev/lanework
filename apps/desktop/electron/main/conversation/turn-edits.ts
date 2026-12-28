@@ -67,7 +67,7 @@ export function linesOf(text: string): string[] {
 }
 
 /** Past this many differences two texts are shown as one replaced block. */
-const DIFFERENCES_MAX = 1_000;
+export const DIFFERENCES_MAX = 1_000;
 
 /** `a` to `b` as patch lines, the shortest way (Myers), bounded. */
 export function diffLines(
@@ -163,7 +163,7 @@ function removedFirst(lines: string[]): string[] {
 }
 
 /** A whole file's text to another as one patch. */
-function wholeHunks(old: string, next: string): Hunk[] {
+export function wholeHunks(old: string, next: string): Hunk[] {
   const lines = diffLines(linesOf(old), linesOf(next));
   return lines.some((line) => line[0] !== " ") ? [{ at: 1, lines }] : [];
 }
@@ -444,7 +444,12 @@ class Loose {
 }
 
 /** `text` with `old` put as `next`, taken as they are (no `$1`). */
-function swap(text: string, old: string, next: string, all: boolean): string {
+export function swap(
+  text: string,
+  old: string,
+  next: string,
+  all: boolean,
+): string {
   if (all) return text.split(old).join(next);
   const at = text.indexOf(old);
   return at < 0 ? text : text.slice(0, at) + next + text.slice(at + old.length);
@@ -695,22 +700,32 @@ export interface NetPatch {
   partial: boolean;
   /** Longer than the page is sent: `patch` is its start. */
   cut: boolean;
+  /** Added and removed lines past where `patch` was cut. */
+  left: number;
 }
+
+const changedIn = (lines: readonly string[]): number =>
+  lines.filter((line) => line[0] !== " ").length;
 
 export function netPatch(file: NetFile, name: string): NetPatch {
   const { state } = file;
   const lines: string[] = [];
   let chars = 0;
   let cut = false;
+  let left = 0;
   for (const part of state.parts)
     for (const hunk of part.hunks()) {
-      if (cut) break;
+      if (cut) {
+        left += changedIn(hunk.lines);
+        continue;
+      }
       const kept: NetHunk = { ...hunk, oldCount: 0, newCount: 0, lines: [] };
       for (const line of hunk.lines) {
         if (lines.length + kept.lines.length >= PATCH_LINES_MAX) cut = true;
         chars += line.length + 1;
         if (cut || chars > PATCH_CHARS_MAX) {
           cut = true;
+          left += changedIn(hunk.lines.slice(kept.lines.length));
           break;
         }
         add(kept, [line]);
@@ -734,6 +749,7 @@ export function netPatch(file: NetFile, name: string): NetPatch {
     numbered: state.parts.length === 1 && state.parts[0]?.kind === "placed",
     partial: state.unknown,
     cut,
+    left,
   };
 }
 

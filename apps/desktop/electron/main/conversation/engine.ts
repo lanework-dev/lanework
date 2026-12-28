@@ -2305,6 +2305,17 @@ export function createEngines(input: EngineDeps) {
     },
 
     /**
+     * The whole input of a request still waiting, never cut; undefined when
+     * it is answered, or not Claude's.
+     */
+    permissionInput(project: string, conversation: string, id: string) {
+      const engine = engines.get(keyOf(project, conversation));
+      return engine instanceof Engine && engine.permissions.has(id)
+        ? engine.inputs.get(id)
+        : undefined;
+    },
+
+    /**
      * The conversation's Claude process runs without the project's settings:
      * Claude has no trust on record for its folder (FE-77/D3).
      */

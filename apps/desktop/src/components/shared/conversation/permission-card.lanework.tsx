@@ -1,8 +1,9 @@
 // FE-237: the body of a Lanework tool's permission prompt. Display only: the
 // summary comes from `laneworkPrompt`, long text is folded (never dropped),
-// and the raw input stays in the card's Input row.
+// and the raw input stays under the card's ⋯ menu.
 import { useEffect, useState } from "react";
 import { Badge } from "#/components/ui/badge";
+import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
 import type {
@@ -10,7 +11,7 @@ import type {
   PromptChecklist,
   PromptItem,
 } from "./lanework-prompt";
-import { Clamp, LaneworkBody, LaneworkLine } from "./lanework-row";
+import { Clamp, LaneworkBody } from "./lanework-row";
 import { CopyButton, Risk } from "./permission-card.command";
 
 function Item({ item }: { item: PromptItem }) {
@@ -29,6 +30,9 @@ function Item({ item }: { item: PromptItem }) {
           <span className="text-muted-foreground ms-1.5 font-mono text-[length:calc(11px*var(--lw-font-scale,1))]">
             {item.stream}
           </span>
+        )}
+        {item.note && (
+          <span className="text-muted-foreground block">{item.note}</span>
         )}
       </span>
       {item.recommended && (
@@ -90,32 +94,30 @@ function Checklist({ checklist }: { checklist: PromptChecklist }) {
   );
 }
 
-/** A message in a muted block, with its own small copy. */
-function MessageBlock({ to, text }: { to: string; text: string }) {
+/** A message, a fact or notes in a muted block, with its own small copy. */
+function MessageBlock({ text }: { text: string }) {
   return (
-    <div className="bg-foreground/[0.04] rounded-lg">
-      <div className="text-muted-foreground flex items-center gap-2 ps-2.5 pe-1 pt-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
-        <span className="min-w-0 truncate">To {to}</span>
-        <span className="ml-auto" />
-        <CopyButton text={text} label="Copy message" className="size-5" />
-      </div>
-      <div className="text-foreground/90 px-2.5 pt-0.5 pb-2 font-sans text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-relaxed">
+    <div className="bg-foreground/[0.04] flex items-start gap-1 rounded-lg py-1.5 ps-2.5 pe-1.5">
+      <div className="text-foreground/90 min-w-0 flex-1 font-sans text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-relaxed">
         <Clamp text={text} />
       </div>
+      <CopyButton text={text} label="Copy text" className="size-5" />
     </div>
   );
 }
 
 /** The control an act is for, in the page's own words: a ref says nothing. */
-function PageControl({
+export function PageControl({
   conversation,
   control,
 }: {
-  conversation: string;
+  conversation: string | null;
   control: string;
 }) {
+  const { maskText } = useBroadcast();
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {
+    if (!conversation) return;
     let disposed = false;
     void findDesktopSurface("browser")
       ?.refName(conversation, control)
@@ -127,33 +129,16 @@ function PageControl({
       disposed = true;
     };
   }, [conversation, control]);
-  return (
-    <p className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug font-medium [overflow-wrap:anywhere]">
-      {name ?? `Control ${control}`}
-    </p>
-  );
+  return name ? maskText(name) : `Control ${control}`;
 }
 
-export function LanePromptBody({
-  prompt,
-  conversation,
-}: {
-  prompt: LanePrompt;
-  conversation: string | null;
-}) {
-  const lead = prompt.lead.length > 0 || prompt.warning;
+export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
   return (
-    <div className="flex min-w-0 flex-col gap-3 ps-6">
-      {lead && (
-        <div className="flex min-w-0 items-center gap-2 text-[length:calc(13px*var(--lw-font-scale,1))]">
-          <div className="min-w-0 flex-1">
-            <LaneworkLine row={{ line: prompt.lead, fields: [] }} />
-          </div>
-          {prompt.warning && <Risk labels={[prompt.warning]} />}
-        </div>
-      )}
-      {prompt.control && conversation && (
-        <PageControl conversation={conversation} control={prompt.control} />
+    <>
+      {prompt.warning && (
+        <span className="flex">
+          <Risk labels={[prompt.warning]} />
+        </span>
       )}
       {prompt.headline && (
         <p className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug font-medium [overflow-wrap:anywhere]">
@@ -175,8 +160,8 @@ export function LanePromptBody({
         </div>
       )}
       {prompt.checklist && <Checklist checklist={prompt.checklist} />}
-      {prompt.message && <MessageBlock {...prompt.message} />}
+      {prompt.message && <MessageBlock text={prompt.message} />}
       <LaneworkBody row={prompt} clamp />
-    </div>
+    </>
   );
 }

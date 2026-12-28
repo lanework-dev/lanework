@@ -1,7 +1,7 @@
 // FE-235: the "Files" block of a Bash card's `git add` step: the paths it
 // names as the Changes list draws them (same tree, marks and +N −N), with
-// counts read by a read-only preview. Display only: the step's own text
-// stays above it, and a preview that does not arrive leaves the plain paths.
+// counts read by a read-only preview. Display only: a preview that does not
+// arrive leaves the plain paths.
 import {
   ArrowRight01Icon,
   Folder01Icon,
@@ -274,6 +274,11 @@ export function FilesBlock({
     <div className="px-2.5">
       <div className="text-muted-foreground flex items-center gap-2 pb-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
         Files
+        {preview && (
+          <span className="font-normal tabular-nums">
+            {(preview.files.length + preview.more).toLocaleString()}
+          </span>
+        )}
         {all && <span className="font-normal">All changes</span>}
         <FlagLabels flags={flags} />
         <span className="ml-auto" />
@@ -312,7 +317,10 @@ export function FilesBlock({
             {all
               ? preview
                 ? "Nothing to add."
-                : "Every change in the folder."
+                : // With `-A` or `-u` a subfolder still means the repository.
+                  flags.some((flag) => /\(-[Au]\)$/.test(flag))
+                  ? "Every change in the repository."
+                  : "Every change in the folder."
               : "Nothing to add."}
           </p>
         )}

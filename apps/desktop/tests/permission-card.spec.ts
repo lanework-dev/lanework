@@ -1,0 +1,582 @@
+// The Allow / Deny card in a chat (FE-289): what it says of a call, what sits
+// under its ⋯ menu, and that a double click never answers the next request.
+// A stand-in `claude` asks for the tool calls its message lists.
+import { execFileSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { MachineRecord } from "../electron/main/auth/store";
+import { writeFolders } from "../electron/main/projects/store";
+import type { DesktopApi } from "../shared/desktop";
+import type { Project } from "../shared/projects";
+import {
+  chooseProject,
+  launchEnv,
+  removeProfile,
+  type StubCard,
+  seedCredential,
+  startStubPlane,
+} from "./auth-fixtures";
+import { electron } from "./electron";
+
+const project: Project = {
+  id: "ws-alpha",
+  slug: "alpha",
+  name: "Alpha",
+  path: null,
+  baseBranch: null,
+};
+
+const card = (taskId: string, title: string): StubCard => ({
+  id: `item-${taskId}`,
+  revision: 1,
+  title,
+  body: "",
+  columnKey: "todo",
+  categoryKey: null,
+  taskId,
+  priority: null,
+  tags: [],
+  rank: taskId,
+  createdAt: null,
+  updatedAt: null,
+});
+
+type Call = [tool: string, input: Record<string, unknown>];
+
+/** Asks for every call of `ASK [...]` at once; each answer goes to `log`. */
+const standIn = (log: string, agentHome: string) => `#!${process.execPath}
+const fs = require("node:fs");
+const { join } = require("node:path");
+const { randomUUID } = require("node:crypto");
+const args = process.argv.slice(2);
+if (!args.includes("-p")) {
+  process.stdout.write("9.9.9 (Claude Code)\\n");
+  process.exit(0);
+}
+const valueOf = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+const id = valueOf("--session-id") || valueOf("--resume");
+const cwd = process.cwd();
+const dir = join(${JSON.stringify(agentHome)}, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+fs.mkdirSync(dir, { recursive: true });
+const out = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
+out({ type: "system", subtype: "init", session_id: id, cwd, permissionMode: "default", tools: [] });
+const waiting = new Map();
+const turn = async (message) => {
+  const content = message.message.content;
+  const text = typeof content === "string" ? content : content.map((part) => part.text || "").join("");
+  const line = (rest) => ({ uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: id, cwd, ...rest });
+  const keep = (row) => fs.appendFileSync(join(dir, id + ".jsonl"), JSON.stringify(row) + "\\n");
+  const user = line({ type: "user", message: { role: "user", content } });
+  keep(user);
+  out({ ...user, session_id: id, isReplay: true });
+  const calls = JSON.parse(/ASK (\\[.*\\])/s.exec(text)[1]);
+  await Promise.all(calls.map(([tool, input], index) => new Promise((resolve) => {
+    const request = "ask-" + index + "-" + randomUUID();
+    waiting.set(request, (answer) => {
+      fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ index, behavior: answer.behavior }) + "\\n");
+      resolve();
+    });
+    out({ type: "control_request", request_id: request, request: {
+      subtype: "can_use_tool", tool_name: tool, input,
+      // As Claude does for a file: allow, and accept the session's next edits.
+      ...(tool === "Write" && { permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] }),
+    } });
+  })));
+  const said = line({ type: "assistant", message: { id: "msg_" + randomUUID(), role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "done" }] } });
+  keep(said);
+  out({ ...said, session_id: id });
+  keep(line({ type: "system", subtype: "turn_duration" }));
+  out({ type: "result", subtype: "success", is_error: false, result: "done", session_id: id });
+};
+let queue = Promise.resolve();
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (let at; (at = buffer.indexOf("\\n")) >= 0; ) {
+    const row = buffer.slice(0, at);
+    buffer = buffer.slice(at + 1);
+    if (!row.trim()) continue;
+    const message = JSON.parse(row);
+    if (message.type === "control_request")
+      out({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
+    else if (message.type === "control_response")
+      waiting.get(message.response.request_id)?.(message.response.response);
+    else if (message.type === "user") queue = queue.then(() => turn(message));
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
+interface Setup {
+  page: Page;
+  /** The card in front, once the calls are asked for. */
+  front: Locator;
+  /** The project's folder. */
+  folder: string;
+  /** What was answered so far, in order. */
+  answers: () => Promise<{ index: number; behavior: string }[]>;
+}
+
+/** A chat whose agent waits on `calls`; the last one stands in front. */
+async function asking(
+  asked: Call[] | ((folder: string) => Promise<Call[]>),
+  run: (setup: Setup) => Promise<void>,
+  /** The project's files, by name. */
+  files: Record<string, string> = {},
+) {
+  const plane = await startStubPlane({ projects: [project] });
+  plane.setBoard(project.id as string, {
+    columns: [
+      { key: "todo", name: "To-Do", role: "start" },
+      { key: "done", name: "Shipped", role: "done" },
+    ],
+    cards: [
+      card("FE-288", "Draw a picked element as a tile"),
+      card("FE-290", "Second card"),
+    ],
+  });
+  const profile = await realpath(
+    await mkdtemp(join(tmpdir(), "lanework-permission-card-")),
+  );
+  const home = join(profile, "home");
+  const agentHome = join(profile, "agent-home");
+  const folder = join(profile, "alpha");
+  const log = join(profile, "answers.jsonl");
+  for (const path of [home, folder]) await mkdir(path);
+  for (const [name, text] of Object.entries(files))
+    await writeFile(join(folder, name), text);
+  const calls = typeof asked === "function" ? await asked(folder) : asked;
+  await mkdir(join(agentHome, ".claude", "projects"), { recursive: true });
+  await seedCredential(home, plane.origin);
+  const previous = process.env.LANEWORK_HOME;
+  process.env.LANEWORK_HOME = home;
+  await writeFolders(
+    {
+      machineId: "test-machine",
+      userId: "test-user",
+      apiUrl: plane.origin,
+      name: "test-machine",
+      secret: "lw_mch_test-secret",
+      owner: null,
+    } satisfies MachineRecord,
+    project.slug,
+    [folder],
+  );
+  if (previous === undefined) delete process.env.LANEWORK_HOME;
+  else process.env.LANEWORK_HOME = previous;
+  const claude = join(profile, "claude-stand-in.cjs");
+  await writeFile(claude, standIn(log, agentHome), { mode: 0o755 });
+
+  const app = await electron.launch({
+    args: [join(import.meta.dirname, "..")],
+    env: {
+      ...launchEnv({ profile, home, apiUrl: plane.origin }),
+      LANEWORK_TEST_AGENT_HOME: agentHome,
+      LANEWORK_CLAUDE_BIN: claude,
+      LANEWORK_TERMINAL_AGENTS: "claude",
+    },
+  });
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    await page.goto("app://lanework/w/alpha/issues");
+    await expect(page.getByText("FE-290").first()).toBeVisible();
+    const conversation = await page.evaluate(
+      async ({ project, text }) => {
+        const { desktop } = globalThis as unknown as { desktop: DesktopApi };
+        const started = await desktop.conversation.start({
+          project,
+          text,
+          attachments: [],
+          settings: {
+            model: "claude-opus-5-5",
+            effort: "medium",
+            fast: false,
+            permission: "manual",
+          },
+        } as never);
+        return started.conversation;
+      },
+      { project: project.id as string, text: `ASK ${JSON.stringify(calls)}` },
+    );
+    await page.goto(`app://lanework/w/alpha/agents/chat/${conversation}`);
+    const front = page.getByRole("region", { name: /^Permission for / }).last();
+    await expect(front).toBeVisible();
+    // A card just come forward ignores presses for a moment.
+    await page.waitForTimeout(500);
+    await run({
+      page,
+      front,
+      folder,
+      answers: async () =>
+        (await readFile(log, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
+    });
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+}
+
+const move = (
+  taskId: string,
+  more: Record<string, unknown> = {},
+  board = project.id as string,
+): Call => [
+  "mcp__lanework__set_status",
+  { board_id: board, card: taskId, status: "done", ...more },
+];
+
+const button = (front: Locator, name: string) =>
+  front.getByRole("button", { name, exact: true });
+
+test("a card's move names the card and its lane, the answers beside them", async () => {
+  test.setTimeout(60_000);
+  await asking([move("FE-288")], async ({ page, front, answers }) => {
+    await expect(front.getByRole("heading")).toHaveText(
+      "Move FE-288 to Shipped",
+    );
+    await expect(
+      front.getByText("Draw a picked element as a tile"),
+    ).toBeVisible();
+    await expect(front).not.toContainText("board_id");
+    // One block: the title and Allow stand on the same row.
+    const title = await front.getByRole("heading").boundingBox();
+    const allow = await button(front, "Allow").boundingBox();
+    expect(title && allow && allow.y < title.y + title.height).toBe(true);
+    // No answer takes the focus by itself.
+    await expect(button(front, "Allow")).not.toBeFocused();
+    await expect(button(front, "Deny")).not.toBeFocused();
+
+    await button(front, "More options").click();
+    await expect(page.getByRole("menuitem")).toHaveText([
+      "Show input",
+      "Copy input",
+    ]);
+    await page.getByRole("menuitem", { name: "Show input" }).click();
+    await expect(front).toContainText('"board_id"');
+    await button(front, "More ways to allow").click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Always allow…"]);
+    await page.getByRole("menuitem", { name: "Always allow…" }).click();
+    await expect(
+      front.getByRole("form", { name: "Always allow" }),
+    ).toBeVisible();
+    await button(front, "Cancel").click();
+    await button(front, "Deny").click();
+    await expect.poll(answers).toEqual([{ index: 0, behavior: "deny" }]);
+  });
+});
+
+test("a board that is not loaded lends no name", async () => {
+  test.setTimeout(60_000);
+  await asking([move("FE-288", {}, "ws-other")], async ({ front }) => {
+    await expect(front.getByRole("heading")).toHaveText("Move FE-288 to done");
+    await expect(front).not.toContainText("Draw a picked element");
+  });
+});
+
+test("a reason, a warning and an emptied note stay in plain sight", async () => {
+  test.setTimeout(60_000);
+  const board_id = project.id as string;
+  await asking(
+    [
+      move("FE-288", { reason: "The note is cut." }),
+      ["mcp__lanework__delete_review", { board_id, card: "FE-288" }],
+      [
+        "mcp__lanework__toggle_item",
+        { board_id, card: "FE-288", key: "V2", note: "" },
+      ],
+    ],
+    async ({ page, front }) => {
+      await page.getByRole("button", { name: "Show all" }).click();
+      const cards = page.getByRole("region", { name: /^Permission for / });
+      await expect(cards).toHaveCount(3);
+      await expect(cards.nth(0)).toContainText("The note is cut.");
+      await expect(cards.nth(1)).toContainText("deletes card");
+      await expect(front.getByRole("heading")).toHaveText(
+        "Update V2 on FE-288",
+      );
+      await expect(front).toContainText("empty");
+    },
+  );
+});
+
+test("a tool with no readable form shows its raw input at once, alone or spread out", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [
+      ["mcp__github__create_issue", { title: "Checkout fails" }],
+      ["mcp__github__close_issue", { number: 42 }],
+    ],
+    async ({ page, front }) => {
+      await expect(front).toContainText('"number"');
+      await page.getByRole("button", { name: "Show all" }).click();
+      const cards = page.getByRole("region", { name: /^Permission for / });
+      await expect(cards.nth(0)).toContainText("Checkout fails");
+      await expect(cards.nth(1)).toContainText('"number"');
+    },
+  );
+});
+
+test("a built-in rule's reason stands where Always allow would", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [["Bash", { command: "git push origin main" }]],
+    async ({ page, front }) => {
+      await button(front, "More ways to allow").click();
+      await expect(
+        page.getByRole("menuitem", { name: "Always allow…" }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByText(/^Always allow is unavailable here\./),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await button(front, "More options").click();
+      await expect(
+        page.getByRole("menuitem", { name: "Copy command" }),
+      ).toBeVisible();
+    },
+  );
+});
+
+test("a double click answers one request, never the one behind it", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [move("FE-290"), move("FE-288")],
+    async ({ page, front, answers }) => {
+      await button(front, "Allow").dblclick();
+      await expect(front.getByRole("heading")).toHaveText(
+        "Move FE-290 to Shipped",
+      );
+      await page.waitForTimeout(500);
+      expect(await answers()).toEqual([{ index: 1, behavior: "allow" }]);
+      await button(front, "Allow").click();
+      await expect.poll(async () => (await answers()).length).toBe(2);
+    },
+  );
+});
+
+const lines = (count: number) =>
+  Array.from({ length: count }, (_, index) => `line ${index + 1}\n`).join("");
+const changes = (front: Locator) =>
+  front.getByRole("region", { name: "What this changes" });
+
+test("a file's change reads as a diff, its raw input in the menu", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [
+      ["Write", { file_path: "new.ts", content: lines(400) }],
+      ["Write", { file_path: "there.ts", content: "one\n2\n" }],
+      [
+        "Edit",
+        {
+          file_path: "long.ts",
+          old_string: "line 731\n",
+          new_string: "changed\n",
+        },
+      ],
+    ],
+    async ({ page, front, folder, answers }) => {
+      await expect(front.getByRole("heading")).toHaveText(
+        "Claude wants to edit long.ts",
+      );
+      await expect(front).not.toContainText("file_path");
+      const box = changes(front);
+      await expect(box).toContainText("changed");
+      await expect(
+        box.locator('[data-column-number="731"]').first(),
+      ).toBeVisible();
+
+      // The file changed while the card waits: read again with the window.
+      await writeFile(join(folder, "long.ts"), `new\n${lines(900)}`);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(
+        box.locator('[data-column-number="732"][data-line-type^="change"]'),
+      ).not.toHaveCount(0);
+
+      await button(front, "More options").click();
+      await page.getByRole("menuitem", { name: "Show input" }).click();
+      await expect(front).toContainText('"file_path"');
+      await button(front, "Allow").click();
+
+      await expect(front.getByRole("heading")).toHaveText(
+        "Claude wants to overwrite there.ts",
+      );
+      await expect(front).toContainText("+1 −1");
+      await page.waitForTimeout(500);
+      await button(front, "Allow").click();
+
+      await expect(front.getByRole("heading")).toHaveText(
+        "Claude wants to create new.ts",
+      );
+      await expect(front).toContainText("+400");
+      // The lines scroll, never the answers.
+      const { inner, outer } = await changes(front).evaluate((element) => ({
+        inner: element.scrollHeight,
+        outer: element.clientHeight,
+      }));
+      expect(inner).toBeGreaterThan(outer);
+      await expect(button(front, "Allow")).toBeInViewport({ ratio: 1 });
+
+      // The wider ways to allow are behind the arrow, never in the row.
+      await expect(front).not.toContainText("Auto-accept edits");
+      await page.waitForTimeout(500);
+      await button(front, "More ways to allow").click();
+      await expect(page.getByRole("menuitem")).toHaveText([
+        "Allow and switch to Auto-accept edits",
+        "Always allow…",
+      ]);
+      await page.getByRole("menuitem", { name: /^Allow and switch/ }).click();
+      await expect(front).toHaveCount(0);
+      await expect
+        .poll(async () => (await answers()).map((entry) => entry.behavior))
+        .toEqual(["allow", "allow", "allow"]);
+    },
+    { "there.ts": "one\ntwo\n", "long.ts": lines(900) },
+  );
+});
+
+test("what a diff cannot show is said, and no diff leaves the raw input", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [
+      ["Edit", { file_path: "a.ts" }],
+      ["Write", { file_path: "/nowhere/b.ts", content: lines(4_200) }],
+      [
+        "Edit",
+        { file_path: "a.ts", old_string: "missing", new_string: "text" },
+      ],
+    ],
+    async ({ page, front }) => {
+      await expect(front).toContainText(
+        "The text to replace is not in the file as written here",
+      );
+      await button(front, "Deny").click();
+
+      await expect(front).toContainText("in /nowhere/");
+      await expect(front).toContainText(
+        "Outside the folder this chat works in.",
+      );
+      await expect(front).toContainText(
+        "1,200 more changed lines are not shown.",
+      );
+      await page.waitForTimeout(500);
+      await button(front, "Deny").click();
+
+      await expect(front.getByRole("heading")).toHaveText(
+        "Claude wants to use Edit",
+      );
+      await expect(front).toContainText('"file_path"');
+      await expect(changes(front)).toHaveCount(0);
+    },
+    { "a.ts": "one\n" },
+  );
+});
+
+/** A repository of `lines.txt`, changed since its commit, and a new file. */
+async function repository(folder: string, ...config: string[]) {
+  await mkdir(folder, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      folder,
+      ...["-c", "user.name=T", "-c", "user.email=t@example.invalid"],
+      ...["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"],
+      ...args,
+    ]);
+  git("init", "-q");
+  await writeFile(join(folder, "lines.txt"), "one\ntwo\n");
+  git("add", ".");
+  git("commit", "-qm", "first");
+  await writeFile(join(folder, "lines.txt"), "one\n2\nthree\n");
+  await writeFile(join(folder, "new.txt"), "new\n");
+  if (config.length) git("config", ...config);
+}
+
+test("a git command reads as what it does, in the folder it moves to", async () => {
+  test.setTimeout(90_000);
+  const said = "feat: add 16 sounds\n\nBell | glass, in `library/`.";
+  const command = (folder: string, commit: string) =>
+    [
+      `cd ${folder}; set -e`,
+      "git add lines.txt new.txt",
+      commit,
+      "git push -q origin main; git status -sb; bun run deploy 2>&1 | tail -12",
+      "bun run sounds push 2>&1 | tail -22",
+    ].join("\n");
+  const byCat = `git commit -q -m "$(cat <<'EOF'\n${said}\nEOF\n)"`;
+  const byFile = `git commit -q -F - <<'EOF'\n${said}\nEOF`;
+  await asking(
+    async (folder) => {
+      const outside = join(folder, "..", "outside");
+      await repository(join(folder, "web"));
+      await repository(join(folder, "risky"), "filter.x.clean", "cat");
+      await repository(outside);
+      return [
+        'bun test || git add a.ts && git commit -m "x',
+        'bun test && git add a.ts && git commit -m "fix: x" || git push',
+        command(outside, byFile),
+        command(join(folder, "risky"), byFile),
+        command(join(folder, "web"), byCat),
+        command(join(folder, "web"), byFile),
+      ].map((command): Call => ["Bash", { command }]);
+    },
+    async ({ page, front, folder }) => {
+      const files = front.getByText("lines.txt", { exact: true });
+      const next = async () => {
+        await button(front, "Deny").click();
+        await page.waitForTimeout(500);
+      };
+      for (const _ of [byFile, byCat]) {
+        await expect(front.getByRole("heading").first()).toHaveText(
+          "Commit, push and deploy, plus 1 other step",
+        );
+        await expect(front.getByText("in web", { exact: true })).toBeVisible();
+        await expect(files).toBeVisible();
+        await expect(front).toContainText("+2 −1");
+        await expect(front).toContainText("Bell | glass, in `library/`.");
+        await expect(front).toContainText("Then runs");
+        await expect(front).not.toContainText("First runs");
+        await expect(front).not.toContainText("EOF");
+        await expect(front).not.toContainText("set -e");
+        await expect(front).toContainText("git status -sb");
+        await expect(front.getByText("push", { exact: true })).toBeVisible();
+        await expect(front.getByText("deploy", { exact: true })).toBeVisible();
+        await expect(button(front, "Allow")).toBeInViewport({ ratio: 1 });
+        await next();
+      }
+      await front.getByText("risky", { exact: true }).hover();
+      await expect(
+        page.getByText(join(folder, "risky"), { exact: true }),
+      ).toBeVisible();
+      // Git settings that could run a program, then a folder nobody linked:
+      // the paths alone.
+      for (const _ of ["risky", "outside"]) {
+        await expect(files).toBeVisible();
+        await page.waitForTimeout(1_000);
+        await expect(front).not.toContainText("+2");
+        await next();
+      }
+      await expect(front).toContainText("First runs");
+      await expect(front).toContainText("|| git push");
+      await next();
+      // An open quote: not read, so shown as it is.
+      await expect(front.getByRole("heading")).toHaveText(
+        "Claude wants to use Bash",
+      );
+      await expect(front).toContainText('git commit -m "x');
+    },
+  );
+});

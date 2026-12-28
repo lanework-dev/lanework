@@ -1599,11 +1599,18 @@ const permissions: DesktopPermissionsApi = {
     ),
 };
 
-/** FE-235: a Bash card's `git add` preview: three ids, nothing else. */
+/** What a permission card would do (FE-235, FE-293): three ids, nothing else. */
 const permissionPreview: DesktopPermissionPreviewApi = {
   adds: (project, conversation, requestId) =>
     ipcRenderer.invoke(
       permissionPreviewChannels.adds,
+      project,
+      conversation,
+      requestId,
+    ),
+  edit: (project, conversation, requestId) =>
+    ipcRenderer.invoke(
+      permissionPreviewChannels.edit,
       project,
       conversation,
       requestId,

@@ -1,12 +1,9 @@
-import { FileDiff } from "@pierre/diffs/react";
 import { useNavigate } from "@tanstack/react-router";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { TurnFile, TurnFileDiff } from "#/../shared/conversation";
 import { FileOpenerContext } from "#/components/shared/common/markdown-body.context";
-import { parsePatch } from "#/components/shared/diff/patch-view.lines";
+import { EditLines } from "#/components/shared/diff/edit-lines";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
-import { useBroadcast } from "#/hooks/use-broadcast";
-import { useDark } from "#/hooks/use-dark";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { ipcMessage } from "#/lib/ipc-error";
 import { useWorktree } from "#/stores/worktree";
@@ -72,7 +69,14 @@ export function EditDiff({
   const note = diffNote(diff, file.op);
   return (
     <div className="flex min-w-0 flex-col pb-1">
-      {diff.patch && <Lines diff={diff} name={name} />}
+      {diff.patch && (
+        <EditLines
+          patch={diff.patch}
+          numbered={diff.numbered}
+          label={`What changed in ${name}`}
+          className="mx-1 mt-1"
+        />
+      )}
       <div className="flex min-h-7 flex-wrap items-center gap-x-3 px-2">
         {note && <p className={NOTE}>{note}</p>}
         <OpenLink
@@ -83,44 +87,6 @@ export function EditDiff({
         />
       </div>
     </div>
-  );
-}
-
-/** The lines themselves, in a box that scrolls on its own. */
-function Lines({ diff, name }: { diff: TurnFileDiff; name: string }) {
-  const dark = useDark();
-  const { maskText } = useBroadcast();
-  const [parsed] = useMemo(
-    () => parsePatch(maskText(diff.patch)),
-    [diff.patch, maskText],
-  );
-  const options = useMemo(
-    () => ({
-      theme: { dark: "pierre-dark", light: "pierre-light" },
-      themeType: dark ? ("dark" as const) : ("light" as const),
-      diffStyle: "unified" as const,
-      overflow: "scroll" as const,
-      disableFileHeader: true,
-      // A transcript that keeps only pieces of a file has no numbers to say.
-      disableLineNumbers: !diff.numbered,
-      hunkSeparators: diff.numbered
-        ? ("line-info-basic" as const)
-        : ("simple" as const),
-      // NOTE: As `PatchView`: the CSP blocks the wasm highlighter.
-      preferredHighlighter: "shiki-js" as const,
-    }),
-    [dark, diff.numbered],
-  );
-  if (!parsed) return null;
-  return (
-    <section
-      aria-label={`What changed in ${name}`}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling box the keyboard must reach.
-      tabIndex={0}
-      className="border-border focus-visible:ring-accent-brand mx-1 mt-1 max-h-96 min-w-0 overflow-auto rounded-lg border outline-none focus-visible:ring-2"
-    >
-      <FileDiff fileDiff={parsed} options={options} />
-    </section>
   );
 }
 
@@ -194,7 +160,11 @@ function OpenLink({
     );
   if (inFiles && openInFiles)
     return (
-      <button type="button" className={link} onClick={() => openInFiles(full)}>
+      <button
+        type="button"
+        className={link}
+        onClick={() => openInFiles(full, undefined, "code")}
+      >
         Open in Files
       </button>
     );
