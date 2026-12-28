@@ -103,7 +103,7 @@ function CardPicker() {
   const cards = view.cards.filter((card) => lanes.has(card.columnKey));
   if (!cards.length) return null;
   const items = [
-    { value: "", label: "No card" },
+    { value: "", label: "No issue" },
     ...cards.map((card) => ({
       value: card.id,
       label: card.taskId ? `${card.taskId} ${card.title}` : card.title,
@@ -116,7 +116,7 @@ function CardPicker() {
       disabled={busy !== null}
       onValueChange={(value) => void choose(value || null)}
     >
-      <SelectTrigger className="w-full min-w-0" aria-label="Card">
+      <SelectTrigger className="w-full min-w-0" aria-label="Issue">
         <SelectValue className="min-w-0 truncate" />
       </SelectTrigger>
       <SelectContent>
@@ -501,7 +501,7 @@ export function MergeStep({ view }: { view: StepView }) {
       {unticked.length > 0 && (
         <Alert variant="warning">
           <AlertDescription>
-            {card?.taskId ?? "The card"} still has{" "}
+            {card?.taskId ?? "The issue"} still has{" "}
             {plural(unticked.length, "unticked verify item")}:{" "}
             {unticked.map((item) => item.key).join(", ")}. The board may keep it
             out of Done after the merge.
@@ -544,8 +544,8 @@ export function DoneStep({ view }: { view: StepView }) {
     return (
       <Note>
         {named
-          ? `${named} is not on this board, so no card moves.`
-          : "This branch is not named for a card, so none moves."}
+          ? `${named} is not on this board, so no issue moves.`
+          : "This branch is not named for an issue, so none moves."}
       </Note>
     );
   }

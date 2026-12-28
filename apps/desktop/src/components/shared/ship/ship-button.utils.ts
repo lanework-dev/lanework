@@ -123,7 +123,7 @@ export function shipSteps({
       : { state: pull.refusal === null ? "next" : "waiting", note: "" };
 
   const done: StepView = !hasCard
-    ? { state: "waiting", note: "No card" }
+    ? { state: "waiting", note: "No issue" }
     : cardDone
       ? { state: "done", note: "" }
       : { state: merged ? "next" : "waiting", note: "" };

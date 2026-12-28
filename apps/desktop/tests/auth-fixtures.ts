@@ -153,6 +153,14 @@ export interface StubCard {
   }[];
   parentId?: string | null;
   assignees?: { users: string[]; agents: string[] };
+  /** Set by the stub on a move back from review, cleared by the next move. */
+  changesRequested?: {
+    reason: string;
+    from: string;
+    to: string;
+    at: string;
+    by: { kind: string; userId: string | null; agent: string | null };
+  } | null;
   /**
    * The per-reader state, and the thread.
    *
@@ -958,8 +966,28 @@ export async function startStubPlane(
           const parsed = JSON.parse(raw || "{}") as {
             columnKey?: string;
             placement?: { after?: string; before?: string };
+            reason?: string;
           };
-          card.columnKey = parsed.columnKey ?? card.columnKey;
+          const to = parsed.columnKey ?? card.columnKey;
+          const roleOf = (key: string) =>
+            state.columns.find((column) => column.key === key)?.role;
+          // BE-23: a send-back carries its reason, or it is refused.
+          const back =
+            roleOf(card.columnKey) === "review" && roleOf(to) === "active";
+          if (back && !parsed.reason)
+            return json(400, { error: "a reason is required" });
+          if (to !== card.columnKey)
+            card.changesRequested =
+              back && parsed.reason
+                ? {
+                    reason: parsed.reason,
+                    from: card.columnKey,
+                    to,
+                    at: new Date().toISOString(),
+                    by: { kind: "user", userId: "u-viewer", agent: null },
+                  }
+                : null;
+          card.columnKey = to;
           // ⚠️ The RANK is what the client sorts on, so a placement has to
           // change it — a stub that accepted `placement` and left the rank
           // alone would let a broken reorder pass as green.

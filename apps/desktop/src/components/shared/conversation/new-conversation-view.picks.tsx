@@ -131,7 +131,7 @@ export function BoardPicks({
             <button
               type="button"
               onClick={() => onPick(card)}
-              title={`Put ${card.taskId ?? "this card"} in the composer`}
+              title={`Put ${card.taskId ?? "this issue"} in the composer`}
               className="hover:bg-foreground/[0.04] flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-1.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors"
             >
               <StatusIcon column={column(card)} />

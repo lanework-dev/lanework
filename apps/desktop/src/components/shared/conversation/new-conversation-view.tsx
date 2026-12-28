@@ -152,16 +152,16 @@ export function NewConversationPage({
       mounted.current = false;
     };
   }, []);
-  // The checkout's folder name, as the person knows the project on disk: the
-  // primary folder on THIS machine when it has one (FE-132), else the cloud
-  // path's, else the project's name.
-  const primary = useProjectRoots(project)?.primary ?? null;
-  const name = useBoard((state) => {
-    const found = state.projects.find((entry) => entry.slug === slug);
-    if (!found) return slug;
-    const folder = primary ?? found.path;
-    return folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? found.name;
-  });
+  const name = useBoard(
+    (state) =>
+      state.projects.find((entry) => entry.slug === slug)?.name ?? slug,
+  );
+  // One of several linked folders: which one it starts in is said, since the
+  // project's name no longer does.
+  const roots = useProjectRoots(project);
+  const startsIn = roots?.others.length
+    ? (roots.primary?.split(/[\\/]/).filter(Boolean).at(-1) ?? null)
+    : null;
   const effectiveDraftKey =
     draftKey ?? (own ? `conductor:${slug}:${own.id}` : `new:${slug}`);
   const [settings, setSettings] = useState<ComposerSettings | null>(null);
@@ -520,6 +520,11 @@ export function NewConversationPage({
                 ? `What should ${conductor.name} take on in ${name}?`
                 : `What should we work on in ${name}?`}
             </h2>
+            {startsIn && (
+              <p className="text-muted-foreground mt-1 px-1 text-[length:calc(12px*var(--lw-font-scale,1))]">
+                Starts in the {startsIn} folder
+              </p>
+            )}
           </div>
           {(notice ?? resolvedNotice) && !conductor && (
             <p className="text-muted-foreground px-1 text-[length:calc(12px*var(--lw-font-scale,1))]">

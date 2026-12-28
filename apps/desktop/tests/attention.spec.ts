@@ -268,7 +268,7 @@ test("a waiting chat is on the Dock and in the menu, a card only in the menu", a
     // The board's rows do not say which boxes are open: FE-2 is not claimed.
     await expect
       .poll(() => menu(app))
-      .toEqual(["Cards", "Review FE-3 Look at the list", "-"]);
+      .toEqual(["Issues", "Review FE-3 Look at the list", "-"]);
     expect(await badge(app)).toBe("");
 
     // Read whole once it is opened.
@@ -276,7 +276,7 @@ test("a waiting chat is on the Dock and in the menu, a card only in the menu", a
     await expect
       .poll(() => menu(app))
       .toEqual([
-        "Cards",
+        "Issues",
         "Review FE-3 Look at the list",
         "Decide FE-2 Pick the store",
         "-",
@@ -294,7 +294,13 @@ test("a waiting chat is on the Dock and in the menu, a card only in the menu", a
     await press(app, rows[1] as string);
     await expect(page).toHaveURL(new RegExp(`/w/beta/agents/chat/${chat}$`));
     expect(await badge(app)).toBe("1");
-    await page.getByRole("button", { name: "Allow", exact: true }).click();
+    // On the card in the chat: the island offers the same answer. A press
+    // right after a card shows is not taken for one meant for it.
+    await page.waitForTimeout(500);
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "Allow", exact: true })
+      .click();
     await expect.poll(() => badge(app)).toBe("");
     await press(app, "Review FE-3 Look at the list");
     await expect(page).toHaveURL(/\/w\/alpha\/issues\/FE-3$/);
@@ -312,7 +318,7 @@ test("a waiting chat is on the Dock and in the menu, a card only in the menu", a
     );
     await expect
       .poll(() => menu(app))
-      .toEqual(["Cards", "Decide FE-2 Pick the store", "-"]);
+      .toEqual(["Issues", "Decide FE-2 Pick the store", "-"]);
   } finally {
     await app.close();
     await plane.close();

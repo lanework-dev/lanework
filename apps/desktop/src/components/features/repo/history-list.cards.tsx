@@ -91,7 +91,7 @@ function PlainId({
         {id}
       </TooltipTrigger>
       <TooltipContent className="max-w-sm">
-        Named a card that may not be this board's {taskId}.
+        Named an issue that may not be this board's {taskId}.
       </TooltipContent>
     </Tooltip>
   );

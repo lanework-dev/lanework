@@ -235,7 +235,7 @@ export function PrimaryFolderHint({ folders }: { folders: PickedFolder[] }) {
   if (folders.length < 2) return null;
   return (
     <p className="text-muted-foreground text-[length:calc(11px*var(--lw-font-scale,1))]">
-      Cards and files are read from the primary folder.
+      Issues and files are read from the primary folder.
     </p>
   );
 }

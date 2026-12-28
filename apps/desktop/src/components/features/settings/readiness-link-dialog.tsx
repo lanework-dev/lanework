@@ -100,8 +100,8 @@ function LinkConfirm({
           {linked
             ? `This board is linked to ${linked}. Linking it here takes it off that repo: agents there will no longer find this board.`
             : from
-              ? `Agents in this folder will file new cards on this board. The cards already on “${from}” stay there.`
-              : "Agents in this folder will file their cards on this board."}
+              ? `Agents in this folder will file new issues on this board. The issues already on “${from}” stay there.`
+              : "Agents in this folder will file their issues on this board."}
         </AlertDialogDescription>
       </AlertDialogHeader>
       {error && (

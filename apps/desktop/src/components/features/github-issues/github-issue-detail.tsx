@@ -181,7 +181,7 @@ export function GitHubIssueDetail({
               strokeWidth={1.8}
               aria-hidden="true"
             />
-            Create card from issue
+            Add to board
           </Link>
           {/* A real link: the window's navigation guard sends external origins
               to the OS browser. */}

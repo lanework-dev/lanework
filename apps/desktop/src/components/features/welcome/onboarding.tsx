@@ -2,9 +2,9 @@ import { useState } from "react";
 import { type Locked, SignIn } from "#/components/shared/auth/sign-in";
 import logo from "#/components/shared/common/lanework-logo.png";
 import { OnboardingStage } from "#/components/shared/common/onboarding-stage";
+import { ThemeChoice } from "#/components/shared/common/theme-choice";
 import { Button } from "#/components/ui/button";
 import { usePreferences } from "#/stores/preferences";
-import { ThemeChoice } from "./theme-choice";
 
 /** Welcome, then appearance, then the sign-in gate itself. */
 const STEPS = 3;
@@ -71,8 +71,8 @@ export function Onboarding({ lock }: { lock: Locked }) {
               Welcome to Lanework
             </h1>
             <p className="text-muted-foreground text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed text-balance">
-              Lanework turns the review cards your coding agents write into a
-              board you can work from.
+              Lanework turns the issues your coding agents write into a board
+              you can work from.
             </p>
           </div>
           {/* No `autoFocus`: it lands as `:focus-visible` in Electron, so the

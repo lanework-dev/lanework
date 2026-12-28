@@ -301,6 +301,27 @@ export function isSendBack(
 }
 
 /**
+ * The lanes a review ends in, by role: `done` when it is approved, `active`
+ * when changes are asked for. The first of each in board order; absent on a
+ * board that has none, or when the card is not in a `review` lane.
+ */
+export function reviewLanes(
+  columns: BoardColumn[],
+  from: string,
+): { done?: BoardColumn; active?: BoardColumn } {
+  if (columnOf(columns, from)?.role !== "review") return {};
+  return {
+    done: columns.find((column) => column.role === "done"),
+    active: columns.find((column) => column.role === "active"),
+  };
+}
+
+/** Whether the board itself holds nothing, not just the page on screen. */
+export const isEmptyBoard = (
+  view: Pick<BoardView, "total" | "cards">,
+): boolean => (view.total ?? view.cards.length) === 0;
+
+/**
  * What the board notice says when the evidence gate refuses a move into
  * Review or Done (BE-22, FE-119/D3): the boxes by key, joined in words.
  *

@@ -6,6 +6,7 @@ import { categoryOf, columnOf } from "#/lib/board-view";
 import { relativeTime } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
+import { IssueReviewActions } from "./issue-review-actions";
 
 /**
  * A lane's tone as the pill's fill and text.
@@ -117,7 +118,7 @@ export function IssueHeader({
     <>
       <div className="bg-background/70 sticky top-0 z-10 -mx-2 px-2 py-1 backdrop-blur-xl backdrop-saturate-150">
         <textarea
-          aria-label="Card title"
+          aria-label="Issue title"
           value={title}
           maxLength={500}
           rows={1}
@@ -181,7 +182,7 @@ export function IssueHeader({
           </span>
         )}
         {slug && (
-          <span className="ml-auto">
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
             <ShipButton
               slug={slug}
               cardId={card.id}
@@ -189,6 +190,7 @@ export function IssueHeader({
               // sheet stays, to show the step that closed it.
               closed={column?.role === "done" || column?.role === "archive"}
             />
+            <IssueReviewActions card={card} />
           </span>
         )}
       </div>

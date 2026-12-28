@@ -12,6 +12,7 @@ import { HarnessStateBadge } from "#/components/shared/agents/harness-state-badg
 import { SettingsCard } from "#/components/shared/settings/settings-page";
 import { Skeleton } from "#/components/ui/skeleton";
 import { cn } from "#/lib/utils";
+import { useHarnessInstalled } from "#/stores/harness";
 
 /**
  * Settings → Harness: a row per harness (FE-146), each opening its CLI's own
@@ -29,51 +30,61 @@ export function HarnessList({
     enabled: boolean;
   }[];
 }) {
+  const installedOf = useHarnessInstalled();
   return (
     <SettingsCard className="divide-border divide-y overflow-hidden">
-      {rows.map(({ kind, info, enabled }) => (
-        <Link
-          key={kind}
-          to="/settings/harness/$cli"
-          params={{ cli: kind }}
-          className={cn(
-            "flex items-center gap-3 px-4 py-3 transition-colors",
-            enabled
-              ? "hover:bg-foreground/[0.03]"
-              : "bg-muted/50 hover:bg-muted/70",
-          )}
-        >
-          <AgentMark kind={kind} muted={!enabled} className="size-5 shrink-0" />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium">
-                {HARNESS_NAMES[kind]}
-              </span>
-            </span>
-            {info === undefined ? (
-              <Skeleton className="h-3 w-24" />
-            ) : (
-              <span className="text-muted-foreground truncate text-[length:calc(13px*var(--lw-font-scale,1))]">
-                {info?.version
-                  ? enabled && isNewerVersion(info.latest, info.version)
-                    ? `${info.version}, ${info.latest} available`
-                    : info.version
-                  : "Not installed"}
-              </span>
+      {rows.map(({ kind, info, enabled }) => {
+        const installed = installedOf(kind) ?? true;
+        return (
+          <Link
+            key={kind}
+            to="/settings/harness/$cli"
+            params={{ cli: kind }}
+            className={cn(
+              "flex items-center gap-3 px-4 py-3 transition-colors",
+              enabled
+                ? "hover:bg-foreground/[0.03]"
+                : "bg-muted/50 hover:bg-muted/70",
             )}
-          </span>
-          <HarnessStateBadge
-            on={enabled}
-            data-testid={`harness-state-${kind}`}
-          />
-          <HugeiconsIcon
-            icon={ArrowRight01Icon}
-            className="text-muted-foreground size-4 shrink-0"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-        </Link>
-      ))}
+          >
+            <AgentMark
+              kind={kind}
+              muted={!enabled}
+              className="size-5 shrink-0"
+            />
+            {/* The height of two lines, also when the badge says it all. */}
+            <span className="flex min-h-[calc(42px*var(--lw-font-scale,1))] min-w-0 flex-1 flex-col justify-center gap-0.5">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-sm font-medium">
+                  {HARNESS_NAMES[kind]}
+                </span>
+              </span>
+              {info === undefined ? (
+                <Skeleton className="h-3 w-24" />
+              ) : !installed ? null : (
+                <span className="text-muted-foreground truncate text-[length:calc(13px*var(--lw-font-scale,1))]">
+                  {info?.version
+                    ? enabled && isNewerVersion(info.latest, info.version)
+                      ? `${info.version}, ${info.latest} available`
+                      : info.version
+                    : "Version not read"}
+                </span>
+              )}
+            </span>
+            <HarnessStateBadge
+              on={enabled}
+              installed={installed}
+              data-testid={`harness-state-${kind}`}
+            />
+            <HugeiconsIcon
+              icon={ArrowRight01Icon}
+              className="text-muted-foreground size-4 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          </Link>
+        );
+      })}
     </SettingsCard>
   );
 }

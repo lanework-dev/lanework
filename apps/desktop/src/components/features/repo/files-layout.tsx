@@ -1,3 +1,5 @@
+import { FileAddIcon, Folder01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -9,6 +11,15 @@ import {
   RepoEmpty,
   RepoMessage,
 } from "#/components/shared/repo/repo-empty";
+import { Button } from "#/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "#/components/ui/empty";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -35,6 +46,39 @@ import { FolderSwitcher } from "./folder-switcher";
  *   it colours the tree's changed rows (FE-66/D7).
  * - Read on entry and on window focus, never on a timer (FE-22/D10).
  */
+/**
+ * The file pane of a folder with nothing in it. The tree beside it is blank
+ * and says nothing; its own New file starts here too.
+ */
+function FolderEmpty({ onNewFile }: { onNewFile: () => void }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center justify-center">
+      <Empty className="py-16">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.8} />
+          </EmptyMedia>
+          <EmptyTitle>This folder is empty</EmptyTitle>
+          <EmptyDescription>
+            Files made here or by an agent show up in the tree.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" size="sm" onClick={onNewFile}>
+            <HugeiconsIcon
+              icon={FileAddIcon}
+              strokeWidth={1.8}
+              data-icon="inline-start"
+              aria-hidden="true"
+            />
+            New file
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </div>
+  );
+}
+
 /** The last ⌘-click search (FE-215) opened, so a remount does not reopen it. */
 let findsOpened = 0;
 
@@ -79,6 +123,8 @@ export function FilesLayout({
   // `searchFocus` so a second one takes the box again.
   const [searching, setSearching] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
+  /** New file was pressed in the pane; the tree names it, then clears this. */
+  const [newFile, setNewFile] = useState(false);
   // FE-215: ⌘-click a name in the editor searches it.
   const findRequest = useFiles((state) => state.findRequest);
   useEffect(() => {
@@ -332,6 +378,8 @@ export function FilesLayout({
                       base={base}
                       loaded={loaded}
                       changes={state.files}
+                      newFile={newFile}
+                      onNewFile={() => setNewFile(false)}
                       onRefresh={refreshAll}
                       refreshing={loading}
                     />
@@ -343,12 +391,21 @@ export function FilesLayout({
           )}
           <ResizablePanel id="file" minSize="40%">
             <div className="flex h-full min-h-0 flex-col">
-              <FileView
-                slug={slug}
-                changes={state.files}
-                floating={!tree}
-                pinned={pinned}
-              />
+              {tree && !active && base.paths.length === 0 ? (
+                <FolderEmpty
+                  onNewFile={() => {
+                    setSearching(false);
+                    setNewFile(true);
+                  }}
+                />
+              ) : (
+                <FileView
+                  slug={slug}
+                  changes={state.files}
+                  floating={!tree}
+                  pinned={pinned}
+                />
+              )}
             </div>
           </ResizablePanel>
         </ResizablePanelGroup>

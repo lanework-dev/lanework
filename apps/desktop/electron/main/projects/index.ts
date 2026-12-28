@@ -1528,7 +1528,7 @@ export function registerProjects(devUrl?: string): void {
     if (args.length !== 3 || typeof args[2] !== "boolean")
       throw new Error("A card and a state are required");
     const [projectId, cardId] = requireId(args.slice(0, 2), 2);
-    if (await localTarget(projectId)) cloudOnly("Following a card");
+    if (await localTarget(projectId)) cloudOnly("Following an issue");
     return setSubscription(
       await authorizedRecord(),
       projectId,
@@ -1540,7 +1540,7 @@ export function registerProjects(devUrl?: string): void {
     if (args.length !== 3 || typeof args[2] !== "boolean")
       throw new Error("A card and a state are required");
     const [projectId, cardId] = requireId(args.slice(0, 2), 2);
-    if (await localTarget(projectId)) cloudOnly("Starring a card");
+    if (await localTarget(projectId)) cloudOnly("Starring an issue");
     return setFavorite(await authorizedRecord(), projectId, cardId, args[2]);
   });
   handle(
@@ -1689,7 +1689,7 @@ export function registerProjects(devUrl?: string): void {
         return {
           summary: {},
           receipts: [],
-          error: "That folder holds no review cards to send.",
+          error: "That folder holds no review files to send.",
         };
 
       // The lanes and categories go FIRST: a card cannot land in a lane the
@@ -1746,7 +1746,8 @@ export function registerProjects(devUrl?: string): void {
         return {
           summary: {},
           receipts: [],
-          error: "Send the cards first — there is no result to verify against.",
+          error:
+            "Send the issues first — there is no result to verify against.",
         };
 
       const sealed = await sealBoardMigration(

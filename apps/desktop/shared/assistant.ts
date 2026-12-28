@@ -138,8 +138,8 @@ export const ASSISTANT_ACTION_COPY: Record<
     description: "Tag, publish a package or run a release script.",
   },
   card_done: {
-    label: "Move a card to done",
-    description: "Move a board card to its done lane.",
+    label: "Move an issue to done",
+    description: "Move an issue to its done lane.",
   },
 };
 
@@ -743,7 +743,7 @@ export const ASSISTANT_RHYTHM_COPY: Record<
   brief: {
     name: "Morning brief",
     description:
-      "What finished since the last brief, what waits on you, the high-priority To-Do cards, pull requests, account quota and three tasks proposed for today.",
+      "What finished since the last brief, what waits on you, the high-priority To-Do issues, pull requests, account quota and three tasks proposed for today.",
   },
   wrap: {
     name: "Evening wrap",

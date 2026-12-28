@@ -56,11 +56,14 @@ import { CommitCards } from "./history-list.cards";
 export function HistoryList({
   query,
   file,
+  paneSays,
   onOpen,
 }: {
   query: string;
   /** Only this file's commits, each with its cards (FE-282). */
   file: HistoryFile | null;
+  /** The pane is on `HistoryEmpty`, which says there is no commit. */
+  paneSays: boolean;
   /** A commit was pressed, the one on screen too. */
   onOpen: () => void;
 }) {
@@ -128,7 +131,7 @@ export function HistoryList({
     // Not read yet is a loading state, not "No commits yet".
     return loading || !read ? (
       <ListSkeleton label="Reading the history" lines={2} rows={7} />
-    ) : file ? (
+    ) : paneSays ? null : file ? (
       <RepoMessage
         title="No commits yet"
         description="This file is not in a commit of this branch. Commit it from Changes and its history starts here."
@@ -278,7 +281,7 @@ const NO_COMMITS: ListedCommit[] = [];
 const NO_TITLES: Record<string, string | null> = {};
 
 /** What the list draws: the whole History, or one file's (FE-282). */
-function useHistorySource(slug: string, file: HistoryFile | null) {
+export function useHistorySource(slug: string, file: HistoryFile | null) {
   const history = useWorktree((state) => state.history);
   const historyMore = useWorktree((state) => state.historyMore);
   const historyLoading = useWorktree((state) => state.historyLoading);

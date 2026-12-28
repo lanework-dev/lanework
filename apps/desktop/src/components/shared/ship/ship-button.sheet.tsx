@@ -52,7 +52,7 @@ const TITLES: Record<ShipStep, string> = {
   pull: "Open PR",
   checks: "Checks",
   merge: "Merge",
-  done: "Card to Done",
+  done: "Issue to Done",
 };
 
 const MARKS: Record<

@@ -209,7 +209,7 @@ export function NewIssue() {
       </section>
 
       <aside
-        aria-label="Card properties"
+        aria-label="Issue properties"
         className="border-border flex w-72 shrink-0 flex-col border-l"
       >
         {/* The rail's own header band. It is no drag region: it does not sit
@@ -343,8 +343,8 @@ export function NewIssue() {
               card can be given later without every link to it changing. */}
             {categoryKey === NONE && (
               <p className="text-muted-foreground px-2 pt-2 text-xs leading-relaxed">
-                No category means no issue key, so this card cannot be opened by
-                key or found in ⌘K.
+                No category means no issue key, so this issue cannot be opened
+                by key or found in ⌘K.
               </p>
             )}
           </RailGroup>

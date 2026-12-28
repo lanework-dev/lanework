@@ -21,9 +21,11 @@ export function commitPlan(files: WorktreeFile[]): CommitPlan {
   const scope = staged.length
     ? staged
     : files.filter((file) => file.status !== "untracked");
-  const placeholder =
-    scope.length === 1
-      ? `Update ${scope[0].path.slice(scope[0].path.lastIndexOf("/") + 1)}`
+  const [only] = scope;
+  const placeholder = !only
+    ? "Commit message"
+    : scope.length === 1
+      ? `Update ${only.path.slice(only.path.lastIndexOf("/") + 1)}`
       : `Update ${scope.length} files`;
   return { mode, scope, placeholder };
 }

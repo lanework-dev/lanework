@@ -211,7 +211,7 @@ export function CommandPalette() {
           id: "card:new",
           label: "New issue",
           group: "This project",
-          detail: "Write a new card",
+          detail: "Write a new issue",
           keys: ["⌘", "N"],
           verb: "Run",
           icon: Add01Icon,
@@ -595,7 +595,7 @@ export function CommandPalette() {
               aria-label="Search and commands"
               aria-controls="command-palette-list"
               aria-activedescendant={ordered[cursor]?.id}
-              placeholder="Search cards, projects and commands…"
+              placeholder="Search issues, projects and commands…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -652,7 +652,7 @@ export function CommandPalette() {
                 notice={
                   offline && (
                     <p className="text-muted-foreground px-2.5 pt-1 pb-1.5 text-[length:calc(11px*var(--lw-font-scale,1))]">
-                      Showing loaded cards only
+                      Showing loaded issues only
                     </p>
                   )
                 }

@@ -202,7 +202,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "Autonomy",
         icon: DashboardSpeed02Icon,
         keywords:
-          "autonomy dial level ask recommended full overnight custom reset not set permission mode supervised auto-accept edits full access auto approve decisions commit locally move to review lane assign agent card hand off",
+          "autonomy dial level ask recommended full overnight custom reset not set permission mode supervised auto-accept edits full access auto approve decisions commit locally move to review lane assign agent card issue hand off",
       },
       {
         to: "/settings/archived",

@@ -296,11 +296,11 @@ export function LocalFolderPanel({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Send this project's cards to the cloud?
+              Send this project's issues to the cloud?
             </AlertDialogTitle>
             <AlertDialogDescription>
               Your review files are read, not changed — nothing is moved or
-              deleted, and running this again is safe. A card that already
+              deleted, and running this again is safe. An issue that already
               exists on the board is updated in place unless somebody edited it
               in the cloud, in which case it is reported instead of overwritten.
             </AlertDialogDescription>
@@ -335,7 +335,7 @@ export function LocalFolderPanel({
             </AlertDialogTitle>
             <AlertDialogDescription>
               The board is checked against what the run reported first. After
-              that, this app and your agents read and write cards in the cloud,
+              that, this app and your agents read and write issues in the cloud,
               and the files under .agents/reviews are left alone — they stay on
               disk so you can compare them, but nothing writes to them again.
             </AlertDialogDescription>
@@ -375,7 +375,7 @@ function FolderFacts({ summary }: { summary: LocalFolderSummary }) {
         <AlertTitle>No Lanework project here</AlertTitle>
         <AlertDescription>
           This folder has no <code>.agents</code> directory, so it holds no
-          review cards. Pick the folder that contains the repository.
+          review files. Pick the folder that contains the repository.
         </AlertDescription>
       </Alert>
     );
@@ -383,11 +383,11 @@ function FolderFacts({ summary }: { summary: LocalFolderSummary }) {
   if (summary.cards === 0)
     return (
       <Alert variant="info">
-        <AlertTitle>No review cards in this folder</AlertTitle>
+        <AlertTitle>No review files in this folder</AlertTitle>
         <AlertDescription>
           {summary.reviewRoot === null
             ? "There is an .agents directory, but no .agents/reviews to read."
-            : "The review folder is there but has no cards in it yet."}
+            : "The review folder is there but has no files in it yet."}
           {summary.unreadable > 0 &&
             ` ${plural(summary.unreadable, "file")} could not be read.`}
         </AlertDescription>
@@ -399,7 +399,7 @@ function FolderFacts({ summary }: { summary: LocalFolderSummary }) {
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">
           {summary.capped ? "at least " : ""}
-          {plural(summary.cards, "review card")}
+          {plural(summary.cards, "review file")}
         </Badge>
         {tally(summary.byStatus) && (
           <span className="text-xs text-muted-foreground">
@@ -454,8 +454,8 @@ function MigrateLines({
     return (
       <p className="text-xs text-muted-foreground">
         {migratedAt
-          ? `The cloud has owned this project's cards since ${new Date(migratedAt).toLocaleString()}.`
-          : "The cloud owns this project's cards."}{" "}
+          ? `The cloud has owned this project's issues since ${new Date(migratedAt).toLocaleString()}.`
+          : "The cloud owns this project's issues."}{" "}
         The files are still on disk so you can compare them, and nothing writes
         to them again.
       </p>
@@ -464,8 +464,8 @@ function MigrateLines({
   if (!projectHasId)
     return (
       <p className="text-xs text-muted-foreground">
-        These cards are still files. Sending them needs this project's cloud id,
-        which this service has not sent yet — update it, then reopen this
+        These issues are still files. Sending them needs this project's cloud
+        id, which this service has not sent yet — update it, then reopen this
         project.
       </p>
     );
@@ -481,7 +481,7 @@ function MigrateLines({
       ) : (
         <p className="text-xs text-muted-foreground">
           {[
-            `${plural(preview?.cards ?? 0, "card")} and ${plural(preview?.checklistItems ?? 0, "checklist item")} would be sent`,
+            `${plural(preview?.cards ?? 0, "issue")} and ${plural(preview?.checklistItems ?? 0, "checklist item")} would be sent`,
             (preview?.inferredCheckedAt ?? 0) > 0
               ? `${plural(preview?.inferredCheckedAt ?? 0, "ticked box")} arrive with an approximate date — the files never recorded when they were ticked`
               : "",
@@ -489,7 +489,7 @@ function MigrateLines({
               ? `${plural(preview?.attachments ?? 0, "linked file")} recorded as references`
               : "",
             preview?.duplicateTaskIds.length
-              ? `two cards claim ${preview.duplicateTaskIds.join(", ")} — one of each pair is reported instead of imported`
+              ? `two files claim ${preview.duplicateTaskIds.join(", ")} — one of each pair is reported instead of imported`
               : "",
           ]
             .filter(Boolean)

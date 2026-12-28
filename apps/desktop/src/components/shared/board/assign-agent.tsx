@@ -241,7 +241,7 @@ export function useAssignAgent(card: BoardCard) {
       if (!approved)
         return (
           useBoard.getState().error ??
-          "The card changed before the approvals saved. Look again."
+          "The issue changed before the approvals saved. Look again."
         );
       current = approved;
     }
@@ -285,7 +285,7 @@ export function useAssignAgent(card: BoardCard) {
     const boardId = useBoard.getState().active?.id;
     if (!project || !slug || !surface) return "This project is not open here.";
     if (!isBoardId(boardId))
-      return "This project has no board to take a card from.";
+      return "This project has no board to take an issue from.";
     const last = await surface.lastSettings().catch(() => DEFAULT_SETTINGS);
     const base = settingsFor(agent, last);
     const wanted = knobs?.permission ?? base.permission;
@@ -578,8 +578,8 @@ function AssignAgentDialog({
             {gate?.ready
               ? `${agent} could not start on ${name}.`
               : blocked.length
-                ? `${blocked.join(", ")} ${blocked.length === 1 ? "has" : "have"} no recommended option, so nothing can be approved for you. Pick on the card, or have ${agent} review the open decisions with you first.`
-                : `${picks.length === 1 ? "One decision is" : `${picks.length} decisions are`} still open. Approve the recommended ${picks.length === 1 ? "option" : "options"} and ${agent} starts on the card straight away:`}
+                ? `${blocked.join(", ")} ${blocked.length === 1 ? "has" : "have"} no recommended option, so nothing can be approved for you. Pick on the issue, or have ${agent} review the open decisions with you first.`
+                : `${picks.length === 1 ? "One decision is" : `${picks.length} decisions are`} still open. Approve the recommended ${picks.length === 1 ? "option" : "options"} and ${agent} starts on the issue straight away:`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {!gate?.ready && !blocked.length && picks.length > 0 && (

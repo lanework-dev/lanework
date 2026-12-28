@@ -98,7 +98,7 @@ export function parsePatch(value: unknown): BoardCardPatch {
       !row.title.trim() ||
       row.title.length > 500
     )
-      throw new Error("A card needs a title");
+      throw new Error("An issue needs a title");
     patch.title = row.title.trim();
   }
   if ("body" in row) {
@@ -203,7 +203,7 @@ export function parsePatch(value: unknown): BoardCardPatch {
   }
   if ("type" in row) {
     if (row.type !== "epic" && row.type !== "issue" && row.type !== "task")
-      throw new Error("That card type is not one this board uses");
+      throw new Error("That issue type is not one this board uses");
     patch.type = row.type;
   }
   return patch;
@@ -512,12 +512,12 @@ export const KEY = /^[a-z0-9]+(-[a-z0-9]+)*$/;
  */
 export function parseDraft(value: unknown): BoardCardDraft {
   if (!value || typeof value !== "object")
-    throw new Error("A card needs a title");
+    throw new Error("An issue needs a title");
   const raw = value as Record<string, unknown>;
 
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   if (!title || title.length > 200)
-    throw new Error("A card needs a title of 1-200 characters");
+    throw new Error("An issue needs a title of 1-200 characters");
 
   const key = (input: unknown, field: string): string | undefined => {
     if (input === undefined || input === null || input === "") return undefined;

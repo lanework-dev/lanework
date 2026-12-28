@@ -235,3 +235,17 @@ function makeFake(): DesktopHarnessApi | null {
     },
   };
 }
+
+/**
+ * Whether a CLI is on this machine: null until main's first list, and true
+ * for one whose version could not be read, which is a fault of its own.
+ */
+export function useHarnessInstalled(): (agent: HarnessAgent) => boolean | null {
+  const list = useHarness((state) => state.list);
+  const loaded = useHarness((state) => state.loaded);
+  return (agent) => {
+    if (!loaded) return null;
+    const info = list.find((entry) => entry.agent === agent);
+    return !!info && (info.path !== null || info.version !== null);
+  };
+}

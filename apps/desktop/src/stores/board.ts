@@ -879,7 +879,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
       remember(next, get().cursor);
     } catch (error) {
       set({
-        error: ipcMessage(error, "Could not load more cards. Try again."),
+        error: ipcMessage(error, "Could not load more issues. Try again."),
       });
     } finally {
       set({ moreLoading: null });
@@ -1049,7 +1049,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
   createCard: async (draft) => {
     const project = get().active;
     if (!project?.id)
-      return { error: "Open a project before adding a card to it." };
+      return { error: "Open a project before adding an issue to it." };
     set({ busy: "create", error: null, conflict: null });
     try {
       const result = await desktopSurface("projects").board.create(
@@ -1075,7 +1075,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
     } catch (error) {
       const message = ipcMessage(
         error,
-        "That card was not created. Try again.",
+        "That issue was not created. Try again.",
       );
       set({ error: message });
       return { error: message };
@@ -1099,7 +1099,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
     } catch (error) {
       const message = ipcMessage(
         error,
-        "That card was not deleted. Try again.",
+        "That issue was not deleted. Try again.",
       );
       set({ error: message });
       return { error: message };
@@ -1332,7 +1332,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
     try {
       return await desktopSurface("projects").board.card(project.id, cardId);
     } catch (error) {
-      set({ error: ipcMessage(error, "Could not read that card.") });
+      set({ error: ipcMessage(error, "Could not read that issue.") });
       return null;
     }
   },
@@ -1485,8 +1485,8 @@ export const useBoard = create<BoardState>()((set, get) => ({
         detailError: card
           ? null
           : /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(taskId)
-            ? `No card called ${taskId}.`
-            : "This card could not be found.",
+            ? `No issue called ${taskId}.`
+            : "This issue could not be found.",
         // NOTE: Cleared here, not only in `closeIssue`. Opening a card from
         // another one (a sub-issue link) never unmounts the page, so a stale
         // thread would sit under the new card until its own read landed.
@@ -1504,7 +1504,7 @@ export const useBoard = create<BoardState>()((set, get) => ({
       if (mine !== ticket.detail) return;
       set({
         detailLoading: false,
-        detailError: ipcMessage(error, "Could not load that card. Try again."),
+        detailError: ipcMessage(error, "Could not load that issue. Try again."),
       });
     }
   },

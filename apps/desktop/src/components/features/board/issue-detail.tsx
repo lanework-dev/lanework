@@ -150,7 +150,7 @@ export function IssueDetail() {
           {loading && !card && <IssueDetailSkeleton />}
           {error && !card && (
             <ErrorState
-              title="Could not open this card"
+              title="Could not open this issue"
               message={error}
               onRetry={() => void openIssue(taskId)}
             />
@@ -176,7 +176,7 @@ export function IssueDetail() {
       {railShown && (
         <aside
           id={PROPERTIES_ID}
-          aria-label="Card properties"
+          aria-label="Issue properties"
           className={cn(
             "border-border bg-background flex w-72 shrink-0 flex-col border-l",
             narrow &&

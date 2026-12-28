@@ -800,7 +800,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           : edited
             ? `${entry?.configPath} has a lanework URL Lanework did not write, so it stays as it is.`
             : chosen === "worker"
-              ? `Only the five tools for working a card, so ${name} loads a smaller tool list. Changing it asks ${name} to log in again.`
+              ? `Only the five tools for working an issue, so ${name} loads a smaller tool list. Changing it asks ${name} to log in again.`
               : `Every board tool. Changing it asks ${name} to log in again.`,
       keywords:
         "mcp tools toolset worker full tool list context size codex claude opencode",
@@ -843,7 +843,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
       label: "Save progress for the next agent",
       description: why(
         status?.claude ?? NO_HOOK,
-        "Leaves a checkpoint on the card after each turn, so another agent can continue.",
+        "Leaves a checkpoint on the issue after each turn, so another agent can continue.",
       ),
       keywords: "handoff checkpoint resume quota usage limit claude hook stop",
       control: switchFor("claude-code", status?.claude),
@@ -902,7 +902,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         codexApproval.description ??
         why(
           codex ?? NO_HOOK,
-          "Leaves a checkpoint on the card after each turn, so another agent can continue.",
+          "Leaves a checkpoint on the issue after each turn, so another agent can continue.",
         ),
       keywords: "codex handoff checkpoint resume hook approve approved trust",
       control: codexApproval.action ? (
@@ -949,7 +949,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
       label: "Save progress for the next agent",
       description: why(
         opencode ?? NO_HOOK,
-        "Leaves a checkpoint on the card after each turn, so another agent can continue. Added as a plugin OpenCode loads when it starts.",
+        "Leaves a checkpoint on the issue after each turn, so another agent can continue. Added as a plugin OpenCode loads when it starts.",
       ),
       keywords: "opencode handoff checkpoint resume hook plugin",
       control: switchFor("opencode", opencode),

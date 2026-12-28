@@ -218,7 +218,7 @@ function describe(
     case "board_view":
       return { event: "Phone viewed the board" };
     case "board_card":
-      return { event: "Phone opened a card" };
+      return { event: "Phone opened an issue" };
     case "held_send_outcome":
       return {
         event: "Held prompt ended",

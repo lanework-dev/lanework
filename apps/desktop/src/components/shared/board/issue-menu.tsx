@@ -181,7 +181,7 @@ export function DeleteIssueDialog({
               void archiveCard(card.id);
             }}
           >
-            Delete card
+            Delete issue
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

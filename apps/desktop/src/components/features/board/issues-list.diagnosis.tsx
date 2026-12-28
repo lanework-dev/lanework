@@ -143,8 +143,8 @@ export function DiagnosticsBanner({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="font-medium">
           {total === 1
-            ? "1 card needs attention"
-            : `${total} cards need attention`}
+            ? "1 issue needs attention"
+            : `${total} issues need attention`}
         </span>
         <span className="text-muted-foreground truncate">
           {breakdown(counts)}

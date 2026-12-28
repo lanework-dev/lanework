@@ -33,38 +33,46 @@ const TONE = {
 } as const;
 
 /** A mock of the app at this tone: a header, then a panel of rows. */
-function Preview({ tone }: { tone: keyof typeof TONE }) {
+function Preview({ tone, small }: { tone: keyof typeof TONE; small: boolean }) {
   const c = TONE[tone];
+  const bar = small ? "h-[3px]" : "h-1.5";
   return (
     <div
-      className="flex h-full w-full flex-col gap-1.5 p-3"
+      className={cn(
+        "flex h-full w-full flex-col",
+        small ? "gap-1 p-2" : "gap-1.5 p-3",
+      )}
       style={{ backgroundColor: c.page }}
     >
       <div
-        className="h-1.5 w-1/2 rounded-full"
+        className={cn(bar, "w-1/2 rounded-full")}
         style={{ backgroundColor: c.bar }}
       />
       <div
-        className="h-1.5 w-2/3 rounded-full"
+        className={cn(bar, "w-2/3 rounded-full")}
         style={{ backgroundColor: c.barSoft }}
       />
       <div
         // `rounded-xs` (2px) is concentric with the card: the wrapper insets
-        // this panel by 12px inside a 14px radius, so 14 - 12 = 2. It is also
-        // the app's own `rounded-xl` card at this scale.
-        className="mt-1.5 flex flex-1 flex-col gap-2 rounded-xs p-2.5"
+        // this panel by 12px inside a 14px radius, so 14 - 12 = 2 (8px inside
+        // 10px when small). It is also the app's own `rounded-xl` card at
+        // this scale.
+        className={cn(
+          "flex flex-1 flex-col rounded-xs",
+          small ? "mt-0.5 gap-1 p-1.5" : "mt-1.5 gap-2 p-2.5",
+        )}
         style={{ backgroundColor: c.panel, border: `1px solid ${c.edge}` }}
       >
         <div
-          className="h-1.5 w-2/5 rounded-full"
+          className={cn(bar, "w-2/5 rounded-full")}
           style={{ backgroundColor: c.bar }}
         />
         <div
-          className="h-1.5 w-3/5 rounded-full"
+          className={cn(bar, "w-3/5 rounded-full")}
           style={{ backgroundColor: c.barSoft }}
         />
         <div
-          className="h-1.5 w-1/2 rounded-full"
+          className={cn(bar, "w-1/2 rounded-full")}
           style={{ backgroundColor: c.bar }}
         />
       </div>
@@ -79,13 +87,13 @@ function Preview({ tone }: { tone: keyof typeof TONE }) {
  * half-width preview, so the bars line up across the seam and it reads as one
  * window in two appearances rather than two little windows.
  */
-function SystemPreview() {
+function SystemPreview({ small }: { small: boolean }) {
   return (
     <div className="relative h-full w-full">
-      <Preview tone="light" />
+      <Preview tone="light" small={small} />
       <div className="absolute inset-y-0 right-0 w-1/2 overflow-hidden">
         <div className="absolute inset-y-0 right-0 w-[200%]">
-          <Preview tone="dark" />
+          <Preview tone="dark" small={small} />
         </div>
       </div>
     </div>
@@ -95,12 +103,21 @@ function SystemPreview() {
 /**
  * The illustrated picker for the app's appearance.
  *
- * Shared rather than owned by Settings: onboarding asks the same question on
- * its second step, and two drawings of the same choices would drift apart.
+ * Shared by Settings and onboarding, which ask the same question: two
+ * drawings of the same choices would drift apart.
  *
  * @param name keeps two radio groups apart if they ever mount together.
+ * @param size `sm` is a settings row's control; the large one fills its
+ *   parent.
  */
-export function ThemeChoice({ name = "theme" }: { name?: string }) {
+export function ThemeChoice({
+  name = "theme",
+  size = "lg",
+}: {
+  name?: string;
+  size?: "sm" | "lg";
+}) {
+  const small = size === "sm";
   const theme = usePreferences((state) => state.theme);
   const setTheme = usePreferences((state) => state.setTheme);
 
@@ -110,11 +127,15 @@ export function ThemeChoice({ name = "theme" }: { name?: string }) {
     <div
       role="radiogroup"
       aria-label="Theme"
-      // NOTE: `w-full`. Settings gives this a full-width block parent, but
-      // onboarding centres it in a flex column, where a grid of `aspect-4/3`
-      // boxes has no intrinsic width and collapses to about a third of the
-      // room, clipping all three previews.
-      className="grid w-full grid-cols-3 gap-4"
+      // NOTE: A width of its own at both sizes: a grid of `aspect-4/3` boxes
+      // has none, and in a flex parent (onboarding's column, a settings row)
+      // it collapses and clips all three previews.
+      className={cn(
+        "grid",
+        small
+          ? "grid-cols-[repeat(3,5.5rem)] gap-3"
+          : "w-full grid-cols-3 gap-4",
+      )}
     >
       {THEME_SOURCES.map((source) => {
         const selected = theme === source;
@@ -125,7 +146,10 @@ export function ThemeChoice({ name = "theme" }: { name?: string }) {
           // and the input is still a first-class control.
           <label
             key={source}
-            className="relative flex cursor-pointer flex-col gap-2"
+            className={cn(
+              "relative flex cursor-pointer flex-col",
+              small ? "gap-1.5" : "gap-2",
+            )}
           >
             <input
               type="radio"
@@ -137,7 +161,8 @@ export function ThemeChoice({ name = "theme" }: { name?: string }) {
             />
             <div
               className={cn(
-                "aspect-4/3 overflow-hidden rounded-xl",
+                "aspect-4/3 overflow-hidden",
+                small ? "rounded-lg" : "rounded-xl",
                 "transition-[box-shadow,scale] duration-150 ease-out peer-active:scale-[0.96]",
                 // Focus as an outline, not a ring. `ring` already shows the
                 // selected state, and a focus ring on the same property
@@ -152,14 +177,15 @@ export function ThemeChoice({ name = "theme" }: { name?: string }) {
               )}
             >
               {source === "system" ? (
-                <SystemPreview />
+                <SystemPreview small={small} />
               ) : (
-                <Preview tone={source} />
+                <Preview tone={source} small={small} />
               )}
             </div>
             <span
               className={cn(
-                "text-center text-sm",
+                "text-center",
+                small ? "text-xs" : "text-sm",
                 selected
                   ? "text-foreground font-medium"
                   : "text-muted-foreground",

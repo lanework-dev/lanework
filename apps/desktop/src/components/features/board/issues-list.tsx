@@ -44,6 +44,7 @@ import {
   columnOf,
   defaultStatusKeys,
   groupIssues,
+  isEmptyBoard,
   statusKeys,
 } from "#/lib/board-view";
 import { type IssueSearch, parseIssueSearch } from "#/lib/issue-search";
@@ -347,8 +348,8 @@ export function IssuesList() {
   // exception: it only sees the cards that are here. So does the attention
   // filter.
   const counts = narrowed ? undefined : view?.stats?.byColumn;
-  // "No cards yet" is about the board, not the page of it on screen.
-  const emptyBoard = view ? (view.total ?? view.cards.length) === 0 : false;
+  // "No issues yet" is about the board, not the page of it on screen.
+  const emptyBoard = view ? isEmptyBoard(view) : false;
 
   // Folded or open, by group key; unset follows the lane (done and archive
   // start folded).
@@ -509,7 +510,7 @@ export function IssuesList() {
                   loosened. */}
                 <EmptyTitle>
                   {emptyBoard
-                    ? "No cards yet"
+                    ? "No issues yet"
                     : onlyInBacklog
                       ? `${backlogCount} in Backlog`
                       : "No matches"}
@@ -520,7 +521,7 @@ export function IssuesList() {
                     : onlyInBacklog
                       ? "Backlog is hidden by default."
                       : needle
-                        ? `No card matches “${needle}”.`
+                        ? `No issue matches “${needle}”.`
                         : "Try fewer filters."}
                 </EmptyDescription>
               </EmptyHeader>

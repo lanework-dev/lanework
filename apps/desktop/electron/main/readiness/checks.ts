@@ -260,8 +260,8 @@ export function buildReport(facts: ReadinessFacts): ReadinessReport {
                 : {}),
             },
             repo.board.kind === "other"
-              ? `Agents in this folder file their cards on “${repo.board.name}”, the board this repo is linked to. Link it here instead: new cards come to this board, and the ones on “${repo.board.name}” stay there.`
-              : "This repo is not linked to a board, so an agent here cannot tell where its cards go. Link it to this board.",
+              ? `Agents in this folder file their issues on “${repo.board.name}”, the board this repo is linked to. Link it here instead: new issues come to this board, and the ones on “${repo.board.name}” stay there.`
+              : "This repo is not linked to a board, so an agent here cannot tell where its issues go. Link it to this board.",
           ),
         );
     }
@@ -276,10 +276,10 @@ export function buildReport(facts: ReadinessFacts): ReadinessReport {
           fix: "agents-md",
         },
         folder.agentsMd === null
-          ? "This folder has no AGENTS.md. It is how an agent learns where this repo's cards go."
+          ? "This folder has no AGENTS.md. It is how an agent learns where this repo's issues go."
           : outdated
             ? "AGENTS.md carries the old, long board notes. The rules now come with the lanework MCP server; replace them with the short pointer."
-            : "AGENTS.md says nothing about the Lanework board. Add the board notes so an agent knows where cards go.",
+            : "AGENTS.md says nothing about the Lanework board. Add the board notes so an agent knows where issues go.",
       ),
     );
     // Information, not a warning. The docs say Claude Code reads only
@@ -364,7 +364,7 @@ export function buildReport(facts: ReadinessFacts): ReadinessReport {
           title: "Checkpoints between agents",
           action: "agent-settings",
         },
-        `${named} does not leave a checkpoint on the card after each turn, so another agent cannot pick the work up. Turn it on in Settings › Agents › Harness.`,
+        `${named} does not leave a checkpoint on the issue after each turn, so another agent cannot pick the work up. Turn it on in Settings › Agents › Harness.`,
       ),
     );
 
@@ -375,10 +375,10 @@ export function buildReport(facts: ReadinessFacts): ReadinessReport {
           id: "legacy-reviews",
           level: "info",
           ok: false,
-          title: "Old .agents/reviews cards",
+          title: "Old .agents/reviews files",
           action: "import-cards",
         },
-        "This folder still has cards in .agents/reviews from before they moved to the board. Import them onto the board.",
+        "This folder still has issues in .agents/reviews from before they moved to the board. Import them onto the board.",
       ),
     );
 

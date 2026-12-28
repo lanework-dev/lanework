@@ -1,5 +1,6 @@
 import {
   Outlet,
+  useMatch,
   useNavigate,
   useParams,
   useSearch,
@@ -12,6 +13,7 @@ import {
   ResizablePanelGroup,
 } from "#/components/ui/resizable";
 import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { isEmptyBoard } from "#/lib/board-view";
 import { parseIssueSearch } from "#/lib/issue-search";
 import { useBoard } from "#/stores/board";
 import { usePresencePoll } from "#/stores/board-presence";
@@ -74,6 +76,18 @@ export function IssuesLayout() {
     if (focusMode) panel.collapse();
     else panel.expand();
   }, [focusMode, listRef]);
+
+  // An empty board has nothing to list or to pick: the index's one empty
+  // state (`IssuesEmpty`) takes the whole screen. Writing the first issue
+  // brings the two panes.
+  const onIndex = useMatch({
+    from: "/_app/w/$slug/issues/",
+    shouldThrow: false,
+  });
+  const empty = useBoard((state) =>
+    state.view ? isEmptyBoard(state.view) : false,
+  );
+  if (onIndex && empty) return <Outlet />;
 
   return (
     <>

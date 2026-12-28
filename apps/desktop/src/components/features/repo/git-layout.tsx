@@ -37,7 +37,7 @@ import { CommitDetail } from "./commit-detail";
 import { GitTabs, useGitTabNavigate } from "./git-tabs";
 import { HistoryEmpty } from "./history-empty";
 import { HistoryFileFilter } from "./history-file";
-import { HistoryList, HistoryRefresh } from "./history-list";
+import { HistoryList, HistoryRefresh, useHistorySource } from "./history-list";
 
 /**
  * The History pane's header: the open commit's subject, as a pull request's
@@ -70,12 +70,14 @@ function HistoryColumn({
   shown,
   query,
   file,
+  paneSays,
   onOpen,
 }: {
   slug: string;
   shown: boolean;
   query: string;
   file: HistoryFile | null;
+  paneSays: boolean;
   onOpen: () => void;
 }) {
   const openHistory = useWorktree((state) => state.openHistory);
@@ -100,6 +102,7 @@ function HistoryColumn({
       key={file ? `${file.folder}:${file.path}` : ""}
       query={query}
       file={file}
+      paneSays={paneSays}
       onOpen={onOpen}
     />
   );
@@ -240,6 +243,10 @@ export function GitLayout({
       : state.history.length > 0,
   );
 
+  const log = useHistorySource(slug, file);
+  const noCommits =
+    log.read && !log.loading && !log.error && log.commits.length === 0;
+
   const ready = state?.kind === "ready" ? state : null;
   const files = ready?.files ?? [];
   // A file of a second linked folder needs nothing of the primary one, which
@@ -358,12 +365,9 @@ export function GitLayout({
           {files.length ? (
             <ChangesList files={files} />
           ) : (
-            <div className="flex min-h-0 flex-1">
-              <RepoMessage
-                title="No changes"
-                description="The working tree matches the last commit."
-              />
-            </div>
+            // The pane says there is nothing; this only holds the commit
+            // box at the foot.
+            <div className="min-h-0 flex-1" />
           )}
           <CommitBox
             files={files}
@@ -380,6 +384,7 @@ export function GitLayout({
             shown={tab === "history"}
             query={query}
             file={file}
+            paneSays={!historySha}
             onOpen={() => setPressedAt(Date.now())}
           />
         </Shown>
@@ -396,8 +401,8 @@ export function GitLayout({
             <ChangesDiff slug={slug} files={files} />
           ) : (
             <RepoMessage
-              title="Nothing to review"
-              description="Edit a file in this repository and its diff appears here."
+              title="No changes"
+              description="The working tree matches the last commit. Edit a file and its diff appears here."
             />
           )}
         </Shown>
@@ -413,7 +418,11 @@ export function GitLayout({
               pressedAt={pressedAt}
             />
           ) : (
-            <HistoryEmpty />
+            <HistoryEmpty
+              none={noCommits}
+              file={file}
+              onChanges={() => go("changes")}
+            />
           )}
         </Shown>
       )}

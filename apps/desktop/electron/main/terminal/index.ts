@@ -291,7 +291,7 @@ async function cardFor(
   if (!isCardBrief(value)) throw new Error("Unknown card");
   const { project: known } = await knownProject(project);
   if (!isBoardId(known.id))
-    throw new Error("This project has no board to take a card from.");
+    throw new Error("This project has no board to take an issue from.");
   // NOTE: Copied field by field, as `isCardBrief` checked them: the dial's
   // knobs (PD-08) become a CLI flag and fixed words in the host.
   const { autonomy } = value;

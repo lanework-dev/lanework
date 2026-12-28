@@ -215,6 +215,8 @@ export function FilesTree({
   base,
   loaded,
   changes,
+  newFile,
+  onNewFile,
   onRefresh,
   refreshing,
 }: {
@@ -223,6 +225,10 @@ export function FilesTree({
   base: FileListing;
   loaded: Record<string, FileListing>;
   changes: WorktreeFile[];
+  /** Name a new file at the top now, as this tree's own New file does. */
+  newFile: boolean;
+  /** `newFile` was taken. */
+  onNewFile: () => void;
   /** Reads the tree again: the same read as the title bar's Refresh. */
   onRefresh: () => void;
   refreshing: boolean;
@@ -496,6 +502,12 @@ export function FilesTree({
     }
     model.scrollToPath(placeholder, { offset: "nearest" });
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per press
+  useEffect(() => {
+    if (!newFile) return;
+    onNewFile();
+    newEntry("", "file");
+  }, [newFile]);
 
   /**
    * Moves `from` into `toDir` (`''` for the top) once main has, then rebuilds

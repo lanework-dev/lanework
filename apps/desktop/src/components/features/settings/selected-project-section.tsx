@@ -604,23 +604,26 @@ export function SelectedProjectSection({
             Folders
           </Button>
         </Row>
-        <Row
-          label="Import from local"
-          description="Bring the folder's review cards onto the board."
-        >
-          {/* Not disabled without a cloud id, unlike Rename and Delete: the
-              panel still reads the folder and says what is in it, the one
-              place that answers "where did my cards go?". */}
-          <Button
-            size="lg"
-            className={SETTINGS_BUTTON}
-            variant="outline"
-            aria-label={`Import from local into ${project.name}`}
-            onClick={() => onImport(project)}
+        {/* Review files are only imported onto a cloud board. */}
+        {!isLocalProject(project) && (
+          <Row
+            label="Import from local"
+            description="Bring the folder's review files onto the board as issues."
           >
-            Import from local
-          </Button>
-        </Row>
+            {/* Not disabled without a cloud id, unlike Rename and Delete: the
+                panel still reads the folder and says what is in it, the one
+                place that answers "where did my issues go?". */}
+            <Button
+              size="lg"
+              className={SETTINGS_BUTTON}
+              variant="outline"
+              aria-label={`Import from local into ${project.name}`}
+              onClick={() => onImport(project)}
+            >
+              Import from local
+            </Button>
+          </Row>
+        )}
         <ProjectDefaultRow slug={project.slug} />
         {extraRows}
       </SettingsCard>
@@ -713,7 +716,7 @@ export function SelectedProjectSection({
               {project.name}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Every card on this board is deleted for good, archived ones too,
+              Every issue on this board is deleted for good, archived ones too,
               with their checklists, comments and history. There is no undo. The
               project, its lanes, categories and members stay, and task ids
               start again from 01. Review files on this machine are not touched.

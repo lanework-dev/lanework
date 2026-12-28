@@ -16,7 +16,7 @@ const HEADERS: Record<AttentionKind, string> = {
   blocked: "Waiting for you",
   plan: "Plans to approve",
   report: "Finished runs",
-  card: "Cards",
+  card: "Issues",
 };
 
 /** The screen that lists the rest of a kind, for "N more". */

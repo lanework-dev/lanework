@@ -887,7 +887,7 @@ export function RoutineForm({
                     {
                       label: "Allow writes",
                       description:
-                        "Off keeps runs read-only. Commit, push, release and moving a card to done always ask.",
+                        "Off keeps runs read-only. Commit, push, release and moving an issue to done always ask.",
                       control: (
                         <Switch
                           aria-label="Allow writes"

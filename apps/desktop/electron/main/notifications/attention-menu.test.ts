@@ -42,7 +42,7 @@ describe("the menu bar's list", () => {
     ];
     assert.deepEqual(
       attentionSections(items, nameOf).map((section) => section.header),
-      ["Waiting for you", "Plans to approve", "Finished runs", "Cards"],
+      ["Waiting for you", "Plans to approve", "Finished runs", "Issues"],
     );
     assert.equal(dockCount(items), 3);
   });

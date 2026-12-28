@@ -184,7 +184,7 @@ export const useShip = create<ShipStore>((set, get) => {
       if (mine === ticket.card) set({ card, doneLane, cardError: null });
     } catch (error) {
       if (mine === ticket.card)
-        set({ cardError: ipcMessage(error, "The card could not be read.") });
+        set({ cardError: ipcMessage(error, "The issue could not be read.") });
     }
   }
 
@@ -340,7 +340,7 @@ export const useShip = create<ShipStore>((set, get) => {
     finish: async () => {
       const { card } = get();
       if (!card) return;
-      await step("done", "The card did not move.", async (slug) => {
+      await step("done", "The issue did not move.", async (slug) => {
         const project = projectIdOf(slug);
         if (!project) throw new Error("This project has no board.");
         const lane = await readDoneLane(project);

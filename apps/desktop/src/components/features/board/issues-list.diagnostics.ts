@@ -176,7 +176,7 @@ function openParentRule(card: BoardCard, ctx: Context): Diagnosis | null {
     return {
       kind: "open-parent",
       reason: `Under way while its parent, ${label(parent)}, is not done.`,
-      action: "Finish the parent first, or move this card back until it is.",
+      action: "Finish the parent first, or move this issue back until it is.",
     };
   const blocker = blockersOf(card, ctx.links)
     .map((id) => open(id))
@@ -186,7 +186,7 @@ function openParentRule(card: BoardCard, ctx: Context): Diagnosis | null {
       kind: "open-parent",
       reason: `Under way while ${label(blocker)}, which blocks it, is not done.`,
       action:
-        "Finish the blocking card first, or unlink it if it no longer blocks this one.",
+        "Finish the blocking issue first, or unlink it if it no longer blocks this one.",
     };
   return null;
 }
@@ -239,7 +239,7 @@ function forgotStatusRule(card: BoardCard, ctx: Context): Diagnosis | null {
   const when = relativeTime(new Date(last).toISOString(), ctx.now);
   return {
     kind: "forgot-status",
-    reason: `Every verify item was ticked ${when}, yet the card is still under way.`,
+    reason: `Every verify item was ticked ${when}, yet the issue is still under way.`,
     action: ctx.reviewLane
       ? `Move it to ${ctx.reviewLane} if the work is finished.`
       : "Move it to a done lane if the work shipped.",
@@ -290,7 +290,7 @@ export function diagnoseBoard(
       found.push({
         kind: "cycle",
         reason:
-          "Part of a circle of blocking links, so no card in it can finish first.",
+          "Part of a circle of blocking links, so no issue in it can finish first.",
         action: "Unlink one of the blocking links to break the circle.",
       });
     const streams = streamCycleRule(card);

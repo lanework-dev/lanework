@@ -54,8 +54,8 @@ test("production SPA supports native IPC, navigation and persisted preferences",
     // coverage `settings.spec.ts` cannot give, because it never quits the app.
     await page.getByRole("link", { name: "Appearance", exact: true }).click();
     await page
-      .getByRole("group", { name: "Theme" })
-      .getByRole("button", { name: "Dark" })
+      .getByRole("radiogroup", { name: "Theme" })
+      .getByRole("radio", { name: "Dark" })
       .click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     if (process.platform === "darwin")
@@ -122,6 +122,9 @@ test("production SPA supports native IPC, navigation and persisted preferences",
       // FE-206 (17d131f): the project's Assistant.
       "assistant",
       "broadcast",
+      // FE-285: the Browser tab, and which browser a link opens in.
+      "browser",
+      "links",
       // FE-280: there in a release too, where main refuses it.
       "pick",
     ]);
@@ -149,9 +152,9 @@ test("production SPA supports native IPC, navigation and persisted preferences",
     await page.getByRole("link", { name: "Appearance", exact: true }).click();
     await expect(
       page
-        .getByRole("group", { name: "Theme" })
-        .getByRole("button", { name: "Dark" }),
-    ).toHaveAttribute("aria-pressed", "true");
+        .getByRole("radiogroup", { name: "Theme" })
+        .getByRole("radio", { name: "Dark" }),
+    ).toBeChecked();
   } finally {
     await reopened.close();
     await removeProfile(profile);

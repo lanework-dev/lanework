@@ -20,6 +20,7 @@ import {
 } from "#/components/ui/popover";
 import { settingsTitle } from "#/lib/settings-catalog";
 import { useBoard } from "#/stores/board";
+import { useHarnessInstalled } from "#/stores/harness";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 
 const PROJECT_PAGE = /^\/settings\/projects\/([^/]+)\/?$/;
@@ -51,6 +52,7 @@ function HarnessSwitcher({
 }) {
   const navigate = useNavigate();
   const enabled = useEnabledHarnesses();
+  const installed = useHarnessInstalled();
   const [open, setOpen] = useState(false);
   const current = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -129,7 +131,10 @@ function HarnessSwitcher({
                     className="size-4 shrink-0"
                   />
                   <span className="truncate">{HARNESS_NAMES[agent]}</span>
-                  <HarnessStateBadge on={enabled[agent]} />
+                  <HarnessStateBadge
+                    on={enabled[agent]}
+                    installed={installed(agent) ?? true}
+                  />
                   {agent === cli && (
                     <HugeiconsIcon
                       icon={Tick02Icon}

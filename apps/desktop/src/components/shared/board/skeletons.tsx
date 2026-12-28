@@ -56,7 +56,7 @@ export function IssueDetailSkeleton() {
   return (
     <div
       role="status"
-      aria-label="Loading this card"
+      aria-label="Loading this issue"
       className="flex min-w-0 flex-col gap-5 px-6 py-6"
     >
       <Skeleton className="h-6 w-2/3" />
@@ -83,7 +83,7 @@ export function PropertiesSkeleton() {
   return (
     <div
       role="status"
-      aria-label="Loading this card's properties"
+      aria-label="Loading this issue's properties"
       className="flex flex-col gap-0.5"
     >
       {[0, 1, 2, 3].map((row) => (
