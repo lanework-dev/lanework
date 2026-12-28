@@ -191,6 +191,7 @@ test("sync publishes a new branch, pushes, pulls and refuses bad remotes", async
     const other = await realpath(await mkdtemp(join(tmpdir(), "lanew-other-")));
     try {
       git(other, "clone", "-q", "-b", "feature", origin, ".");
+      git(other, "config", "commit.gpgsign", "false");
       git(
         other,
         "-c",

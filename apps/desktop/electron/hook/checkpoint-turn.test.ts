@@ -360,6 +360,8 @@ function repo(name: string, remote: string): string {
   const run = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, stdio: "ignore" });
   run("init", "-q");
+  // Not signed as the developer's own commits may be: a signer can be slow.
+  run("config", "commit.gpgsign", "false");
   run("remote", "add", "origin", remote);
   writeFileSync(join(root, "a.txt"), "hello\n");
   return root;

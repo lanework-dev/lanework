@@ -1927,12 +1927,16 @@ test("FE-38: an agent's view shows its conversation's numbers and Claude's recap
     ]);
     // The cost says what it is: an estimate, sub-agents in it (V5).
     // The value is above; the note is the row's tooltip.
-    await claudeUsage.getByRole("term").filter({ hasText: "Cost" }).hover();
-    await expect(
-      page.locator('[data-slot="tooltip-content"]').filter({
-        hasText: /^An estimate at API prices.*sub-agents\./,
-      }),
-    ).toBeVisible();
+    // ⚠️ Hovered again until it shows, as the row above.
+    await expect(async () => {
+      await page.mouse.move(0, 0);
+      await claudeUsage.getByRole("term").filter({ hasText: "Cost" }).hover();
+      await expect(
+        page.locator('[data-slot="tooltip-content"]').filter({
+          hasText: /^An estimate at API prices.*sub-agents\./,
+        }),
+      ).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await page.keyboard.press("Escape");
     // Claude's newer recap, one line until opened (D4).
     const recap = claude.getByRole("region", { name: "Recap" });
@@ -3155,6 +3159,8 @@ test("hidden, page headers clear the window controls and nothing touches its edg
       "user.email=t@example.com",
       "-c",
       "user.name=T",
+      "-c",
+      "commit.gpgsign=false",
       "commit",
       "-q",
       "--allow-empty",

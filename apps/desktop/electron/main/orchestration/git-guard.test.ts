@@ -44,7 +44,14 @@ import {
 // the hooks a worker's env points git at, layer 3 the audit when it ends.
 
 const session = "00000000-0000-4000-8000-000000000001";
-const IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+const IDENTITY = [
+  "-c",
+  "user.name=Test",
+  "-c",
+  "user.email=test@example.com",
+  "-c",
+  "commit.gpgsign=false",
+];
 
 /** The test process's env, with nothing that would point git elsewhere. */
 function cleanEnv(): Record<string, string> {

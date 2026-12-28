@@ -419,6 +419,7 @@ test("a sign-in outlives a restart, until the browsing data is cleared", async (
     await expect.poll(() => pages(application)).toEqual([`${base}/login`]);
     const next = await relaunch();
     await openTab(next.page, `${base}/me`);
+    await expect.poll(() => pages(next.application)).toEqual([`${base}/me`]);
     const says = () =>
       inPage<string>(next.application, next.page, "document.body.innerText");
     await expect.poll(says).toBe("signed in");
