@@ -47,6 +47,8 @@ export interface UsageView {
   plan: string | null;
   /** Why the newest read failed; the numbers shown are the last known. */
   error: string | null;
+  /** That failure is the sign-in having run out. */
+  expired?: boolean;
   /** The strip's short word when there are no numbers. */
   empty: string;
   /** Why there are no subscription limits: an API key, a cloud provider. */
@@ -153,6 +155,7 @@ export function claudeView(usage: ClaudeUsage | null): UsageView | null {
     planNote: claudePlanNote(usage),
     resets: null,
     error: usage.error ? ERROR_TEXT[usage.error] : null,
+    expired: usage.error === "expired",
     empty: usage.error === "expired" ? "expired" : "—",
   };
 }

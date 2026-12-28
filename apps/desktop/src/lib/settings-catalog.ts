@@ -110,10 +110,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         to: "/settings/usage",
-        label: "Usage forecast",
+        label: "Usage",
         icon: Analytics01Icon,
         keywords:
-          "usage quota limit forecast warning island five hour weekly reset margin",
+          "usage quota limit accounts account left claude codex antigravity sign in forecast warning island five hour weekly reset margin",
       },
       {
         to: "/settings/reports",

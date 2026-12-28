@@ -679,17 +679,25 @@ const finite = (value: unknown): value is number =>
 /**
  * A test run's stand-in for other accounts' quotas: the JSON file
  * `LANEWORK_TEST_ACCOUNT_USAGE` names, `{ "<harness>:<id>": { "five-hour":
- * 12, "weekly": { "usedPercent": 40, "resetsAt": 1767225600000 } } }`.
+ * 12, "weekly": { "usedPercent": 40, "resetsAt": 1767225600000 } } }`. An
+ * entry of "failed" or "expired" is a read that went wrong that way.
  */
 function accountUsageSeam(profile: HarnessInstance): WindowsRead {
   const file = testEnv("LANEWORK_TEST_ACCOUNT_USAGE");
   if (!file) return {};
+  let entry: unknown = null;
   try {
     const all: unknown = JSON.parse(readFileSync(file, "utf8"));
-    const entry =
-      all && typeof all === "object"
-        ? (all as Record<string, unknown>)[`${profile.harness}:${profile.id}`]
-        : null;
+    if (all && typeof all === "object")
+      entry = (all as Record<string, unknown>)[
+        `${profile.harness}:${profile.id}`
+      ];
+  } catch {
+    return {};
+  }
+  if (entry === "expired") throw new SignInExpired();
+  if (entry === "failed") throw new Error("Usage read failed");
+  try {
     if (!entry || typeof entry !== "object") return {};
     const read: WindowsRead = {};
     for (const [key, value] of Object.entries(entry)) {
@@ -710,12 +718,19 @@ function accountUsageSeam(profile: HarnessInstance): WindowsRead {
   }
 }
 
+/** The account's sign-in no longer reads its usage: it has to be renewed. */
+export class SignInExpired extends Error {}
+
 /**
  * A harness instance's quota windows, read now with its own credential:
  * what Settings and the island show for each instance (FE-197/D4a).
  *
  * Uncached and never recorded in the usage history, which is the default
- * instance's alone; the caller caches. Nothing when it cannot be read.
+ * instance's alone; the caller caches. Nothing when the account reports no
+ * quota (an API key, say).
+ *
+ * @throws {SignInExpired} When the account's own token has run out.
+ * @throws When the read failed any other way.
  *
  * NOTE: Never a real account in a test run: a spec's instances answer from
  * `LANEWORK_TEST_ACCOUNT_USAGE` only.
@@ -733,7 +748,11 @@ export async function instanceUsage(
         readCredential: () =>
           readClaudeCredential(dir ? { configDir: dir } : {}),
       });
-      return result.ok ? windowsOf([result.primary, result.secondary]) : {};
+      if (result.ok) return windowsOf([result.primary, result.secondary]);
+      if (result.error === "expired") throw new SignInExpired();
+      // "unavailable": no subscription token, or one with no usage to read.
+      if (result.error === "failed") throw new Error("Usage read failed");
+      return {};
     }
     case "codex": {
       const cli = await codexCli();
@@ -748,6 +767,7 @@ export async function instanceUsage(
       // another account runs `agy usage` under its own private home.
       if (profile.isDefault) {
         await refreshAgy(AGY_FRESH_MS);
+        if (agyQuota) failedAgyRead(agyQuota.result);
         return fullestWindows(antigravityWindowsNow());
       }
       const agy = await usableAgy();
@@ -757,11 +777,18 @@ export async function instanceUsage(
         version: agy.version,
         instanceId: profile.id,
       });
+      failedAgyRead(result);
       return result.ok ? fullestWindows(result.windows) : {};
     }
     default:
       return {};
   }
+}
+
+/** Throws for a read of `agy usage` that failed, not one with nothing to say. */
+function failedAgyRead(result: AgyUsageResult): void {
+  if (!result.ok && result.reason === "failed")
+    throw new Error("Usage read failed");
 }
 
 /**

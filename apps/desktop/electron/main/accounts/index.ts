@@ -33,7 +33,7 @@ import {
   routineInstance,
   switcherOf,
 } from "./instances";
-import { forgetQuotas, instanceQuota } from "./quota";
+import { forgetQuotas, instanceQuota, signInStarted } from "./quota";
 import { ACCOUNT_HARNESSES, adapterFor } from "./registry";
 
 function list(): InstancesList {
@@ -233,8 +233,9 @@ export function registerAccounts(devUrl?: string): void {
     probeInstance(instanceArg(args, "probe")),
   );
   handle(instanceChannels.startLogin, devUrl, (args) => {
-    forgetQuotas();
-    return startLogin(instanceArg(args, "startLogin"));
+    const instance = instanceArg(args, "startLogin");
+    signInStarted(instance.id);
+    return startLogin(instance);
   });
   // NOTE: An instance alone; only percentages and times come back.
   handle(instanceChannels.quota, devUrl, (args) =>

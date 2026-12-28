@@ -1,12 +1,16 @@
 import { MoreHorizontalIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useEffect, useState } from "react";
-import { accountName } from "#/components/shared/accounts/instance-picker.utils";
+import { AccountSignInButton } from "#/components/shared/accounts/account-sign-in-button";
 import {
-  HarnessAccountState,
-  HarnessOrgBadge,
-} from "#/components/shared/agents/harness-account";
-import { TextSkeleton } from "#/components/shared/loading/skeletons";
+  InstanceAccountLine,
+  InstanceLimits,
+  type Limits,
+  signInExpired,
+} from "#/components/shared/accounts/instance-limits";
+import { accountName } from "#/components/shared/accounts/instance-picker.utils";
+import { useInstanceDetails } from "#/components/shared/accounts/use-instance-details";
+import { HarnessOrgBadge } from "#/components/shared/agents/harness-account";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import {
   AlertDialog,
@@ -35,21 +39,8 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Input } from "#/components/ui/input";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "#/components/ui/tooltip";
-import {
-  clamp,
-  resetDuration,
-  type UsageView,
-  type UsageWindow,
-  updatedText,
-  usageTone,
-} from "#/lib/agent-usage";
+import type { UsageView } from "#/lib/agent-usage";
 import { ipcMessage } from "#/lib/ipc-error";
-import { cn } from "#/lib/utils";
 import { useAntigravity } from "#/stores/antigravity";
 import {
   instancesSurface,
@@ -90,36 +81,6 @@ export interface HarnessInstancesCard {
   action: ReactNode;
   /** One row per instance, then the problem, if any. */
   body: ReactNode;
-}
-
-/**
- * Who each instance is signed in as, and each added one's quota, read when
- * the list changes and again when the window refocuses (the user coming back
- * from signing in in Terminal).
- */
-export function useInstanceDetails(
-  instances: readonly HarnessInstance[],
-  /** Whether the default has a live usage view; without one it is read too. */
-  hasLive = true,
-) {
-  const probe = useInstances((state) => state.probe);
-  const readQuota = useInstances((state) => state.readQuota);
-  const key = instances.map((entry) => entry.id).join(" ");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `instances`.
-  useEffect(() => {
-    if (!key) return;
-    const read = () => {
-      for (const entry of instances) {
-        void probe(entry.id);
-        // The default's quota is the live view the terminal bar polls, when
-        // its harness has one.
-        if (!entry.isDefault || !hasLive) void readQuota(entry.id);
-      }
-    };
-    read();
-    window.addEventListener("focus", read);
-    return () => window.removeEventListener("focus", read);
-  }, [key, probe, readQuota, hasLive]);
 }
 
 /**
@@ -348,17 +309,6 @@ export function useHarnessInstancesCard(
 }
 
 /**
- * Where an instance's limits come from: the live view for the default, this
- * page's read for the others, `"reading"` while that read runs, or null when
- * there are none.
- */
-type Limits =
-  | { kind: "live"; view: UsageView }
-  | { kind: "read"; quota: InstanceQuota }
-  | "reading"
-  | null;
-
-/**
  * One instance in the card.
  *
  * Its name and organization over its state on the left, its limits beside
@@ -398,6 +348,7 @@ function InstanceRow({
 }) {
   const kind = instance.harness;
   const signedIn = !!who?.signedIn;
+  const expired = signedIn && signInExpired(limits);
   const hasMenu = !agy || agy.signedIn || !instance.isDefault;
   return (
     <div
@@ -412,29 +363,20 @@ function InstanceRow({
             </span>
             {who?.signedIn && <HarnessOrgBadge kind={kind} account={who} />}
           </div>
-          <InstanceAccountLine kind={kind} who={who} signingIn={signingIn} />
+          <InstanceAccountLine
+            kind={kind}
+            who={who}
+            signingIn={signingIn}
+            expired={expired}
+          />
         </div>
         <div className="flex shrink-0 items-center gap-2 self-center @2xl:order-last">
           {agy && !agy.signedIn && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || !agy.installed}
-                      onClick={agy.onSignIn}
-                    >
-                      Sign in
-                    </Button>
-                  </span>
-                }
-              />
-              {!agy.installed && (
-                <TooltipContent>Install Antigravity first.</TooltipContent>
-              )}
-            </Tooltip>
+            <AccountSignInButton
+              disabled={busy}
+              needs={agy.installed ? null : "Install Antigravity first."}
+              onClick={agy.onSignIn}
+            />
           )}
           {hasMenu && (
             <DropdownMenu>
@@ -485,7 +427,7 @@ function InstanceRow({
             </DropdownMenu>
           )}
         </div>
-        {signedIn && (
+        {signedIn && !expired && (
           <div className="col-span-2 min-w-0 self-center @2xl:col-span-1">
             <InstanceLimits
               limits={limits}
@@ -496,192 +438,6 @@ function InstanceRow({
         )}
       </div>
     </div>
-  );
-}
-
-/**
- * Who an instance is signed in as: "● Ready  Team  email" (the email
- * blurred), or why it is not.
- */
-export function InstanceAccountLine({
-  kind,
-  who,
-  signingIn,
-}: {
-  kind: HarnessAgent;
-  who: AccountLabels | null | undefined;
-  signingIn: boolean;
-}) {
-  if (who === undefined)
-    return <TextSkeleton label="Checking the account" className="my-1" />;
-  if (who?.signedIn)
-    return (
-      <HarnessAccountState
-        kind={kind}
-        account={who}
-        className="gap-2.5 text-[length:calc(13px*var(--lw-font-scale,1))]"
-      />
-    );
-  // A dot as Ready's: amber while it waits on Terminal, rose when signed out.
-  return (
-    <span className="text-muted-foreground flex items-center gap-1.5 text-[length:calc(13px*var(--lw-font-scale,1))]">
-      <span
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          signingIn ? "bg-tone-amber" : "bg-tone-rose",
-        )}
-        aria-hidden="true"
-      />
-      {signingIn ? "Finish signing in in Terminal." : "Not signed in"}
-    </span>
-  );
-}
-
-/** An instance's 5-hour and weekly bars, or why there are none. */
-function InstanceLimits({
-  limits,
-  name,
-  now,
-}: {
-  limits: Limits;
-  name: string;
-  now: number;
-}) {
-  if (limits === "reading")
-    return <TextSkeleton label="Reading the usage" className="w-32" />;
-  const view = limits?.kind === "live" ? limits.view : null;
-  const quota = limits?.kind === "read" ? limits.quota : null;
-  const fiveHour = view ? view.fiveHour : (quota?.windows["five-hour"] ?? null);
-  const weekly = view ? view.weekly : (quota?.windows.weekly ?? null);
-  const updated = view
-    ? `${updatedText(view.at, now)}${view.stale ? " (last known)" : ""}`
-    : quota
-      ? updatedText(new Date(quota.at).toISOString(), now)
-      : "";
-  const note = view?.planNote ?? null;
-  if (!fiveHour && !weekly)
-    return (
-      <span
-        className={cn(
-          "text-[length:calc(13px*var(--lw-font-scale,1))]",
-          view?.error ? "text-tone-amber" : "text-muted-foreground",
-        )}
-      >
-        {view?.error ?? note ?? "No usage data yet"}
-      </span>
-    );
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="grid grid-cols-2 gap-4">
-        <LimitBar
-          name={name}
-          label="5h"
-          region="5-hour limit"
-          window={fiveHour}
-          updated={updated}
-          now={now}
-        />
-        <LimitBar
-          name={name}
-          label="Weekly"
-          region="Weekly limit"
-          window={weekly}
-          updated={updated}
-          now={now}
-        />
-      </div>
-      {view?.error && (
-        <span
-          role="alert"
-          className="text-tone-amber text-[length:calc(11px*var(--lw-font-scale,1))] leading-4"
-        >
-          {view.error} Showing the last known usage.
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
- * One limit of one instance: how much is left, the bar filled to it, and when
- * it resets. When the numbers were read is in its tooltip.
- */
-function LimitBar({
-  name,
-  label,
-  region,
-  window,
-  updated,
-  now,
-}: {
-  name: string;
-  label: string;
-  region: string;
-  window: UsageWindow | null;
-  /** "Updated just now", for the tooltip. */
-  updated: string;
-  now: number;
-}) {
-  const used = window ? clamp(window.usedPercent) : null;
-  const left = used === null ? null : 100 - used;
-  const reset =
-    window?.resetsAt == null ? null : resetDuration(window.resetsAt - now);
-  const title = [
-    window?.resetsAt == null
-      ? null
-      : `Resets ${new Date(window.resetsAt).toLocaleString()}.`,
-    updated ? `${updated}.` : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <section
-            aria-label={region}
-            className="flex min-w-0 flex-col gap-1"
-          />
-        }
-      >
-        <div className="flex items-baseline justify-between gap-2 text-[length:calc(12px*var(--lw-font-scale,1))] tabular-nums">
-          <span className="text-foreground/80 shrink-0">{label}</span>
-          <span
-            className={cn(
-              "truncate font-medium",
-              used !== null && usageTone(used).text,
-            )}
-          >
-            {left === null ? "—" : `${Math.round(left)}% left`}
-          </span>
-        </div>
-        <div
-          className="bg-foreground/10 h-1 overflow-hidden rounded-full"
-          role="progressbar"
-          aria-label={`${name} ${label.toLowerCase()} usage limit left`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={left === null ? undefined : Math.round(left)}
-        >
-          {left !== null && used !== null && (
-            <span
-              className={cn("block h-full rounded-full", usageTone(used).bar)}
-              style={{ width: `${left}%` }}
-            />
-          )}
-        </div>
-        <span className="text-muted-foreground truncate text-[length:calc(11px*var(--lw-font-scale,1))] leading-4 tabular-nums">
-          {used === null
-            ? "No usage data yet"
-            : reset === null
-              ? "Reset time unknown"
-              : reset === "now"
-                ? "Resets now"
-                : `Resets in ${reset}`}
-        </span>
-      </TooltipTrigger>
-      {title && <TooltipContent>{title}</TooltipContent>}
-    </Tooltip>
   );
 }
 
