@@ -8,6 +8,7 @@
 // Read-only, and nothing here imports Electron.
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type {
   AssistantTurn,
   Turn,
@@ -35,6 +36,8 @@ import { diffOf } from "./turn-files";
 
 /** An edit, and when it was made. */
 interface Timed {
+  /** Tells it from every other edit, read after read. */
+  key: string;
   at: number;
   edit: FileEdit;
 }
@@ -42,7 +45,8 @@ interface Timed {
 /** One sub-agent's edits, and the sub-agent of the conversation it is under. */
 interface Child {
   root: string;
-  updated: number;
+  /** What it was at when read: see {@link stamper}. */
+  stamp: string;
   edits: Timed[];
 }
 
@@ -57,6 +61,71 @@ const within = (folder: string) => (path: string) =>
 
 const editPartsOf = (turn: Turn): EditParts | undefined =>
   (turn as Turn & { [EDIT_PARTS]?: EditParts })[EDIT_PARTS];
+
+/** Reads what one session of the database edited, oldest first. */
+function editReader(
+  db: DatabaseSync,
+  folder: string,
+): (session: string) => Timed[] {
+  const names = [...OPENCODE_EDIT_TOOLS];
+  const parts = db.prepare(
+    `SELECT m.time_created AS at, m.value AS part, m.message AS message
+       FROM (${opencodePartsSql(db, true)}) m
+      WHERE m.session_id = ?
+        AND json_extract(m.value, '$.type') = 'tool'
+        AND json_extract(m.value, '$.name') IN
+            (${names.map(() => "?").join(", ")})
+      ORDER BY m.time_created`,
+  );
+  return (session) => {
+    const calls = new Map<unknown, number>();
+    return parts.all(session, ...names).flatMap((entry) => {
+      const { message } = entry;
+      const nth = calls.get(message) ?? 0;
+      calls.set(message, nth + 1);
+      try {
+        const at = num(entry.at) ?? 0;
+        const part = JSON.parse(String(entry.part));
+        // NOTE: By ids, not by place: after a revert another call has the
+        // place, and may edit the same file.
+        const call = `${message} ${typeof part.id === "string" ? part.id : nth}`;
+        return opencodeEdits(part, within(folder)).map((edit) => ({
+          key: `${session} ${call} ${edit.path}`,
+          at,
+          edit,
+        }));
+      } catch {
+        // A part that is not JSON is skipped.
+        return [];
+      }
+    });
+  };
+}
+
+/**
+ * Says what a session's steps and parts were at when read: another text once
+ * one is added, written again or taken away.
+ *
+ * NOTE: Not the session's own `time_updated`, which stays while a step runs:
+ * a finished call moves its part's alone. A table without the column is told
+ * by the length of what it holds. The sum is past what a number of JavaScript
+ * holds, so SQLite writes it as text.
+ */
+function stamper(db: DatabaseSync): (session: string) => string {
+  const counts = ["session_message", "session_part"].flatMap((table) => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!columns.length) return [];
+    const by = columns.some(({ name }) => name === "time_updated")
+      ? "time_updated"
+      : "LENGTH(data)";
+    return db.prepare(
+      `SELECT COUNT(*) || ' ' || COALESCE(SUM(${by}), 0) AS said
+         FROM ${table} WHERE session_id = ?`,
+    );
+  });
+  return (session) =>
+    counts.map((count) => String(count.get(session)?.said)).join(" ");
+}
 
 /**
  * Read what the sub-agents of conversation `id` edited, for
@@ -75,19 +144,10 @@ export async function readOpenCodeChildren(
       const out = new Map<string, Child>();
       if (!schema.v2 || !opencodeSessionIn(db, schema, folder, id)) return out;
       const under = db.prepare(
-        `SELECT id, time_updated AS updated FROM ${schema.table}
-          WHERE parent_id = ?`,
+        `SELECT id FROM ${schema.table} WHERE parent_id = ?`,
       );
-      const names = [...OPENCODE_EDIT_TOOLS];
-      const parts = db.prepare(
-        `SELECT m.time_created AS at, m.value AS part
-           FROM (${opencodePartsSql(db)}) m
-          WHERE m.session_id = ?
-            AND json_extract(m.value, '$.type') = 'tool'
-            AND json_extract(m.value, '$.name') IN
-                (${names.map(() => "?").join(", ")})
-          ORDER BY m.time_created`,
-      );
+      const editsBy = editReader(db, folder);
+      const stampOf = stamper(db);
       let level: { id: string; root: string | null }[] = [{ id, root: null }];
       for (let depth = 0; level.length && depth < DEPTH_MAX; depth++) {
         const next: typeof level = [];
@@ -96,25 +156,13 @@ export async function readOpenCodeChildren(
             if (typeof row.id !== "string" || out.has(row.id)) continue;
             const root = parent.root ?? row.id;
             next.push({ id: row.id, root });
-            const updated = num(row.updated) ?? 0;
+            const stamp = stampOf(row.id);
             const known = before?.get(row.id);
-            if (known && known.updated === updated) {
+            if (known && known.stamp === stamp) {
               out.set(row.id, known);
               continue;
             }
-            const edits: Timed[] = [];
-            for (const entry of parts.all(row.id, ...names))
-              try {
-                const at = num(entry.at) ?? 0;
-                for (const edit of opencodeEdits(
-                  JSON.parse(String(entry.part)),
-                  within(folder),
-                ))
-                  edits.push({ at, edit });
-              } catch {
-                // A part that is not JSON is skipped.
-              }
-            out.set(row.id, { root, updated, edits });
+            out.set(row.id, { root, stamp, edits: editsBy(row.id) });
           }
         level = next;
       }
@@ -126,6 +174,43 @@ export async function readOpenCodeChildren(
   children.set(id, found);
   if (children.size > CONVERSATIONS_MAX)
     children.delete(children.keys().next().value as string);
+}
+
+/** What each conversation edited itself, as last read. */
+const own = new Map<string, Pick<Child, "stamp" | "edits">>();
+
+/**
+ * Every edit of conversation `id` and its sub-agents, or those of sub-agent
+ * `sub` of it alone; none for one that is not `folder`'s. A session not
+ * written since it was last read is not read again.
+ */
+export async function readOpenCodeEdits(
+  dataDir: string,
+  folder: string,
+  id: string,
+  sub: string | null = null,
+): Promise<readonly Timed[]> {
+  await readOpenCodeChildren(dataDir, folder, id);
+  const under = children.get(id);
+  if (sub !== null) return under?.get(sub)?.edits ?? [];
+  await withOpencodeDb(dataDir, null, (db, schema) => {
+    const session = schema.v2 && opencodeSessionIn(db, schema, folder, id);
+    if (!session) {
+      own.delete(id);
+      return null;
+    }
+    const stamp = stamper(db)(id);
+    if (own.get(id)?.stamp === stamp) return null;
+    own.delete(id);
+    own.set(id, { stamp, edits: editReader(db, folder)(id) });
+    if (own.size > CONVERSATIONS_MAX)
+      own.delete(own.keys().next().value as string);
+    return null;
+  });
+  return [
+    ...(own.get(id)?.edits ?? []),
+    ...[...(under?.values() ?? [])].flatMap((child) => child.edits),
+  ];
 }
 
 /** When each sub-agent was set to work, and by which turn, oldest first. */
@@ -150,7 +235,7 @@ function editsIn(
 ): FileEdit[] {
   const kept = editPartsOf(turn);
   if (!kept) return [];
-  const edits: Timed[] = kept.parts.flatMap(({ at, part }) =>
+  const edits: Omit<Timed, "key">[] = kept.parts.flatMap(({ at, part }) =>
     opencodeEdits(part, within(kept.folder)).map((edit) => ({ at, edit })),
   );
   for (const child of children.get(id)?.values() ?? []) {

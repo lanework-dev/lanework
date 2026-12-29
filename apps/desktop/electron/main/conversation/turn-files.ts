@@ -21,6 +21,15 @@ import {
 } from "../../../shared/conversation";
 import { codexSources } from "../terminal/agent-files";
 import { claudeProjectDir, type Line } from "../terminal/agent-sessions";
+import {
+  breather,
+  inTurn,
+  isReadOn,
+  type Lines,
+  type ReadTo,
+  readPast,
+  wholeLines,
+} from "../transcripts/chunks";
 import { CLAUDE_SUBAGENT_FILE, readRange } from "../transcripts/jsonl";
 import { codex, codexRolloutPath } from "./codex-transcript";
 import {
@@ -47,7 +56,7 @@ import {
 type Agent = "claude" | "codex";
 
 /** An edit and the transcript it is written in. */
-interface Placed extends EditRecord {
+export interface Placed extends EditRecord {
   file: string;
 }
 
@@ -61,26 +70,46 @@ const str = (value: unknown): string | null =>
 
 // ─── A sub-agent's edits ────────────────────────────────────────────────────
 
-/** The most of one sub-agent's transcript read: its last bytes. */
-const SCAN_MAX = 32 * 1024 * 1024;
-/** Transcripts kept scanned; the one read longest ago goes first. */
+/** Transcripts kept scanned: see {@link dropScans}. */
 const SCANS_MAX = 256;
+/** One asked for in this time is kept however many there are, ms. */
+const SCAN_KEPT_MS = 10 * 60_000;
 /** The longest line read back. */
 const LINE_MAX = 64 * 1024 * 1024;
 
-/** What a sub-agent's transcript has said so far. */
-interface Scan {
-  size: number;
-  mtimeMs: number;
-  /** Where the whole lines read end. */
-  end: number;
+/** What a transcript has said so far. */
+interface Scan extends ReadTo {
+  file: string;
+  /** When it was last asked for, by `performance.now()`. */
+  used: number;
   edits: Placed[];
   /** Claude's edits not answered yet, by call. */
   open: Map<string, Placed>;
+  /** Claude's calls answered: a line written twice is one edit. */
+  done: Set<string>;
 }
 
+/** By file; the one asked for last is last. */
 const scans = new Map<string, Scan>();
-const scanning = new Map<string, Promise<Placed[]>>();
+const scanning = inTurn();
+
+/**
+ * Let go of the scans past {@link SCANS_MAX}, those asked for longest ago
+ * first. Called once an ask has all of its transcripts.
+ *
+ * NOTE: Never one asked for since `began`, or a short time ago: a session may
+ * have more sub-agents than are kept, and read in the same order each time,
+ * each would push out the next one wanted.
+ *
+ * @param began When the ask did, by `performance.now()`.
+ */
+export function dropScans(began: number): void {
+  const old = Math.min(began, performance.now() - SCAN_KEPT_MS);
+  for (const [file, { used }] of scans) {
+    if (scans.size <= SCANS_MAX || used >= old) return;
+    scans.delete(file);
+  }
+}
 
 /**
  * What a line must hold to be worth parsing: most of a transcript is not an
@@ -91,16 +120,31 @@ const NEEDLES: Record<Agent, Buffer[]> = {
   codex: [Buffer.from('"FileChange"')],
 };
 
-/** The places of the whole lines of `chunk[0, end)` that hold a needle. */
-function linesWith(chunk: Buffer, end: number, needles: Buffer[]): LineSpan[] {
+const ANSWER = Buffer.from('"tool_use_id":"');
+
+/** The line of `chunk`, some whole lines, that byte `at` is in. */
+function lineAround(chunk: Buffer, at: number): LineSpan {
+  const from = chunk.lastIndexOf(0x0a, at) + 1;
+  return { at: from, length: chunk.indexOf(0x0a, at) - from };
+}
+
+const textAt = (chunk: Buffer, { at, length }: LineSpan) =>
+  chunk.toString("utf8", at, at + length);
+
+/** The places of the lines of `chunk` that hold a needle. */
+async function linesWith(
+  chunk: Buffer,
+  needles: Buffer[],
+  breathe: () => Promise<void>,
+): Promise<LineSpan[]> {
   const found = new Map<number, LineSpan>();
   for (const needle of needles) {
+    await breathe();
     let at = chunk.indexOf(needle);
-    while (at !== -1 && at < end) {
-      const from = chunk.lastIndexOf(0x0a, at) + 1;
-      const to = Math.min(chunk.indexOf(0x0a, at), end);
-      found.set(from, { at: from, length: to - from });
-      at = chunk.indexOf(needle, to + 1);
+    while (at !== -1) {
+      const line = lineAround(chunk, at);
+      found.set(line.at, line);
+      at = chunk.indexOf(needle, line.at + line.length);
     }
   }
   return [...found.values()].sort((a, b) => a.at - b.at);
@@ -131,115 +175,156 @@ const timeOf = (line: Line): number => {
   return Number.isFinite(at) ? at : 0;
 };
 
-/** Scan what `file` added since it was last read. */
+/** Take the edits in some whole lines of a Codex rollout. */
+async function takeCodex(
+  { chunk, at }: Lines,
+  { file, edits }: Scan,
+  folder: string,
+  breathe: () => Promise<void>,
+): Promise<void> {
+  for (const span of await linesWith(chunk, NEEDLES.codex, breathe)) {
+    await breathe();
+    const line = parsed(textAt(chunk, span));
+    const item = record(record(line?.payload).item);
+    if (!line) continue;
+    for (const { path, from } of codexEdits(item, within(folder)))
+      edits.push({
+        path,
+        ...(from ? { from } : {}),
+        at: timeOf(line),
+        id: str(item.id) ?? "",
+        call: null,
+        result: { at: at + span.at, length: span.length },
+        file,
+      });
+  }
+}
+
+/** Take the edits asked for and answered in some lines of Claude's. */
+async function takeClaude(
+  { chunk, at }: Lines,
+  { file, edits, open: asked, done }: Scan,
+  folder: string,
+  breathe: () => Promise<void>,
+): Promise<void> {
+  for (const span of await linesWith(chunk, NEEDLES.claude, breathe)) {
+    await breathe();
+    const line = parsed(textAt(chunk, span));
+    if (line?.type !== "assistant") continue;
+    for (const part of partsOf(line)) {
+      const path =
+        part.type === "tool_use" && CLAUDE_EDIT_TOOLS.has(part.name as string)
+          ? claudeEditPath(part.input)
+          : null;
+      const id = str(part.id);
+      if (!path || !id || done.has(id)) continue;
+      asked.set(id, {
+        path: within(str(line.cwd) ?? folder)(path),
+        at: timeOf(line),
+        id,
+        call: { at: at + span.at, length: span.length },
+        result: null,
+        file,
+      });
+    }
+  }
+  // Only an edit that was answered, and not with a failure, is one.
+  for (let from = 0; asked.size; ) {
+    await breathe();
+    const found = chunk.indexOf(ANSWER, from);
+    if (found === -1) return;
+    from = chunk.indexOf(0x22, found + ANSWER.length) + 1;
+    if (!from) return;
+    const id = chunk.toString("utf8", found + ANSWER.length, from - 1);
+    const edit = asked.get(id);
+    if (!edit) continue;
+    const span = lineAround(chunk, found);
+    const line = chunk.subarray(span.at, span.at + span.length);
+    if (!line.includes('"type":"tool_result"')) continue;
+    // NOTE: Parsed only when it may be a failure: an answer holds the whole
+    // file as it was, hundreds of KB for some.
+    const failed =
+      line.includes('"is_error":true') &&
+      resultOf(parsed(textAt(chunk, span)), id)?.is_error === true;
+    asked.delete(id);
+    done.add(id);
+    if (!failed)
+      edits.push({
+        ...edit,
+        result: { at: at + span.at, length: span.length },
+      });
+  }
+}
+
+/**
+ * Scan what `file` added since it was last read, all of it the first time.
+ *
+ * @param signal Nobody waits for it any more: it stops after the piece it is
+ *   at, and the next scan goes on from there.
+ */
 async function scan(
   file: string,
   agent: Agent,
   folder: string,
+  signal?: AbortSignal,
 ): Promise<Placed[]> {
+  signal?.throwIfAborted();
   const handle = await open(file, "r");
   try {
     const info = await handle.stat();
-    const known = scans.get(file);
-    if (known?.size === info.size && known.mtimeMs === info.mtimeMs)
-      return known.edits;
-    const grew =
-      known !== undefined &&
-      info.size >= known.size &&
-      info.size - known.end <= SCAN_MAX;
-    const start = grew ? known.end : Math.max(0, info.size - SCAN_MAX);
-    const next: Scan = grew
-      ? { ...known, edits: [...known.edits], open: new Map(known.open) }
-      : { size: 0, mtimeMs: 0, end: start, edits: [], open: new Map() };
-    const buffer = Buffer.alloc(info.size - start);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-    const chunk = buffer.subarray(0, bytesRead);
-    // A line still being written waits for the next read.
-    const end = chunk.lastIndexOf(0x0a);
-    const place = (span: LineSpan): LineSpan => ({
-      at: start + span.at,
-      length: span.length,
-    });
-    const textOf = (span: LineSpan) =>
-      chunk.toString("utf8", span.at, span.at + span.length);
-    if (end >= 0) {
-      if (agent === "codex")
-        for (const span of linesWith(chunk, end, NEEDLES.codex)) {
-          const line = parsed(textOf(span));
-          const item = record(record(line?.payload).item);
-          if (!line) continue;
-          for (const { path, from } of codexEdits(item, within(folder)))
-            next.edits.push({
-              path,
-              ...(from ? { from } : {}),
-              at: timeOf(line),
-              id: str(item.id) ?? "",
-              call: null,
-              result: place(span),
-              file,
-            });
-        }
-      else {
-        for (const span of linesWith(chunk, end, NEEDLES.claude)) {
-          const line = parsed(textOf(span));
-          if (line?.type !== "assistant") continue;
-          for (const part of partsOf(line)) {
-            const path =
-              part.type === "tool_use" &&
-              CLAUDE_EDIT_TOOLS.has(part.name as string)
-                ? claudeEditPath(part.input)
-                : null;
-            const id = str(part.id);
-            if (!path || !id) continue;
-            next.open.set(id, {
-              path: within(str(line.cwd) ?? folder)(path),
-              at: timeOf(line),
-              id,
-              call: place(span),
-              result: null,
-              file,
-            });
-          }
-        }
-        // Only an edit that was answered, and not with a failure, is one.
-        for (const [id, edit] of next.open) {
-          const [answer] = linesWith(chunk, end, [
-            Buffer.from(`"tool_use_id":"${id}"`),
-          ]);
-          if (!answer) continue;
-          next.open.delete(id);
-          const part = resultOf(parsed(textOf(answer)), id);
-          if (part && part.is_error !== true)
-            next.edits.push({ ...edit, result: place(answer) });
-        }
-      }
-      next.end = start + end + 1;
-    }
-    next.size = info.size;
-    next.mtimeMs = info.mtimeMs;
+    let known = scans.get(file);
+    if (!known || !(await isReadOn(handle, info, known)))
+      known = {
+        file,
+        used: 0,
+        size: 0,
+        mtimeMs: 0,
+        end: 0,
+        seen: Buffer.alloc(0),
+        edits: [],
+        open: new Map(),
+        done: new Set(),
+      };
+    known.used = performance.now();
     scans.delete(file);
-    scans.set(file, next);
-    if (scans.size > SCANS_MAX)
-      scans.delete(scans.keys().next().value as string);
-    return next.edits;
+    scans.set(file, known);
+    if (known.size !== info.size) {
+      const breathe = breather();
+      const take = agent === "codex" ? takeCodex : takeClaude;
+      for await (const lines of wholeLines(handle, known.end, info.size)) {
+        await take(lines, known, folder, breathe);
+        readPast(known, lines);
+        signal?.throwIfAborted();
+      }
+      known.size = info.size;
+      known.mtimeMs = info.mtimeMs;
+    }
+    return [...known.edits];
   } finally {
     await handle.close();
   }
 }
 
-/** {@link scan}, one at a time per file; none for one that is gone. */
-function scanned(
+/**
+ * Every edit `file` records, in its order: {@link scan}, one at a time per
+ * file; none for one that is gone.
+ *
+ * @throws When `signal` gave it up.
+ */
+export async function scanned(
   file: string,
   agent: Agent,
   folder: string,
+  signal?: AbortSignal,
 ): Promise<Placed[]> {
-  const before = scanning.get(file) ?? Promise.resolve([]);
-  const run = before.then(() => scan(file, agent, folder).catch(() => []));
-  scanning.set(file, run);
-  void run.then(() => {
-    if (scanning.get(file) === run) scanning.delete(file);
-  });
-  return run;
+  try {
+    return await scanning(file, () => scan(file, agent, folder, signal));
+  } catch {
+    signal?.throwIfAborted();
+    // It may have stopped halfway through a piece: from the start next time.
+    scans.delete(file);
+    return [];
+  }
 }
 
 const within = (folder: string) => (path: string) =>
@@ -405,7 +490,7 @@ async function subagentEdits(
 // ─── Reading edits back ─────────────────────────────────────────────────────
 
 /** `edits`' text, read from the places they are written at, in order. */
-async function readEdits(
+export async function readEdits(
   edits: readonly Placed[],
   agent: Agent,
   folder: string,
@@ -515,7 +600,9 @@ export async function countSubagentFiles(
     kind,
     (fold) => outlineOf(fold, file, want),
   );
+  const began = performance.now();
   const subs = await subagentEdits(home, folder, id, agent, outline);
+  dropScans(began);
   for (const [turn, edits] of subs) {
     const own = outline.wanted.get(turn) ?? [];
     const key = joinedKey(id, turn);
@@ -544,7 +631,7 @@ export function withSubagentFiles(id: string, turns: Turn[]): Turn[] {
 }
 
 /** `file` with its folder's links followed, whether or not it is there. */
-async function realFile(file: string): Promise<string> {
+export async function realFile(file: string): Promise<string> {
   const whole = await realpath(file).catch(() => null);
   if (whole) return whole;
   const dir = dirname(file);

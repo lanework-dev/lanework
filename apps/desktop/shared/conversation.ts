@@ -730,6 +730,42 @@ export interface TurnFileDiff {
   file: string;
 }
 
+/** One file a whole session edited (FE-309), net of all of its turns. */
+export interface SessionFile extends Omit<TurnFile, "path"> {
+  /** What `sessionFileDiff` is asked by: the path a turn's card names it by. */
+  id: string;
+  /** From its {@link SessionFolder}. */
+  path: string;
+  /** Another number after every edit of it: its counts may stay the same. */
+  rev: number;
+}
+
+/** A folder a session edited files in: a checkout, or where they lie. */
+export interface SessionFolder {
+  /** Whole. */
+  path: string;
+  /** Its last part. */
+  name: string;
+  /** Linked to the project, a worktree of its checkout, or any other. */
+  kind: "project" | "worktree" | "other";
+  /** The one edited last first. */
+  files: SessionFile[];
+}
+
+/** The files a session edited, by its own recorded edits. */
+export interface SessionFiles {
+  /** The one edited last first; none when it edited no file. */
+  folders: SessionFolder[];
+}
+
+/** A sub-agent whose own files are asked for, by its ids. */
+export interface SessionFilesSub {
+  agent: ConversationAgent;
+  id: string;
+  /** The workflow run it is an agent of, or null. */
+  run: string | null;
+}
+
 /** One turn's numbers, for the Usage tooltip (FE-62/D7). */
 export interface TurnUsage {
   /** Uncached input tokens: `input_tokens + cache_creation_input_tokens`. */
@@ -2755,6 +2791,10 @@ export const conversationChannels = {
   sentImage: "conversation:sent-image",
   /** What one turn changed in one file (FE-284), when its row is unfolded. */
   turnDiff: "conversation:turn-diff",
+  /** The files the whole session edited, and one's diff (FE-309). */
+  sessionFiles: "conversation:session-files",
+  dropSessionFiles: "conversation:drop-session-files",
+  sessionFileDiff: "conversation:session-file-diff",
   /** Only the id of the latest proposal that waits on the user (FE-95/D4). */
   latestProposal: "conversation:latest-proposal",
   /** Start a NEW conversation with its first message; answers its id. */
@@ -2958,6 +2998,34 @@ export interface DesktopConversationApi {
     conversation: string,
     turn: string,
     path: string,
+  ) => Promise<TurnFileDiff>;
+  /**
+   * The files the conversation edited, its whole thread's and its sub-agents'
+   * edits together; with `sub`, those of that sub-agent alone.
+   *
+   * @param ask A number of the page's own for {@link dropSessionFiles}.
+   */
+  sessionFiles: (
+    project: string,
+    conversation: string,
+    sub: SessionFilesSub | null,
+    ask: number,
+  ) => Promise<SessionFiles>;
+  /**
+   * Nobody waits for `ask` any more: main stops reading for it, and it
+   * answers no folders. One that was answered is passed over.
+   */
+  dropSessionFiles: (ask: number) => Promise<void>;
+  /**
+   * What it changed in `file`, the id of one of its {@link SessionFile}s.
+   *
+   * @throws When it edited no such file.
+   */
+  sessionFileDiff: (
+    project: string,
+    conversation: string,
+    sub: SessionFilesSub | null,
+    file: string,
   ) => Promise<TurnFileDiff>;
   /**
    * The id of the conversation's latest proposal when it is ready and waits

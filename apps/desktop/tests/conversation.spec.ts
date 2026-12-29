@@ -2,6 +2,8 @@
 // transcript Claude wrote, sent to through a headless stand-in CLI that
 // speaks stream-json, handed to a terminal and back — and a long one that
 // stays responsive while it grows.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   appendFile,
   mkdir,
@@ -11,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type ElectronApplication,
   expect,
@@ -24,6 +26,7 @@ import { claudeProjectDir } from "../electron/main/terminal/agent-sessions";
 import {
   CONVERSATION_WINDOW_TURNS,
   conversationChannels,
+  type DesktopConversationApi,
 } from "../shared/conversation";
 import { pickBlock } from "../shared/pick";
 import type { Project } from "../shared/projects";
@@ -1091,6 +1094,257 @@ test("FE-284: a finished turn lists the files it edited and unfolds a diff", asy
         name: "What changed in src/a/index.ts, new file, 2 lines added",
       }),
     ).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+/**
+ * FE-309: over the chat, the files its session edited in all of its turns: in
+ * the project (the seeded chat's one), a worktree of it and a clone elsewhere,
+ * which main reads by the recorded edits alone.
+ */
+test("FE-309: a line over the chat lists the files its session edited, by folder, with their diffs", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  await seedLong(agentHome, repo, 3);
+  const clone = join(profile, "clone-of-alpha");
+  const worktree = join(profile, "alpha-fix");
+  await mkdir(clone);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd, stdio: "ignore" },
+    );
+  git(repo, "init", "-q");
+  git(repo, "config", "commit.gpgsign", "false");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "Start");
+  git(repo, "worktree", "add", "-q", worktree);
+  git(clone, "init", "-q");
+  // What a git run in the clone would do.
+  const ran = join(profile, "git-ran-in-the-clone");
+  const hook = join(profile, "fsmonitor.sh");
+  await writeFile(hook, `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+  git(clone, "config", "core.fsmonitor", hook);
+  await writeFile(join(clone, "ruler.ts"), "what the disk holds\n");
+
+  const common = { sessionId: CHAT_ID, cwd: repo };
+  const call = (n: number, name: string, input: object, result: object) => [
+    {
+      ...common,
+      type: "assistant",
+      uuid: `a-309-${n}`,
+      timestamp: at(100 + n),
+      message: {
+        id: `msg_309_${n}`,
+        role: "assistant",
+        model: "claude-opus-5-5",
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: `toolu_309_${n}`, name, input }],
+      },
+    },
+    {
+      ...common,
+      type: "user",
+      uuid: `r-309-${n}`,
+      timestamp: at(100 + n),
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: `toolu_309_${n}`,
+            content: "The file has been updated.",
+          },
+        ],
+      },
+      toolUseResult: result,
+    },
+  ];
+  const ruler = join(clone, "ruler.ts");
+  // Another repository inside the project's folder is the project's too.
+  const vendored = join(repo, "vendor", "lib");
+  await mkdir(vendored, { recursive: true });
+  git(vendored, "init", "-q");
+  await writeFile(join(vendored, "util.ts"), "export const util = 2;\n");
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        ...common,
+        type: "user",
+        uuid: "u-309",
+        timestamp: at(100),
+        message: { role: "user", content: "Try it in a clone too" },
+      },
+      ...call(
+        0,
+        "Edit",
+        {
+          file_path: join(vendored, "util.ts"),
+          old_string: "util = 1",
+          new_string: "util = 2",
+        },
+        {},
+      ),
+      ...call(
+        1,
+        "Write",
+        { file_path: join(worktree, "src/guide.ts"), content: "one\ntwo\n" },
+        { type: "create", content: "one\ntwo\n", structuredPatch: [] },
+      ),
+      // An older CLI's, which kept nothing of the change.
+      ...call(2, "NotebookEdit", { notebook_path: join(clone, "a.ipynb") }, {}),
+      ...call(
+        3,
+        "Edit",
+        { file_path: ruler, old_string: "const a", new_string: "const b" },
+        {
+          structuredPatch: [
+            {
+              oldStart: 4,
+              oldLines: 1,
+              newStart: 4,
+              newLines: 2,
+              lines: [
+                "-const width = 1;",
+                "+const width = 2;",
+                "+const on = 1;",
+              ],
+            },
+          ],
+        },
+      ),
+      {
+        ...common,
+        type: "assistant",
+        uuid: "a-309-end",
+        timestamp: at(110),
+        message: {
+          id: "msg_309_end",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "Tried in the clone." }],
+        },
+      },
+      {
+        ...common,
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: at(110),
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    const open = (title: string) =>
+      page
+        .getByRole("button", { name: claudeRowName(title), exact: true })
+        .click();
+    await open(TITLE);
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    // The folder edited last, and how many more there are.
+    const line = chat.locator("[data-session-files]");
+    await expect(line).toHaveAccessibleName(
+      "5 files edited, 6 added, 3 removed, in clone-of-alpha and 2 more",
+    );
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await line.click();
+    const list = page.getByRole("dialog", {
+      name: "Files this session edited",
+    });
+    await expect(list.getByRole("heading")).toHaveText([
+      /^clone-of-alpha/,
+      /^alpha-fix/,
+      new RegExp(`^${basename(repo)}`),
+    ]);
+    const rows = (folder: string) =>
+      list
+        .getByRole("region", { name: folder, exact: true })
+        .getByRole("button", { name: /^What changed in / });
+    await expect(rows("clone-of-alpha")).toHaveCount(2);
+    await expect(rows("alpha-fix")).toHaveAccessibleName(
+      "What changed in src/guide.ts, new file, 2 lines added",
+    );
+    await expect(rows(basename(repo))).toHaveCount(2);
+    await expect(rows(basename(repo)).nth(1)).toHaveAccessibleName(
+      "What changed in tests/login.spec.ts, 1 line added, 1 line removed",
+    );
+    await expect(list).toContainText(
+      "Files changed through the shell are not listed. The lines of 1 file are not recorded.",
+    );
+
+    // The clone's: the recorded lines, never the file, and no way to it.
+    await rows("clone-of-alpha").first().click();
+    const diff = list.getByRole("region", { name: "What changed in ruler.ts" });
+    await expect(diff).toContainText("const width = 2;");
+    await expect(list.getByText("Outside this project")).toBeVisible();
+    await expect(list).not.toContainText("what the disk holds");
+    await expect(
+      list.getByRole("button", { name: "Open in Files" }),
+    ).toHaveCount(0);
+    await rows(basename(repo)).first().click();
+    // Not committed in the project's own repository.
+    await expect(
+      list.getByRole("button", { name: "Open in Changes" }),
+    ).toBeVisible();
+    // One nothing was recorded of says so.
+    await rows("clone-of-alpha").nth(1).click();
+    await expect(
+      list.getByText(
+        "This conversation did not keep what changed in the file.",
+      ),
+    ).toBeVisible();
+    // The page asks by the ids it was given: no other path is answered.
+    const refused = await page.evaluate(
+      async ({ id, paths }) => {
+        const { conversation } = (
+          window as unknown as {
+            desktop: { conversation: DesktopConversationApi };
+          }
+        ).desktop;
+        return Promise.all(
+          paths.map((path) =>
+            conversation.sessionFileDiff("ws-alpha", id, null, path).then(
+              () => "answered",
+              (reason: Error) => reason.message,
+            ),
+          ),
+        );
+      },
+      {
+        id: CHAT_ID,
+        paths: [hook, "/etc/hosts", "../clone-of-alpha/ruler.ts"],
+      },
+    );
+    for (const reason of refused) expect(reason).toMatch(/did not edit/);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+
+    // A chat that edited nothing has no line.
+    await open(LONG_TITLE);
+    await expect(
+      page
+        .getByRole("region", { name: `Claude — ${LONG_TITLE}` })
+        .getByText("Answer number 3."),
+    ).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(page.locator("[data-session-files]")).toHaveCount(0);
+    expect(existsSync(ran)).toBe(false);
   } finally {
     await app.close();
     await plane.close();

@@ -109,6 +109,8 @@ import {
   type RunningChat,
   type RunningChatMemory,
   type SendRequest,
+  type SessionFiles,
+  type SessionFilesSub,
   type SessionTokens,
   type Suggestion,
   type SwitchAgentRequest,
@@ -281,6 +283,7 @@ import {
   opencodeGoKey,
   opencodeServiceUsage,
 } from "../terminal/opencode-usage";
+import { subagentRequest } from "../terminal/subagent-transcript";
 import { sessionsOfRow, setRailThreads } from "../terminal/thread-rail";
 import { onCodexReset, usageWindowsOf } from "../terminal/usage";
 import { agentHomeDir, testEnv } from "../test-seams";
@@ -406,6 +409,11 @@ import {
 } from "./power";
 import type { Outgoing } from "./queue";
 import { createRunningChats } from "./running-chats";
+import {
+  readSessionFileDiff,
+  readSessionFiles,
+  type SessionFilesOf,
+} from "./session-files";
 import { createSettingsStore } from "./settings-store";
 import {
   listCommands,
@@ -5955,6 +5963,82 @@ export function registerConversation(
         if (found) return found;
       }
       throw new Error("That turn did not edit this file.");
+    },
+  );
+
+  // The files a whole session edited, and one's diff (FE-309).
+  // NOTE: By ids alone, a sub-agent's as its viewer's are; a file only by the
+  // id main gave it, looked up among those edited: nothing is opened by it.
+  const sessionFilesOf = async (args: unknown[]): Promise<SessionFilesOf> => {
+    const { project, conversation } = conversationOf(args);
+    const asked = args[2] as Partial<SessionFilesSub> | null | undefined;
+    const sub = asked
+      ? subagentRequest([
+          project,
+          asked.agent,
+          conversation,
+          asked.id,
+          asked.run ?? null,
+        ])
+      : null;
+    const [main, folder, { chain }, roots] = await Promise.all([
+      folderOf(project),
+      runFolderOf(project, conversation),
+      threadOf(project, conversation),
+      projectFolders(project).catch(() => []),
+    ]);
+    const sessions = chain.length
+      ? chain.map(({ conversation: id, agent }) => ({ id, agent }))
+      : [{ id: conversation, agent: await agentOf(folder, conversation) }];
+    return {
+      home: agentHome(),
+      opencode: opencodeData(),
+      project: main,
+      roots,
+      folder,
+      sessions: sessions.flatMap(({ id, agent }) =>
+        agent ? [{ id, agent, live: engines.edits(project, id) }] : [],
+      ),
+      ...(sub ? { sub: { agent: sub.agent, id: sub.sub, run: sub.run } } : {}),
+    };
+  };
+  /** The asks out, by page and its number for each. */
+  const filesAsked = new Map<string, AbortController>();
+  handle(
+    conversationChannels.sessionFiles,
+    devUrl,
+    async (args, sender): Promise<SessionFiles> => {
+      if (args.length !== 4 || !Number.isSafeInteger(args[3]))
+        throw new Error("A project and a conversation are required");
+      const key = `${sender.id} ${args[3]}`;
+      const asked = new AbortController();
+      const drop = () => asked.abort();
+      filesAsked.set(key, asked);
+      sender.once("destroyed", drop);
+      try {
+        await ready;
+        return await readSessionFiles(await sessionFilesOf(args), asked.signal);
+      } catch (error) {
+        if (asked.signal.aborted) return { folders: [] };
+        throw error;
+      } finally {
+        sender.off("destroyed", drop);
+        if (filesAsked.get(key) === asked) filesAsked.delete(key);
+      }
+    },
+  );
+  handle(conversationChannels.dropSessionFiles, devUrl, (args, sender) =>
+    filesAsked.get(`${sender.id} ${args[0]}`)?.abort(),
+  );
+  handle(
+    conversationChannels.sessionFileDiff,
+    devUrl,
+    async (args): Promise<TurnFileDiff> => {
+      await ready;
+      if (args.length !== 4)
+        throw new Error("A project, a conversation and a file are required");
+      const file = editedPath(args[3]);
+      return readSessionFileDiff(await sessionFilesOf(args), file);
     },
   );
 

@@ -1,4 +1,7 @@
-import type { TurnFile } from "#/../shared/conversation";
+import type { TurnFile, TurnFileDiff } from "#/../shared/conversation";
+
+/** Reads one file's diff, when its row is unfolded. */
+export type ReadDiff = () => Promise<TurnFileDiff>;
 
 /**
  * The lines all of `files` gained and lost; null for a single file, whose row
@@ -43,13 +46,14 @@ export function spokenEdit(file: TurnFile): string {
 export function diffNote(
   diff: { patch: string; partial: boolean; cut: boolean },
   op: TurnFile["op"],
+  by: "turn" | "session" = "turn",
 ): string | null {
   if (!diff.patch)
     return diff.partial
       ? "This conversation did not keep what changed in the file."
       : op === "renamed"
         ? "Renamed, with no line changed."
-        : "No line is different from before this turn.";
+        : `No line is different from before this ${by}.`;
   if (diff.cut) return "A long change: this is its start.";
   if (diff.partial)
     return "This conversation kept only a part of what changed.";

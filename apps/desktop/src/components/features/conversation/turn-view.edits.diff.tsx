@@ -1,58 +1,76 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
-import type { TurnFile, TurnFileDiff } from "#/../shared/conversation";
+import type {
+  SessionFolder,
+  TurnFile,
+  TurnFileDiff,
+} from "#/../shared/conversation";
 import { FileOpenerContext } from "#/components/shared/common/markdown-body.context";
 import { EditLines } from "#/components/shared/diff/edit-lines";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
-import { useProjectKey } from "#/hooks/use-project-key";
 import { ipcMessage } from "#/lib/ipc-error";
 import { useWorktree } from "#/stores/worktree";
-import { diffNote } from "./turn-view.edits.utils";
+import { diffNote, type ReadDiff } from "./turn-view.edits.utils";
 
 const NOTE =
   "text-muted-foreground text-[length:calc(12px*var(--lw-font-scale,1))]";
 
-/** What a turn changed in `file`, read from its transcript as this opens. */
+/** Said of a session's file the app cannot open, by its folder's kind. */
+const MISSING: Record<SessionFolder["kind"], string> = {
+  project: "Not found in the project",
+  worktree: "In a worktree of this project",
+  other: "Outside this project",
+};
+
+/**
+ * What was changed in `file`, by a turn or a whole session, read from the
+ * transcripts as this opens.
+ */
 export function EditDiff({
   file,
   name,
-  turn,
+  read,
   slug,
   conversation,
+  folder,
+  rev,
 }: {
   file: TurnFile;
   name: string;
-  turn: string;
+  /** Null until the project is known. */
+  read: ReadDiff | null;
   slug: string;
   conversation: string;
+  /** A session's file: the kind of folder it is in. */
+  folder?: SessionFolder["kind"];
+  /** A session's file: another number after every edit of it. */
+  rev?: number;
 }) {
-  const project = useProjectKey(slug);
   const [diff, setDiff] = useState<TurnFileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Counted again since (a sub-agent went on): read again.
-  const version = `${file.added} ${file.removed} ${file.op}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` stands for the file's change.
+  // Edited since, or counted again (a turn's sub-agent went on): read again.
+  const version = rev ?? `${file.added} ${file.removed} ${file.op}`;
+  const ready = read !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` stands for the file's change; `read` is of this one file, whichever render made it.
   useEffect(() => {
-    const surface = window.desktop?.conversation;
-    if (!project || !surface) return;
+    if (!read) return;
     let live = true;
-    surface
-      .turnDiff(project, conversation, turn, file.path)
-      .then((read) => {
+    read()
+      .then((found) => {
         if (!live) return;
-        setDiff(read);
+        setDiff(found);
         setError(null);
       })
       .catch((reason: unknown) => {
         if (live)
           setError(
-            ipcMessage(reason, "Could not read what this turn changed."),
+            ipcMessage(reason, "Could not read what changed in this file."),
           );
       });
     return () => {
       live = false;
     };
-  }, [project, conversation, turn, file.path, version]);
+  }, [ready, file.path, version]);
 
   if (!diff)
     return error ? (
@@ -66,7 +84,7 @@ export function EditDiff({
         code
       />
     );
-  const note = diffNote(diff, file.op);
+  const note = diffNote(diff, file.op, folder ? "session" : "turn");
   return (
     <div className="flex min-w-0 flex-col pb-1">
       {diff.patch && (
@@ -81,7 +99,13 @@ export function EditDiff({
         {note && <p className={NOTE}>{note}</p>}
         <OpenLink
           full={diff.file}
-          path={file.path}
+          missing={
+            folder
+              ? MISSING[folder]
+              : /^[~/]/.test(file.path)
+                ? "Outside this project"
+                : "No longer in the project"
+          }
           slug={slug}
           conversation={conversation}
         />
@@ -96,13 +120,14 @@ export function EditDiff({
  */
 function OpenLink({
   full,
-  path,
+  missing,
   slug,
   conversation,
 }: {
   /** The file's path on this machine. */
   full: string;
-  path: string;
+  /** Said when it is in neither. */
+  missing: string;
   slug: string;
   conversation: string;
 }) {
@@ -168,13 +193,5 @@ function OpenLink({
         Open in Files
       </button>
     );
-  return (
-    <p className={`${NOTE} ms-auto`}>
-      {inFiles
-        ? null
-        : /^[~/]/.test(path)
-          ? "Outside this project"
-          : "No longer in the project"}
-    </p>
-  );
+  return <p className={`${NOTE} ms-auto`}>{inFiles ? null : missing}</p>;
 }

@@ -2,11 +2,13 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { Turn } from "#/../shared/conversation";
 import type { TerminalAgent } from "#/../shared/terminal";
 import {
+  SESSION_FILES_ROOM,
   type TurnHandlers,
   TurnView,
   WorkingLine,
 } from "#/components/shared/conversation/embedded-conversation";
 import { FOOT_SPACE } from "#/components/shared/conversation/floating-foot";
+import { cn } from "#/lib/utils";
 
 /** How near the end counts as at it, px. */
 const END_SLACK = 40;
@@ -92,11 +94,14 @@ export function SubagentTurns({
         atEnd.current =
           box.scrollHeight - box.scrollTop - box.clientHeight < END_SLACK;
       }}
-      className="min-h-0 flex-1 scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
+      className="min-h-0 flex-1 scroll-pt-4 scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
     >
       <div
         ref={content}
-        className="mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-6 px-5 pt-4 pb-8"
+        className={cn(
+          "mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-6 px-5 pb-8",
+          SESSION_FILES_ROOM,
+        )}
       >
         {before}
         {turns.map((turn) => (

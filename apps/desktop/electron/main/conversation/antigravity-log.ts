@@ -28,7 +28,22 @@ import type {
 } from "../../../shared/conversation";
 import { isAgentSessionId } from "../../../shared/terminal";
 import { antigravityHomeDir } from "../antigravity/paths";
-import { shownPath } from "./turn-edits";
+import {
+  breather,
+  inTurn,
+  isReadOn,
+  type ReadTo,
+  readPast,
+  wholeLines,
+} from "../transcripts/chunks";
+import {
+  type EditChange,
+  type FileEdit,
+  type Hunk,
+  type RecordedEdit,
+  shownPath,
+  unifiedHunks,
+} from "./turn-edits";
 
 /** The most of one log read, in bytes: a longer one is read from its end. */
 const READ_MAX = 32 * 1024 * 1024;
@@ -146,6 +161,22 @@ const isTurn = (value: unknown): value is Turn =>
   ((value as { role?: unknown }).role === "user" ||
     (value as { role?: unknown }).role === "assistant");
 
+/** A log's first line; null when it is no header. */
+function headerOf(line: string): Header | null {
+  try {
+    const first = JSON.parse(line) as Partial<Header>;
+    if (first.v !== 1 || typeof first.folder !== "string") return null;
+    return {
+      v: 1,
+      folder: first.folder,
+      project: typeof first.project === "string" ? first.project : "",
+      at: typeof first.at === "string" ? first.at : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Read conversation `id`'s log; null when there is none. */
 async function readLog(id: string, home?: string): Promise<Read | null> {
   const path = antigravityLogPath(id, home);
@@ -154,19 +185,7 @@ async function readLog(id: string, home?: string): Promise<Read | null> {
   const raw = await readFile(path, "utf8").catch(() => null);
   if (raw === null) return null;
   const lines = raw.split("\n");
-  let header: Header | null = null;
-  try {
-    const first = JSON.parse(lines[0] ?? "") as Partial<Header>;
-    if (first.v === 1 && typeof first.folder === "string")
-      header = {
-        v: 1,
-        folder: first.folder,
-        project: typeof first.project === "string" ? first.project : "",
-        at: typeof first.at === "string" ? first.at : "",
-      };
-  } catch {
-    header = null;
-  }
+  const header = headerOf(lines[0] ?? "");
   if (!header) return null;
   // A log past the cap is read from its end: its oldest turns are dropped.
   let body = lines.slice(1);
@@ -222,14 +241,175 @@ export async function readAntigravityTurnDiff(
   const files = found.files ?? namedFiles(found, folder);
   if (!files.some((file) => file.path === path))
     throw new Error("That turn did not edit this file.");
-  const own = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
   return {
     patch: "",
     numbered: false,
     partial: true,
     cut: false,
-    file: isAbsolute(own) ? own : join(folder, own),
+    file: wholePath(path, folder),
   };
+}
+
+/** A path as {@link shownPath} says it, back as a whole one. */
+function wholePath(path: string, folder: string): string {
+  const own = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+  return isAbsolute(own) ? own : join(folder, own);
+}
+
+/** What a turn did to `file`, from the diff the log kept of it. */
+function loggedEdit(
+  file: TurnFile,
+  diff: TurnFileDiff | undefined,
+  folder: string,
+): FileEdit {
+  const hunks = unifiedHunks(diff?.patch ?? "");
+  const text = (sign: "+" | "-") =>
+    hunks
+      .flatMap((hunk) => hunk.lines)
+      .filter((line) => line[0] === sign)
+      .map((line) => line.slice(1))
+      .join("\n");
+  const without = (hunk: Hunk, sign: "+" | "-") =>
+    hunk.lines
+      .filter((line) => line[0] !== sign)
+      .map((line) => line.slice(1))
+      .join("\n");
+  const lost = !diff || diff.partial || diff.cut;
+  const changes: EditChange[] =
+    file.op === "added" && !lost
+      ? [{ kind: "create", text: text("+") }]
+      : file.op === "deleted"
+        ? [{ kind: "delete", text: hunks.length && !lost ? text("-") : null }]
+        : diff?.numbered
+          ? [{ kind: "hunks", hunks }]
+          : hunks.map((hunk) => ({
+              kind: "replace",
+              old: without(hunk, "+"),
+              next: without(hunk, "-"),
+              all: false,
+            }));
+  return {
+    path: diff?.file ?? wholePath(file.path, folder),
+    ...(file.from ? { from: wholePath(file.from, folder) } : {}),
+    changes: lost ? [...changes, { kind: "unknown" }] : changes,
+  };
+}
+
+/** What one log said its turns edited, as last read. */
+interface LogScan extends ReadTo {
+  /** Another number each time it is read from the start. */
+  reading: number;
+  /** The folder its header names. */
+  folder: string | null;
+  /** By turn: one written again replaces the earlier. */
+  turns: Map<string, RecordedEdit[]>;
+}
+
+const logScans = new Map<string, LogScan>();
+/** Logs kept; the one asked for longest ago goes first. */
+const LOG_SCANS_MAX = 12;
+const scanningLog = inTurn();
+/** Logs read from the start so far. */
+let readings = 0;
+
+/**
+ * The edits of one line of a log, by its turn; null for any other line.
+ *
+ * @param place Tells the line from every other, also of a log written anew.
+ */
+function loggedTurn(
+  line: string,
+  place: string,
+  folder: string,
+): { id: string; edits: RecordedEdit[] } | null {
+  let entry: { turn?: unknown; diffs?: TurnDiffs };
+  try {
+    entry = JSON.parse(line) as typeof entry;
+  } catch {
+    // A torn line (the app quit mid-write) is skipped.
+    return null;
+  }
+  const { turn, diffs } = entry;
+  if (!isTurn(turn) || turn.role !== "assistant") return null;
+  return {
+    id: turn.id,
+    edits: (turn.files ?? namedFiles(turn, folder)).map((file) => ({
+      // By its line too: a turn written again has other edits.
+      key: `${turn.id} ${place} ${file.path}`,
+      at: Date.parse(turn.endedAt ?? turn.at) || 0,
+      edit: loggedEdit(file, diffs?.[file.path], folder),
+    })),
+  };
+}
+
+/** Read what `path` added since it was last read, all of it the first time. */
+async function scanLog(path: string, signal?: AbortSignal): Promise<LogScan> {
+  signal?.throwIfAborted();
+  const handle = await open(path, "r");
+  try {
+    const info = await handle.stat();
+    let known = logScans.get(path);
+    if (!known || !(await isReadOn(handle, info, known)))
+      known = {
+        reading: ++readings,
+        size: 0,
+        mtimeMs: 0,
+        end: 0,
+        seen: Buffer.alloc(0),
+        folder: null,
+        turns: new Map(),
+      };
+    logScans.delete(path);
+    logScans.set(path, known);
+    if (logScans.size > LOG_SCANS_MAX)
+      logScans.delete(logScans.keys().next().value as string);
+    if (known.size === info.size) return known;
+    const breathe = breather();
+    for await (const lines of wholeLines(handle, known.end, info.size)) {
+      const { chunk, at } = lines;
+      for (let from = 0; from < chunk.length; ) {
+        await breathe();
+        const to = chunk.indexOf(0x0a, from);
+        const line = chunk.toString("utf8", from, to);
+        if (at + from === 0) known.folder = headerOf(line)?.folder ?? null;
+        else if (known.folder !== null) {
+          const place = `${known.reading} ${at + from}`;
+          const turn = loggedTurn(line, place, known.folder);
+          if (turn) known.turns.set(turn.id, turn.edits);
+        }
+        from = to + 1;
+      }
+      readPast(known, lines);
+      signal?.throwIfAborted();
+    }
+    known.size = info.size;
+    known.mtimeMs = info.mtimeMs;
+    return known;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Every file each finished turn of conversation `id` edited: the log keeps a
+ * turn's net change, not its single edits. Read on from where the last read
+ * of it stopped.
+ *
+ * @throws When `signal` gave it up.
+ */
+export async function readAntigravityEdits(
+  folder: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<RecordedEdit[]> {
+  const path = antigravityLogPath(id);
+  const read = await scanningLog(path, () =>
+    scanLog(path, signal).catch(() => {
+      signal?.throwIfAborted();
+      return null;
+    }),
+  );
+  return read?.folder === folder ? [...read.turns.values()].flat() : [];
 }
 
 /** Whether `id` is an Antigravity conversation Lanework ran in `folder`. */

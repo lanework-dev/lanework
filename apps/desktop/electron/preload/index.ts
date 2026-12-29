@@ -513,6 +513,24 @@ const conversation: DesktopConversationApi = {
     ),
   turnDiff: (project, id, turn, path) =>
     ipcRenderer.invoke(conversationChannels.turnDiff, project, id, turn, path),
+  sessionFiles: (project, id, sub, ask) =>
+    ipcRenderer.invoke(
+      conversationChannels.sessionFiles,
+      project,
+      id,
+      sub,
+      ask,
+    ),
+  dropSessionFiles: (ask) =>
+    ipcRenderer.invoke(conversationChannels.dropSessionFiles, ask),
+  sessionFileDiff: (project, id, sub, file) =>
+    ipcRenderer.invoke(
+      conversationChannels.sessionFileDiff,
+      project,
+      id,
+      sub,
+      file,
+    ),
   latestProposal: (project, id, leads) =>
     ipcRenderer.invoke(conversationChannels.latestProposal, project, id, leads),
   start: (request) => ipcRenderer.invoke(conversationChannels.start, request),

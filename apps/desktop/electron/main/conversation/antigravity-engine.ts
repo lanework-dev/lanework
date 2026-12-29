@@ -153,7 +153,14 @@ import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
 import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
-import { netFiles, netPatch, shownPath, turnFiles } from "./turn-edits";
+import {
+  type FileEdit,
+  netFiles,
+  netPatch,
+  type RecordedEdit,
+  shownPath,
+  turnFiles,
+} from "./turn-edits";
 import type { TurnFailure, TurnOutcome } from "./usage-limits";
 
 /** What an {@link AntigravityEngine} needs from main; `spawn` is a seam. */
@@ -630,6 +637,36 @@ export class AntigravityEngine implements ConversationEngine {
     if (!this.busy) return [];
     return this.live.map((turn) =>
       turn.role === "assistant" ? { ...turn, blocks: [...turn.blocks] } : turn,
+    );
+  }
+
+  /** What the running work edited so far: the log has it once that ends. */
+  edits(): RecordedEdit[] {
+    return this.live.flatMap((turn) =>
+      turn.role === "assistant" && turn.open
+        ? this.editsIn(turn).map(({ key, edit }) => ({
+            key: `${turn.id} ${key}`,
+            at: Date.parse(turn.at) || 0,
+            edit,
+          }))
+        : [],
+    );
+  }
+
+  /**
+   * The edits agy told of `turn`'s calls, in order, each by its call: calls
+   * made at once need not end in the order they were made.
+   */
+  private editsIn(turn: AssistantTurn): { key: string; edit: FileEdit }[] {
+    return turn.blocks.flatMap((block) =>
+      block.type === "tools"
+        ? block.calls.flatMap((call) => {
+            const state = this.tools.get(call.id);
+            return (state ? agyEdits(state, this.folder) : []).map(
+              (edit, index) => ({ key: `${call.id} ${index}`, edit }),
+            );
+          })
+        : [],
     );
   }
 
@@ -1401,14 +1438,7 @@ export class AntigravityEngine implements ConversationEngine {
    * what agy told of them is dropped with the turn.
    */
   private fileDiffs(turn: AssistantTurn): TurnDiffs | undefined {
-    const edits = turn.blocks.flatMap((block) =>
-      block.type === "tools"
-        ? block.calls.flatMap((call) => {
-            const state = this.tools.get(call.id);
-            return state ? agyEdits(state, this.folder) : [];
-          })
-        : [],
-    );
+    const edits = this.editsIn(turn).map(({ edit }) => edit);
     if (!edits.length) return undefined;
     turn.files = turnFiles(edits, this.folder, homedir());
     const diffs: TurnDiffs = {};

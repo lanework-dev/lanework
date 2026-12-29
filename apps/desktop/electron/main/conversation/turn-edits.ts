@@ -56,6 +56,15 @@ export interface FileEdit {
   changes: EditChange[];
 }
 
+/** An edit as one of a whole session's (FE-309). */
+export interface RecordedEdit {
+  /** Tells it from every other edit of the session, read after read. */
+  key: string;
+  /** When it was made, epoch ms; 0 when not said. */
+  at: number;
+  edit: FileEdit;
+}
+
 // ─── Lines ──────────────────────────────────────────────────────────────────
 
 /** A file's lines: a last line's newline starts no line of its own. */
@@ -582,13 +591,18 @@ export interface NetFile {
 }
 
 /**
- * The net change of each file `edits` touched, in the order first touched.
+ * Files as a run of edits leaves them, taken one edit at a time: what is
+ * asked again after one more edit is counted again for that file only.
  *
- * A file made and removed again in the same turn is none.
+ * A file made and removed again in the same run is none.
  */
-export function netFiles(edits: readonly FileEdit[]): NetFile[] {
-  const states = new Map<string, FileState>();
-  for (const edit of edits) {
+export class NetEdits {
+  /** By the path each has now, in the order first touched. */
+  private readonly states = new Map<string, FileState>();
+  private readonly counted = new WeakMap<FileState, NetFile | null>();
+
+  add(edit: FileEdit): void {
+    const { states } = this;
     let state = states.get(edit.from ?? edit.path);
     if (!state) {
       state = {
@@ -608,34 +622,53 @@ export function netFiles(edits: readonly FileEdit[]): NetFile[] {
       if (state.from === edit.path) state.from = null;
     }
     for (const entry of edit.changes) change(state, entry);
+    this.counted.delete(state);
   }
-  return [...states].flatMap(([path, state]): NetFile[] => {
-    if (state.created && state.deleted) return [];
-    let added = 0;
-    let removed = 0;
-    if (!state.unknown)
-      for (const part of state.parts)
-        for (const hunk of part.hunks())
-          for (const line of hunk.lines)
-            if (line[0] === "+") added++;
-            else if (line[0] === "-") removed++;
-    return [
-      {
-        path,
-        from: state.created || state.deleted ? null : state.from,
-        op: state.deleted
-          ? "deleted"
-          : state.created
-            ? "added"
-            : state.from
-              ? "renamed"
-              : "modified",
-        added: state.unknown ? null : added,
-        removed: state.unknown ? null : removed,
-        state,
-      },
-    ];
-  });
+
+  files(): NetFile[] {
+    return [...this.states].flatMap(([path, state]) => {
+      let file = this.counted.get(state);
+      if (file === undefined) {
+        file = netFile(path, state);
+        this.counted.set(state, file);
+      }
+      return file ? [file] : [];
+    });
+  }
+}
+
+/** The net change of the file `state` is; null for one made and removed. */
+function netFile(path: string, state: FileState): NetFile | null {
+  if (state.created && state.deleted) return null;
+  let added = 0;
+  let removed = 0;
+  if (!state.unknown)
+    for (const part of state.parts)
+      for (const hunk of part.hunks())
+        for (const line of hunk.lines)
+          if (line[0] === "+") added++;
+          else if (line[0] === "-") removed++;
+  return {
+    path,
+    from: state.created || state.deleted ? null : state.from,
+    op: state.deleted
+      ? "deleted"
+      : state.created
+        ? "added"
+        : state.from
+          ? "renamed"
+          : "modified",
+    added: state.unknown ? null : added,
+    removed: state.unknown ? null : removed,
+    state,
+  };
+}
+
+/** The net change of each file `edits` touched, as {@link NetEdits} has it. */
+export function netFiles(edits: readonly FileEdit[]): NetFile[] {
+  const net = new NetEdits();
+  for (const edit of edits) net.add(edit);
+  return net.files();
 }
 
 /** `edits` that say something of `path`, the names it had before included. */
@@ -656,7 +689,7 @@ export function editsOf<T extends { path: string; from?: string }>(
 // ─── What the page is given ─────────────────────────────────────────────────
 
 /** `/private/var/x` and `/var/x` are one folder on a Mac: the short one. */
-const unprivate = (path: string): string =>
+export const unprivate = (path: string): string =>
   path.replace(/^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/, "");
 
 /**

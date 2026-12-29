@@ -16,7 +16,10 @@ import { expect, type Page, test } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import { writeFolders } from "../electron/main/projects/store";
 
-import type { DesktopConversationApi } from "../shared/conversation";
+import {
+  conversationChannels,
+  type DesktopConversationApi,
+} from "../shared/conversation";
 import type { DesktopApi } from "../shared/desktop";
 import { dictationChannels } from "../shared/dictation";
 import { notificationChannels } from "../shared/notifications";
@@ -73,7 +76,9 @@ const board = {
  * A stand-in `claude` that answers every turn with "pong": at once, or after
  * `slow <ms>`; `ask` waits for a permission first; `follow the steps` makes the
  * tool calls the test writes to `steps.jsonl`, each until the next is written
- * (a sub-agent's names its `transcript`), and `delegate` starts such a session as a conductor does. Each launch logs
+ * (a sub-agent's names its `transcript`; one `late` is answered that many ms
+ * before the transcript has it), and `delegate` starts such a session as a
+ * conductor does. Each launch logs
  * its pid, its conversation and whether it resumed one; each Stop is a line of
  * `interrupts.log`.
  */
@@ -146,14 +151,15 @@ const turn = async (message) => {
       const step = await stepAt(at);
       if (step.done) break;
       const tool = "toolu_" + randomUUID();
-      const { transcript, ...made } = step;
+      const { transcript, late, ...made } = step;
       const say = line({ type: "assistant", message: { id: "msg_" + randomUUID(), role: "assistant", content: [{ type: "tool_use", id: tool, ...made }] } });
       keep(say);
       out({ ...say, session_id: id });
       if (transcript) out({ type: "system", subtype: "task_started", task_id: transcript, tool_use_id: tool, session_id: id });
       await stepAt(at + 1);
       const result = line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: "ok" }] } });
-      keep(result);
+      if (late) setTimeout(keep, late, result);
+      else keep(result);
       out({ ...result, session_id: id });
     }
   }
@@ -282,7 +288,7 @@ async function open() {
     /** The next call of the session that follows the steps. */
     step: (
       call:
-        | { name: string; input: object; transcript?: string }
+        | { name: string; input: object; transcript?: string; late?: number }
         | { done: true },
     ) => appendFile(join(profile, "steps.jsonl"), `${JSON.stringify(call)}\n`),
     close: async () => {
@@ -378,6 +384,249 @@ test("the bar counts the agents of every project, opens them and stops the idle 
     await expect(page.getByText("pong to Are you back?")).toBeVisible();
   } finally {
     await close();
+  }
+});
+
+test("FE-309: a working session's chat follows the files it edits, its sub-agent's too, and asks nothing when idle or unseen", async () => {
+  test.setTimeout(60_000);
+  const { app, step, profile, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    // Main's own answer, counted.
+    await app.evaluate(({ ipcMain }, channel) => {
+      const { _invokeHandlers: handlers } = ipcMain as unknown as {
+        _invokeHandlers: Map<string, (...args: unknown[]) => unknown>;
+      };
+      const answer = handlers.get(channel);
+      (globalThis as { asked?: number }).asked = 0;
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, (...args) => {
+        (globalThis as { asked?: number }).asked =
+          ((globalThis as { asked?: number }).asked ?? 0) + 1;
+        return answer?.(...args);
+      });
+    }, conversationChannels.sessionFiles);
+    const asked = () =>
+      app.evaluate(() => (globalThis as { asked?: number }).asked ?? 0);
+    /** Nothing is asked for as long as an ask could be held back, twice. */
+    const quiet = async () => {
+      await page.waitForTimeout(1_200);
+      const before = await asked();
+      await page.waitForTimeout(2_200);
+      expect(await asked()).toBe(before);
+    };
+
+    const chat = await start(page, "ws-alpha", "Please follow the steps");
+    await page.getByTestId("running-agents").click();
+    await page.getByTestId("running-agent").getByRole("button").first().click();
+    await expect(page).toHaveURL(new RegExp(`/agents/chat/${chat}$`));
+    const main = page.getByRole("main");
+    const line = main.locator("[data-session-files]");
+    // Its own clone, outside of every project.
+    const clone = join(profile, "clone");
+    await mkdir(join(clone, ".git"), { recursive: true });
+    const edit = (path: string, text: string) =>
+      step({
+        name: "Edit",
+        input: {
+          file_path: join(clone, path),
+          old_string: "a",
+          new_string: text,
+        },
+      });
+    const look = () => step({ name: "Bash", input: { command: "ls" } });
+    await look();
+    await expect(line).toHaveCount(0);
+    // Asked for once the chat is read, however long that took.
+    await expect.poll(asked).toBeGreaterThan(0);
+    await quiet();
+
+    // Listed once the edit went through, within a few seconds.
+    await edit("ruler.ts", "b\nc");
+    await look();
+    await expect(line).toHaveAccessibleName(
+      "1 file edited, 2 added, 1 removed, in clone",
+      { timeout: 3_000 },
+    );
+    // The one edited now is marked, until the agent does something else.
+    await line.click();
+    const list = page.getByRole("dialog", {
+      name: "Files this session edited",
+    });
+    const row = list.getByRole("button", {
+      name: /^What changed in ruler\.ts/,
+    });
+    await expect(row).not.toHaveAccessibleName(/being edited now/);
+    await edit("ruler.ts", "d");
+    await expect(row).toHaveAccessibleName(/being edited now$/);
+    await look();
+    await expect(row).not.toHaveAccessibleName(/being edited now/);
+    await page.keyboard.press("Escape");
+    await quiet();
+
+    // Under the expanded side panel nobody sees it, until it shrinks.
+    await page.locator("body").press("ControlOrMeta+t");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await pane.getByRole("button", { name: "Expand panel" }).click();
+    await page.waitForTimeout(1_200);
+    const covered = await asked();
+    await edit("guide.ts", "b");
+    await look();
+    await page.waitForTimeout(2_000);
+    expect(await asked()).toBe(covered);
+    await pane.getByRole("button", { name: "Shrink panel" }).click();
+    await expect(line).toHaveAccessibleName(/^2 files edited/);
+
+    // Its sub-agent's edits, which the chat itself does not show.
+    const subagents = join(
+      profile,
+      "agent-home",
+      ".claude",
+      "projects",
+      (await realpath(join(profile, "alpha"))).replace(/[^A-Za-z0-9]/g, "-"),
+      chat,
+      "subagents",
+    );
+    await mkdir(subagents, { recursive: true });
+    await writeFile(
+      join(subagents, "agent-abc123.meta.json"),
+      JSON.stringify({ agentType: "worker", description: "Write the notes" }),
+    );
+    const sub = join(subagents, "agent-abc123.jsonl");
+    const sidechain = { isSidechain: true, cwd: clone };
+    const row1 = (message: object) =>
+      `${JSON.stringify({
+        ...sidechain,
+        type: "content" in message && "role" in message ? message.role : "user",
+        timestamp: new Date().toISOString(),
+        message,
+      })}\n`;
+    await writeFile(sub, row1({ role: "user", content: "Write the notes" }));
+    await step({
+      name: "Agent",
+      input: { description: "Write the notes", subagent_type: "worker" },
+      transcript: "abc123",
+    });
+    await main
+      .getByTestId("chat-foot")
+      .getByRole("button", { name: /worker: Write the notes/ })
+      .click();
+    await appendFile(
+      sub,
+      row1({
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_sub",
+            name: "Write",
+            input: { file_path: join(clone, "notes.md"), content: "one\ntwo" },
+          },
+        ],
+      }) +
+        row1({
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_sub",
+              content: "File created successfully",
+            },
+          ],
+        }),
+    );
+    await expect(line).toHaveAccessibleName(/^3 files edited/);
+    // Beside it, the sub-agent's own chat has its own alone.
+    await expect(
+      pane
+        .getByRole("region", { name: /^Sub-agent — / })
+        .locator("[data-session-files]"),
+    ).toHaveAccessibleName("1 file edited, 2 added, in clone");
+
+    await step({ done: true });
+    await expect(
+      page.getByText("pong to Please follow the steps"),
+    ).toBeVisible();
+    await quiet();
+  } finally {
+    await close();
+  }
+});
+
+/** A chat that follows the steps, on its page, and what its steps are made by. */
+async function editing({
+  app,
+  step,
+  profile,
+}: Awaited<ReturnType<typeof open>>) {
+  const page = await app.firstWindow();
+  await chooseProject(page, "Alpha");
+  const chat = await start(page, "ws-alpha", "Please follow the steps");
+  await page.getByTestId("running-agents").click();
+  await page.getByTestId("running-agent").getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`/agents/chat/${chat}$`));
+  return {
+    page,
+    line: page.getByRole("main").locator("[data-session-files]"),
+    edit: (path: string, from: number, more: { late?: number } = {}) =>
+      step({
+        name: "Edit",
+        input: {
+          file_path: join(profile, "alpha", path),
+          old_string: `width = ${from}`,
+          new_string: `width = ${from + 1}`,
+        },
+        ...more,
+      }),
+    look: () => step({ name: "Bash", input: { command: "ls" } }),
+  };
+}
+
+test("FE-309: an edit the transcript has only later is listed, with no other to follow", async () => {
+  test.setTimeout(60_000);
+  const opened = await open();
+  try {
+    const { page, line, edit, look } = await editing(opened);
+    // Long enough open that nothing holds the next ask back.
+    await look();
+    await page.waitForTimeout(2_500);
+    // Shown in the chat first, and written down while nothing else happens.
+    await edit("guide.ts", 1, { late: 700 });
+    await look();
+    await expect(line).toHaveAccessibleName(/^1 file edited/);
+    await opened.step({ done: true });
+  } finally {
+    await opened.close();
+  }
+});
+
+test("FE-309: an open diff follows the file when its counts stay the same", async () => {
+  test.setTimeout(60_000);
+  const opened = await open();
+  try {
+    const { page, line, edit, look } = await editing(opened);
+    await edit("ruler.ts", 1);
+    await look();
+    await expect(line).toHaveAccessibleName(/^1 file edited, 1 added, 1 rem/);
+    await line.click();
+    const list = page.getByRole("dialog", {
+      name: "Files this session edited",
+    });
+    const row = list.getByRole("button", {
+      name: "What changed in ruler.ts, 1 line added, 1 line removed",
+    });
+    await row.click();
+    const diff = list.getByRole("region", { name: "What changed in ruler.ts" });
+    await expect(diff).toContainText("width = 2");
+    await edit("ruler.ts", 2);
+    await look();
+    await expect(diff).toContainText("width = 3");
+    await expect(diff).not.toContainText("width = 2");
+    await expect(row).toBeVisible();
+    await opened.step({ done: true });
+  } finally {
+    await opened.close();
   }
 });
 

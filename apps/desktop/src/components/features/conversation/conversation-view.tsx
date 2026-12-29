@@ -221,6 +221,10 @@ import {
   useAnchoredTurns,
   useEarlierRuns,
 } from "./conversation-view.earlier";
+import {
+  SESSION_FILES_ROOM,
+  SessionFilesLine,
+} from "./conversation-view.files";
 import { HandoffLine, useHandoffLinks } from "./conversation-view.handoff";
 import { ManagedNotice, WorkerNotice } from "./conversation-view.managed";
 import { useMcpPanel } from "./conversation-view.mcp";
@@ -2288,13 +2292,14 @@ function ConversationPage({
               <div
                 ref={scroller}
                 onScroll={onScroll}
-                className="h-full scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
+                className="h-full scroll-pt-4 scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
               >
                 <div
                   ref={content}
                   className={cn(
                     "mx-auto flex w-full max-w-[920px] min-w-0 flex-col",
-                    embedded ? "px-5 pt-4 pb-8" : "px-10 pt-6 pb-10",
+                    SESSION_FILES_ROOM,
+                    embedded ? "px-5 pb-8" : "px-10 pb-10",
                     // FE-213: a messenger's turns sit closer.
                     messenger ? "gap-2" : "gap-6",
                   )}
@@ -2553,6 +2558,21 @@ function ConversationPage({
                   className={FOOT_SPACE}
                 />
               </div>
+
+              {/* Its files open in Files, as the chat's file badges do. */}
+              <FileOpenerProvider
+                slug={slug}
+                project={project}
+                conversation={id}
+              >
+                <SessionFilesLine
+                  slug={slug}
+                  conversation={id}
+                  turns={conversation ? turns : null}
+                  working={working}
+                  className={embedded ? "px-5" : "px-10"}
+                />
+              </FileOpenerProvider>
 
               <TocRail
                 entries={entries}

@@ -90,10 +90,12 @@ function schemaOf(db: DatabaseSync): OpencodeSchema | null {
  * NOTE: OpenCode 2.4 keeps a step's parts in `session_part` and leaves
  * `session_message.data.content` empty; older 2.x keeps them inline. Both are
  * read, so neither version loses its rows.
+ *
+ * @param named With `message` too, the id of the step each part is in.
  */
-export function opencodePartsSql(db: DatabaseSync): string {
+export function opencodePartsSql(db: DatabaseSync, named = false): string {
   const inline = `SELECT m.session_id AS session_id, m.time_created AS time_created,
-                         c.value AS value
+                         c.value AS value${named ? ", m.id AS message" : ""}
                     FROM session_message m, json_each(m.data, '$.content') c
                    WHERE m.type = 'assistant'`;
   const stored = db
@@ -104,7 +106,10 @@ export function opencodePartsSql(db: DatabaseSync): string {
   if (!stored) return inline;
   return `${inline}
           UNION ALL
-          SELECT p.session_id, p.time_created, p.data FROM session_part p
+          SELECT p.session_id, p.time_created, p.data${
+            named ? ", p.message_id" : ""
+          }
+            FROM session_part p
            WHERE NOT EXISTS (
              SELECT 1 FROM session_message x
               WHERE x.id = p.message_id

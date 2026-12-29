@@ -113,6 +113,7 @@ import {
   type TurnFold,
   turnFold,
 } from "./transcript";
+import type { RecordedEdit } from "./turn-edits";
 import {
   claudeScopeOf,
   claudeWindowOf,
@@ -2511,6 +2512,11 @@ export function createEngines(input: EngineDeps) {
         turns: engine.turns(),
         working: engine.busy,
       };
+    },
+
+    /** The running turn's edits that nothing on disk says yet (FE-309). */
+    edits(project: string, conversation: string): RecordedEdit[] {
+      return engines.get(keyOf(project, conversation))?.edits?.() ?? [];
     },
 
     /**

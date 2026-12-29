@@ -12,6 +12,7 @@ import {
   durationText,
   modelLabel,
 } from "#/components/shared/agents/facts.utils";
+import { SessionFilesLine } from "#/components/shared/conversation/embedded-conversation";
 import { FileOpenerProvider } from "#/components/shared/conversation/file-opener";
 import {
   FloatingFoot,
@@ -246,6 +247,14 @@ export function SubagentView({
                   </p>
                 )
               }
+            />
+            <SessionFilesLine
+              slug={slug}
+              conversation={conversation}
+              sub={{ agent, id: sub, run }}
+              turns={transcript.turns}
+              working={working}
+              className="px-5"
             />
             <FloatingFoot {...FOOT_BAR_PANE}>
               <ReadOnlyBar
