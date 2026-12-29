@@ -224,6 +224,16 @@ export function BrowserPages() {
     return () => still.removeEventListener("change", tell);
   }, [watched]);
 
+  // What opens over the window while a page is seen may lie on that page:
+  // its glass goes denser (`over-page`, app.css).
+  useLayoutEffect(() => {
+    if (watched === null) return;
+    document.documentElement.dataset.webPage = "";
+    return () => {
+      delete document.documentElement.dataset.webPage;
+    };
+  }, [watched]);
+
   // What is known of a page goes with its tab.
   useEffect(() => {
     const { pages } = useBrowser.getState();

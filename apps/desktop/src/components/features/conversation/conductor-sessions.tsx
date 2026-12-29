@@ -23,6 +23,7 @@ import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { PanelPageHead } from "#/components/shared/common/panel-pages";
 import { ToggleCount } from "#/components/shared/conversation/toggle-count";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
+import { SOLID_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -266,11 +267,16 @@ export function ConductorSessionsPanel({
       className={cn(
         // No clipping here: the resize grip stands half outside its edge.
         // The content clips itself, inside.
-        "bg-popover border-border absolute z-30 flex flex-col",
+        "absolute z-30 flex flex-col",
         floating
-          ? // Under the chat's 44px header, clear of its foot.
-            "top-12 right-3 max-h-[calc(100%-var(--chat-foot,0px)-3.75rem)] w-80 max-w-[calc(100%-1.5rem)] origin-top-right animate-in rounded-xl border shadow-lg duration-150 fade-in-0 zoom-in-[0.98] motion-reduce:animate-none"
-          : "top-0 right-0 bottom-0 border-l",
+          ? // Under the chat's 44px header, clear of its foot. Solid, as when
+            // docked: it stays open over the chat while one works.
+            cn(
+              SOLID_SURFACE,
+              "top-12 right-3 max-h-[calc(100%-var(--chat-foot,0px)-3.75rem)] w-80 max-w-[calc(100%-1.5rem)] origin-top-right animate-in duration-150 fade-in-0 zoom-in-[0.98] motion-reduce:animate-none",
+            )
+          : // surface-ok: docked, it is a column of the chat
+            "bg-popover border-border top-0 right-0 bottom-0 border-l",
         // In from the right edge in 140ms; shut, it goes at once.
         open
           ? "translate-x-0 opacity-100 transition-[transform,opacity] duration-[140ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
@@ -288,6 +294,7 @@ export function ConductorSessionsPanel({
         onDoubleClick={() => setWidth(DOCK_DEFAULT)}
         className="group/edge absolute inset-y-0 left-0 z-10 w-[9px] -translate-x-1/2 cursor-col-resize"
       >
+        {/* surface-ok: a resize grip, a handle of the edge */}
         <span className="bg-popover border-border text-muted-foreground pointer-events-none absolute top-1/2 left-1/2 grid h-6 w-3.5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border opacity-0 shadow-sm transition-opacity duration-150 group-hover/edge:opacity-100 group-active/edge:opacity-100">
           <HugeiconsIcon
             icon={DragDropVerticalIcon}

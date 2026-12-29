@@ -120,12 +120,7 @@ export function ThreadRow({
           />
         </button>
       </li>
-      <PreviewCardContent
-        side="left"
-        align="start"
-        sideOffset={8}
-        className="ring-foreground/[0.06] shadow-[0_6px_20px_-6px_rgb(0_0_0/0.14)] dark:ring-foreground/10"
-      >
+      <PreviewCardContent side="left" align="start" sideOffset={8}>
         {project && (
           <ThreadPartCard
             project={project}

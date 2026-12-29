@@ -3,8 +3,9 @@ import { cn } from "cn";
 import type * as React from "react";
 // NOTE: Local edit, see `menu-surface.ts`. A shadcn re-add removes it.
 // Also local: `PopoverContent` takes `anchor`, so a popover can open against a
-// wider element than its trigger and size itself by `--anchor-width`.
-import { MENU_MOTION, MENU_SURFACE } from "./menu-surface";
+// wider element than its trigger and size itself by `--anchor-width`; and
+// `layout`, for a popover that is a list.
+import { MENU_SURFACE } from "./menu-surface";
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />;
@@ -16,7 +17,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 
 function PopoverContent({
   className,
-  variant = "default",
+  layout = "panel",
   align = "center",
   alignOffset = 0,
   side = "bottom",
@@ -29,13 +30,12 @@ function PopoverContent({
     "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
   > & {
     /**
-     * The popup's look.
+     * How the popup is laid out; every popover looks the same.
      *
-     * `menu` is for a picker (a search over a list), drawn as the dropdown
-     * menus are: menu glass, no padding of its own, as wide as its rows
-     * (within bounds), and no open/close animation.
+     * `list` is for a picker (a search over a list): no padding of its own,
+     * as wide as its rows (within bounds), in the menus' text size.
      */
-    variant?: "default" | "menu";
+    layout?: "panel" | "list";
   }) {
   return (
     <PopoverPrimitive.Portal>
@@ -50,10 +50,10 @@ function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-4 rounded-lg bg-popover p-2.5 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-            MENU_MOTION,
-            variant === "menu" &&
-              `${MENU_SURFACE} max-h-(--available-height) w-max max-w-80 min-w-52 gap-0 overflow-hidden p-0 text-[length:calc(13px*var(--lw-font-scale,1))]`,
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-4 p-2.5 text-xs outline-hidden",
+            MENU_SURFACE,
+            layout === "list" &&
+              "max-h-(--available-height) w-max max-w-80 min-w-52 gap-0 overflow-hidden p-0 text-[length:calc(13px*var(--lw-font-scale,1))]",
             className,
           )}
           {...props}

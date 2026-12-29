@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import type { PromptLine } from "#/components/features/conversation/turn-view.utils";
+import { GLASS_SURFACE } from "#/components/ui/menu-surface";
 import { cn } from "#/lib/utils";
 
 /** Fewer prompts than this and there is nothing to find: no rail (D5). */
@@ -109,10 +110,12 @@ export function TocRail({
         );
       })}
       {shown && hover && (
-        // Glass, as the composer's menus: the chat blurred under it.
         <div
           role="tooltip"
-          className="text-popover-foreground ring-foreground/12 dark:ring-foreground/15 bg-popover/40 dark:bg-muted/45 pointer-events-none absolute left-9 flex w-80 -translate-y-1/2 flex-col gap-1.5 rounded-2xl px-4 py-3.5 text-[length:calc(13px*var(--lw-font-scale,1))] shadow-[0_12px_40px_-8px_rgb(0_0_0/0.45),inset_0_1px_0_0_rgb(255_255_255/0.06)] ring-1 before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:backdrop-blur-xl before:backdrop-saturate-[1.8]"
+          className={cn(
+            GLASS_SURFACE,
+            "pointer-events-none absolute left-9 flex w-80 -translate-y-1/2 flex-col gap-1.5 px-4 py-3.5 text-[length:calc(13px*var(--lw-font-scale,1))]",
+          )}
           style={{
             top: hover.top,
             ...(embedded && { left: 20, width: 248 }),

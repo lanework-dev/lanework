@@ -103,7 +103,7 @@ export function LabelPicker({
         <HugeiconsIcon icon={Add01Icon} className="size-3.5" strokeWidth={2} />
         Add label
       </PopoverTrigger>
-      <PopoverContent variant="menu" align="start" sideOffset={6}>
+      <PopoverContent layout="list" align="start" sideOffset={6}>
         <Command className="w-60">
           <CommandInput
             value={query}

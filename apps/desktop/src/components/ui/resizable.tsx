@@ -92,6 +92,7 @@ function ResizableHandle({ className, ...props }: SeparatorProps) {
       <span
         aria-hidden="true"
         className={cn(
+          // surface-ok: a resize grip, a handle of the edge
           "bg-popover border-border text-muted-foreground pointer-events-none absolute top-1/2 left-1/2 z-10 grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border shadow-sm",
           // The library's own state (`data-separator`): hover, active while
           // dragging, focus from the keyboard; a disabled one never shows.

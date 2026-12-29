@@ -5,6 +5,8 @@ import * as React from "react";
 
 import { Button } from "#/components/ui/button.tsx";
 import { Input } from "#/components/ui/input.tsx";
+// NOTE: Local edit, see `menu-surface.ts`. A shadcn re-add removes it.
+import { BACKDROP, SOLID_SURFACE } from "./menu-surface";
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -33,10 +35,11 @@ function AlertDialogOverlay({
       // question otherwise lies white on white on what it is about.
       forceRender
       className={cn(
+        BACKDROP,
         // Transitions, not keyframes: a keyframe runs on a fixed timeline, so
         // cancelling the dialog mid-open restarts instead of reversing. Base
         // UI drives these with `data-starting-style` / `data-ending-style`.
-        "fixed inset-0 isolate z-50 bg-black/80 transition-opacity duration-200 ease-out supports-backdrop-filter:backdrop-blur-xs data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-150",
+        "fixed inset-0 isolate z-50 transition-opacity duration-200 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-150",
         className,
       )}
       {...props}
@@ -105,10 +108,11 @@ function AlertDialogContent({
           true
         }
         className={cn(
+          SOLID_SURFACE,
           // `scale` and `translate` are separate properties in Tailwind v4, so
           // scaling here does not disturb the -50%/-50% centring. Exit is
           // shorter than enter: attention is already moving on.
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xs -translate-x-1/2 -translate-y-1/2 grid-cols-[minmax(0,1fr)] gap-3 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-4 text-center text-popover-foreground ring-1 ring-foreground/10 outline-none transition-[opacity,scale] duration-200 ease-out sm:max-w-sm data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-150",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xs -translate-x-1/2 -translate-y-1/2 grid-cols-[minmax(0,1fr)] gap-3 overflow-x-hidden overflow-y-auto p-4 text-center outline-none transition-[opacity,scale] duration-200 ease-out sm:max-w-sm data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 data-ending-style:duration-150",
           // Lists and code read from the left, also in a centred dialog.
           "[&_:is(ul,ol,pre)]:text-start",
           className,

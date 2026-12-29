@@ -230,7 +230,7 @@ export function FilterMenu<F extends MenuField>({
           </Button>
         }
       />
-      <PopoverContent variant="menu" align="end" className="p-1">
+      <PopoverContent layout="list" align="end" className="p-1">
         {/* The field list stays while its values are open, so you can still
             see what you are choosing between instead of going back through
             a button to compare two fields. */}
@@ -280,7 +280,7 @@ export function FilterMenu<F extends MenuField>({
                   }
                 />
                 <PopoverContent
-                  variant="menu"
+                  layout="list"
                   side="right"
                   align="start"
                   sideOffset={6}

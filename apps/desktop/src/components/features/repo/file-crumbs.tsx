@@ -20,10 +20,7 @@ import {
 import { Skeleton } from "#/components/ui/skeleton";
 import { useFiles } from "#/stores/files";
 
-/**
- * The rows scroll in a box of their own. The menu's glass is painted inside
- * the popup, so a popup that scrolls takes its own background away with it.
- */
+/** The rows scroll in a box of their own, at most 20rem high. */
 const MENU = "w-56 overflow-hidden p-0";
 const MENU_ROWS =
   "max-h-[min(var(--available-height,20rem),20rem)] overflow-x-hidden overflow-y-auto overscroll-contain p-1";

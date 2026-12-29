@@ -14,6 +14,10 @@
 @source "../**/*.{ts,tsx}";
 
 @custom-variant dark (&:is(.dark *));
+/* While the Browser tab shows a web page (`BrowserPages` marks the root). Its
+   colours are not the theme's, so the glass goes denser over it
+   (`menu-surface.ts`). NOTE: After `dark`, which it must win over. */
+@custom-variant over-page (&:is([data-web-page] *));
 
 .startup-loading-titlebar {
   app-region: drag;
@@ -762,9 +766,9 @@ html[data-window-inactive] .text-shimmer {
      same popups carry (layers reverse for important rules: an earlier one
      wins). That utility is what removes the registry's own zoom in and out. */
   /* Transform only, never opacity. The glass is a `backdrop-filter` on the
-     popup's `::before`, and an ancestor below full opacity cuts it off from
-     what is behind: for the length of a fade the menu drew with no glass at
-     all, then snapped to it at the end. */
+     popup, and anything below full opacity cuts it off from what is behind:
+     for the length of a fade the menu drew with no glass at all, then
+     snapped to it at the end. */
   @keyframes menu-pop {
     from {
       transform: translate(var(--menu-pop-x, 0), var(--menu-pop-y, -4px))

@@ -7,13 +7,14 @@ review cards and commits.
 `bun run gate` (root) runs, in order: `build`, `check-lwk-contract.mjs`,
 `mcp-parity.mjs`, `scripts/audit-electron.mjs`, `scripts/audit-agents-size.mjs`,
 `lint` (Biome with `--error-on-warnings`, then `audit-layout.mjs`,
-`audit-loading.mjs`, `audit-sinks.mjs`), `typecheck` and `test:load` (lists the
+`audit-loading.mjs`, `audit-sinks.mjs`, `audit-surfaces.mjs`), `typecheck` and `test:load` (lists the
 Playwright specs without running them). CI runs the same command
 (`.github/workflows/gate.yml`).
 
 Details: [process boundaries](../../docs/standards/process-boundaries.md),
 [frontend app layout](../../docs/standards/frontend-app-layout.md),
-[loading states](../../docs/standards/loading-states.md).
+[loading states](../../docs/standards/loading-states.md),
+[floating surfaces](../../docs/standards/floating-surfaces.md).
 
 ## Processes
 
@@ -47,6 +48,7 @@ Details: [process boundaries](../../docs/standards/process-boundaries.md),
 | `components/ui/` belongs to the shadcn CLI (preset `b1D0eCA6` with `--pointer`); compose in `features/<domain>/` for one importer, `shared/<domain>/` for two or more. | `audit-layout.mjs` | [Rule A](../../docs/standards/frontend-app-layout.md#3--rule-a--components-splits-by-reuse-count), [vendored territory](../../docs/standards/frontend-app-layout.md#9--vendored-territory) |
 | Where hooks, routes, stores and `lib/` code go, and which layer may import which: lint says which rule broke. | `audit-layout.mjs` | [Rules B, C, E and F](../../docs/standards/frontend-app-layout.md) |
 | A pane, list, panel or value still being read draws a skeleton (`components/shared/loading/skeletons.tsx`), never a "Loading…" sentence, so the first real paint does not jump; button labels are the exception. | `audit-loading.mjs` | [loading-states.md](../../docs/standards/loading-states.md) |
+| What opens over the app (popover, menu, select, dialog, palette, or drawn by hand) takes its rim, shadow, ground and backdrop from `components/ui/menu-surface.ts`, never from classes of its own. | `audit-surfaces.mjs` | [floating-surfaces.md](../../docs/standards/floating-surfaces.md) |
 | Renderer code never writes markup through `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `dangerouslySetInnerHTML`: it draws hostile text (transcripts, issue bodies), and its preload can run commands. | `audit-sinks.mjs`, Biome | `scripts/audit-sinks.mjs` |
 | Kebab-case file names, explicit imports and the `#/` alias; generated files and registry components keep upstream names. | Not gated (hook names: `audit-layout.mjs`) | [Naming](../../docs/standards/frontend-app-layout.md#10--naming) |
 

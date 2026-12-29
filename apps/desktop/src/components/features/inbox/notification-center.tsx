@@ -172,10 +172,9 @@ export function NotificationBell({
       ) : (
         bell
       )}
-      {/* The menus' glass (`menu`), as the project switcher's: one surface,
-          shadow and rim for everything that opens from the status bar. */}
+      {/* A list, as the project switcher's: its rows bring their own spacing. */}
       <PopoverContent
-        variant="menu"
+        layout="list"
         side={side}
         align={align}
         sideOffset={8}

@@ -140,7 +140,7 @@ export function BranchSwitcher({
         }
       />
       <PopoverContent
-        variant="menu"
+        layout="list"
         align={variant === "composer" ? "start" : "end"}
         side={variant === "composer" ? "top" : undefined}
       >

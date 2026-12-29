@@ -180,7 +180,7 @@ export function SettingsScope({
           }
         />
         <PopoverContent
-          variant="menu"
+          layout="list"
           align="start"
           initialFocus={search}
           // A set width: as wide as its rows, it would narrow with every

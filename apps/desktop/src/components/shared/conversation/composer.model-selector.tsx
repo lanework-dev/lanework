@@ -168,7 +168,7 @@ function ModelSelectorPopover({
       )}
       <PopoverContent
         ref={popupRef}
-        variant="menu"
+        layout="list"
         side={side}
         align={align ?? (side === "top" ? "start" : "end")}
         sideOffset={6}

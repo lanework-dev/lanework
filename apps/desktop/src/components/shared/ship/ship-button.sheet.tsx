@@ -269,10 +269,7 @@ export function ShipSheet({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        overlayClassName="bg-black/40 supports-backdrop-filter:backdrop-blur-none"
-        className="data-open:slide-in-from-right data-closed:slide-out-to-right data-open:zoom-in-100 data-closed:zoom-out-100 top-0 right-0 bottom-0 left-auto flex h-dvh max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 duration-200 sm:max-w-md"
-      >
+      <DialogContent className="data-open:slide-in-from-right data-closed:slide-out-to-right data-open:zoom-in-100 data-closed:zoom-out-100 top-0 right-0 bottom-0 left-auto flex h-dvh max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 duration-200 sm:max-w-md">
         <DialogHeader className="border-b px-4 py-3 pr-20">
           <DialogTitle className="truncate">
             {card ? `Ship ${card.taskId ?? card.title}` : "Ship"}

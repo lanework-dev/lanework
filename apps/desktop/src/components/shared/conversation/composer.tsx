@@ -51,6 +51,7 @@ import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { BranchSwitcher } from "#/components/shared/repo/branch-switcher";
 import { Kbd } from "#/components/ui/kbd";
+import { GLASS_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -2062,7 +2063,10 @@ export const Composer = forwardRef<
                         ? "Conductors and files"
                         : "Files"
               }
-              className="bg-popover text-popover-foreground ring-foreground/10 absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-xl p-1 shadow-lg ring-1"
+              className={cn(
+                GLASS_SURFACE,
+                "absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-56 overflow-y-auto p-1",
+              )}
             >
               {suggest.kind === "lead" && !leads && (
                 <ListSkeleton label="Reading the conductors" rows={2} />

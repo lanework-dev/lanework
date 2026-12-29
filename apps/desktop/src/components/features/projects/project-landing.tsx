@@ -541,7 +541,7 @@ function ProjectPicker({
           </div>
           <PopoverContent
             anchor={searchRow}
-            variant="menu"
+            layout="list"
             side="bottom"
             align="start"
             sideOffset={4}

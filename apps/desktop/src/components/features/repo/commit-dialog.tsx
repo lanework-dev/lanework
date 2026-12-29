@@ -290,7 +290,7 @@ export function CommitDialog({
               >
                 <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.8} />
               </PopoverTrigger>
-              <PopoverContent variant="menu" align="start" className="w-72">
+              <PopoverContent layout="list" align="start" className="w-72">
                 <Command>
                   <CommandInput placeholder="Search people…" />
                   <CommandList>

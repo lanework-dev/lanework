@@ -49,6 +49,7 @@ import {
 } from "#/components/ui/empty";
 import { Input } from "#/components/ui/input";
 import { Kbd } from "#/components/ui/kbd";
+import { GLASS_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -233,7 +234,10 @@ function AddressBar({
       {refused && (
         <p
           role="alert"
-          className="bg-popover text-popover-foreground ring-foreground/10 absolute inset-x-0 top-full z-50 mt-1 rounded-md px-2 py-1.5 text-xs/relaxed shadow-md ring-1"
+          className={cn(
+            GLASS_SURFACE,
+            "absolute inset-x-0 top-full z-50 mt-1 rounded-md px-2 py-1.5 text-xs/relaxed",
+          )}
         >
           Not an address. Try example.com or localhost:3000.
         </p>
@@ -521,9 +525,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
               aria-hidden="true"
             />
           </DropdownMenuTrigger>
-          {/* Over the page, white as often as not: the menus' glass would
-              turn grey under light text in the dark. */}
-          <DropdownMenuContent align="end" className="dark:bg-popover/90 w-56">
+          <DropdownMenuContent align="end" className="w-56">
             {/* No way out for a file: main hands no .html to another app
                 (`DOCUMENT_TYPES`), as its default one runs the scripts. */}
             {file ? (

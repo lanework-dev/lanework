@@ -307,7 +307,7 @@ export function ProjectSwitcher() {
           }
         />
         <PopoverContent
-          variant="menu"
+          layout="list"
           align="start"
           side="bottom"
           initialFocus={reordering ? undefined : search}

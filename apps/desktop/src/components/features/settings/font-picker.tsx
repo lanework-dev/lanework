@@ -220,7 +220,7 @@ function FamilyCombobox({
           </button>
         }
       />
-      <PopoverContent variant="menu" align="end">
+      <PopoverContent layout="list" align="end">
         <Command shouldFilter={false}>
           <CommandInput
             placeholder="Search fonts"

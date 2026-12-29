@@ -38,7 +38,7 @@ const TITLE =
  * The last crumb on a CLI's page (FE-161): its mark and name, a menu that
  * goes straight to another CLI's page.
  *
- * The menu is the project switcher's: a `PopoverContent variant="menu"` of
+ * The menu is the project switcher's: a `PopoverContent layout="list"` of
  * option rows (`MENU_OPTION`) with the same rail hover, so both crumbs open
  * the same surface. ↑ ↓ walk the rows, Enter picks, Esc closes and returns
  * focus to the crumb.
@@ -87,7 +87,7 @@ function HarnessSwitcher({
           />
         </PopoverTrigger>
         <PopoverContent
-          variant="menu"
+          layout="list"
           align="start"
           initialFocus={current}
           className="min-w-52 p-1"

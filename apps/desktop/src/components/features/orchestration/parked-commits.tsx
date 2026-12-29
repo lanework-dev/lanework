@@ -140,7 +140,7 @@ function CommitsPopover({
         }
       />
       <PopoverContent
-        variant="menu"
+        layout="list"
         align="start"
         className="max-h-[min(380px,var(--available-height))] w-96 max-w-[min(24rem,90vw)] min-w-0 flex-col"
       >

@@ -40,6 +40,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import { SOLID_SURFACE } from "#/components/ui/menu-surface";
 import { useCopy } from "#/hooks/use-copy";
 import { useCovered } from "#/hooks/use-covered";
 import { columnOf, subIssueProgress, subIssues } from "#/lib/board-view";
@@ -180,9 +181,15 @@ export function IssueDetail() {
           id={PROPERTIES_ID}
           aria-label="Issue properties"
           className={cn(
-            "border-border bg-background flex w-72 shrink-0 flex-col border-l",
-            narrow &&
-              "absolute inset-y-0 right-0 z-30 max-w-[calc(100%-2rem)] shadow-xl",
+            "flex w-72 shrink-0 flex-col",
+            narrow
+              ? // A sheet over the card, against the pane's edge.
+                cn(
+                  SOLID_SURFACE,
+                  "absolute inset-y-0 right-0 z-30 max-w-[calc(100%-2rem)] rounded-none",
+                )
+              : // surface-ok: docked, it is a column of the pane
+                "border-border bg-background border-l",
           )}
         >
           {/* The rail's own header band: its id and actions belong to this

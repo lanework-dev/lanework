@@ -128,6 +128,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
+import { CHIP_SURFACE } from "#/components/ui/menu-surface";
 import { Skeleton } from "#/components/ui/skeleton";
 import {
   Tooltip,
@@ -2580,7 +2581,10 @@ function ConversationPage({
                     atBottom.current = true;
                     toBottom(true);
                   }}
-                  className="bg-popover text-muted-foreground hover:text-foreground ring-foreground/10 absolute bottom-[calc(var(--chat-foot,0px)+0.75rem)] left-1/2 z-10 flex size-7 -translate-x-1/2 items-center justify-center rounded-full shadow-md ring-1 transition-colors"
+                  className={cn(
+                    CHIP_SURFACE,
+                    "text-muted-foreground hover:text-foreground absolute bottom-[calc(var(--chat-foot,0px)+0.75rem)] left-1/2 z-10 flex size-7 -translate-x-1/2 items-center justify-center rounded-full transition-colors",
+                  )}
                 >
                   <HugeiconsIcon
                     icon={ArrowDown02Icon}

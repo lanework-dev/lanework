@@ -22,6 +22,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "#/components/ui/empty";
+import { CHIP_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -29,7 +30,6 @@ import {
 } from "#/components/ui/tooltip";
 import { useBoard } from "#/stores/board";
 import {
-  BAR_SURFACE,
   type Command,
   EnterPill,
   PaletteBar,
@@ -300,7 +300,7 @@ export function CardActionsView({
               <TooltipTrigger
                 render={
                   <div
-                    className={`${BAR_SURFACE} pointer-events-auto flex h-9 max-w-[55%] min-w-0 items-center gap-2 rounded-full px-3 text-[length:calc(13px*var(--lw-font-scale,1))]`}
+                    className={`${CHIP_SURFACE} pointer-events-auto flex h-9 max-w-[55%] min-w-0 items-center gap-2 rounded-full px-3 text-[length:calc(13px*var(--lw-font-scale,1))]`}
                   />
                 }
               >

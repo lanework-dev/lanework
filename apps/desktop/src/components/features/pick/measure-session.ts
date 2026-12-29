@@ -31,6 +31,7 @@ import {
   takeWindow,
   visibleRect,
 } from "#/components/shared/pick/pick-common";
+import { SOLID_SURFACE } from "#/components/ui/menu-surface";
 import { boxOf, type Measured, measure } from "./measure-parts";
 
 const MEASURE: Tool = { command: "measure-layout", code: "KeyL" };
@@ -317,7 +318,7 @@ function drawPanel(
   said: string | null,
 ): HTMLElement {
   const panel = make(
-    "bg-popover text-popover-foreground ring-foreground/10 fixed flex w-60 flex-col gap-2 rounded-lg p-2.5 text-xs shadow-md ring-1",
+    `${SOLID_SURFACE} fixed flex w-60 flex-col gap-2 p-2.5 text-xs`,
   );
   panel.dataset.measure = "panel";
   const { name, where } = nameOf(element);
