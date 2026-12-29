@@ -797,6 +797,12 @@ test("FE-306: one file on the Files page and in the side panel is one draft, whi
     await expect(pane.getByRole("button", back)).toBeVisible();
     await expect(main.getByRole("button", back)).toHaveCount(0);
 
+    // Beside the panel the page shows one column: back to its tree (FE-313).
+    await main.getByRole("button", { name: "Back to the files" }).click();
+    await expect(
+      main.getByRole("treeitem", { name: "scratch.txt" }),
+    ).toBeFocused();
+
     // A file's own tab beside the page that shows it: one draft again.
     await main
       .getByRole("treeitem", { name: "page.html" })
@@ -811,6 +817,9 @@ test("FE-306: one file on the Files page and in the side panel is one draft, whi
     await page.getByRole("menuitem", { name: "View code" }).click();
     await expect(pane.getByRole("tab", { name: "page.html" })).toHaveCount(2);
     await type(pane, "vier", "H");
+    // ⚠️ Past `JUST_NOW_MS` (use-opened.ts): a narrow page starts at its tree
+    // then, and at the file when that was opened less than a second before.
+    await page.waitForTimeout(1_200);
     await rail.getByRole("link", { name: "Files", exact: true }).click();
     await main.getByRole("treeitem", { name: "page.html" }).click();
     await both(["drei", "vierH", ""]);

@@ -26,6 +26,7 @@ import {
   FOOT_SPACE,
 } from "#/components/shared/conversation/floating-foot";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
+import { BackToList } from "#/components/shared/navigation/list-detail";
 import {
   MarkdownToggle,
   WebLink,
@@ -115,6 +116,7 @@ function FileHeader({
           : "border-editor-rule flex h-9 shrink-0 items-center gap-2 border-b px-3"
       }
     >
+      <BackToList className="-ml-1.5 size-7" />
       <nav
         aria-label="File path"
         className="text-muted-foreground flex min-w-0 flex-1 items-center gap-1 text-xs"
@@ -467,7 +469,11 @@ export function FileView({
   );
 
   return (
-    <div className="bg-editor relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      // Its header is the card's first row where the tree is away (app.css).
+      data-list-head={floating ? undefined : ""}
+      className="bg-editor relative flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {!floating && header}
       {view?.kind === "text" && <ConflictBanner path={active} />}
       {body}

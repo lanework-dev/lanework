@@ -6,28 +6,31 @@ import { SplitSkeleton } from "#/components/shared/loading/skeletons";
 import { MemoryMessage } from "#/components/shared/memory/memory-message";
 import { EmptyActionLink } from "#/components/shared/navigation/empty-action-link";
 import {
+  BackHeader,
+  ListDetail,
+} from "#/components/shared/navigation/list-detail";
+import {
   ProjectBar,
   ProjectPicker,
+  useSettingsList,
   useSettingsProject,
 } from "#/components/shared/settings/project-picker";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { useListDetail } from "#/hooks/use-list-detail";
 import { shortPath } from "#/lib/memory";
 import { memoryCount, useMemory, useMemoryWatch } from "#/stores/memory";
 import { useRules, useRulesWatch } from "#/stores/rules";
 import { MemoryList } from "./memory-list";
 import { RulesView } from "./rules-view";
+
+/** The Rules' row, beside the memories' file names. */
+const RULES_ROW = "rules";
 
 /**
  * Settings › Memory: the rules every agent is given (PD-14), and what Claude
@@ -61,10 +64,21 @@ export function MemoryLayout() {
   const [revealError, setRevealError] = useState<string | null>(null);
   const picked = useRules((state) => state.open);
   const setPicked = useRules((state) => state.setOpen);
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:memory",
-    ["list", "detail"],
-  );
+  const rulesOpen = picked && file === undefined;
+  // The pick outlives the screen; a narrow one still starts with its list.
+  const [rulesRead, setRulesRead] = useState(false);
+  const toList = useSettingsList("/settings/memory");
+  const control = useListDetail({
+    id: "lanework:memory",
+    size: "300px",
+    open: rulesOpen ? (rulesRead ? RULES_ROW : null) : (file ?? null),
+    back: "Back to the memories",
+    onRead: () => setRulesRead(rulesOpen),
+    onBack: () => {
+      setPicked(false);
+      if (file !== undefined) toList();
+    },
+  });
 
   if (!slug)
     return (
@@ -77,13 +91,12 @@ export function MemoryLayout() {
       </div>
     );
   if (!list && !error)
-    return <SplitSkeleton label="Reading memory" side="sidebar" />;
+    return <SplitSkeleton label="Reading memory" side="sidebar" stacks />;
 
-  const rulesOpen = picked && file === undefined;
   const { dir = null, entries = [] } = list ?? {};
 
-  /** Why there is no memory to read, or the one the URL names. */
-  const memory = !list ? (
+  /** Why there is no memory to read. */
+  const message = !list ? (
     <MemoryMessage
       alert
       title="The memory could not be read"
@@ -107,23 +120,14 @@ export function MemoryLayout() {
       title="No memory yet"
       description={`Claude Code saves what it learns about this project in ${shortPath(dir)}. It shows up here as soon as it does.`}
     />
-  ) : (
-    <Outlet />
-  );
+  ) : null;
 
   return (
-    <ResizablePanelGroup
-      id="lanework:memory"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-    >
-      <ResizablePanel
-        id="list"
-        defaultSize="300px"
-        minSize="280px"
-        maxSize="45%"
-        groupResizeBehavior="preserve-pixel-size"
-      >
+    <ListDetail
+      control={control}
+      handle="Resize memory list"
+      windowRow={false}
+      list={
         <aside
           aria-label="Memory"
           className="bg-sidebar flex h-full min-h-0 flex-col"
@@ -182,9 +186,12 @@ export function MemoryLayout() {
           <div className="border-sidebar-border border-b p-1.5">
             <button
               type="button"
+              data-row={RULES_ROW}
               aria-current={rulesOpen ? "page" : undefined}
               onClick={() => {
                 setPicked(true);
+                setRulesRead(true);
+                control.show();
                 if (file !== undefined)
                   void navigate({
                     to: "/settings/memory",
@@ -209,14 +216,21 @@ export function MemoryLayout() {
             </button>
           </div>
           {list && entries.length > 0 && <MemoryList slug={slug} list={list} />}
+          {/* The one column on screen has to say it. */}
+          {control.narrow && message}
         </aside>
-      </ResizablePanel>
-      <ResizableHandle aria-label="Resize memory list" />
-      <ResizablePanel id="detail" minSize="40%">
+      }
+      detail={
         <div className="flex h-full min-h-0">
-          {rulesOpen ? <RulesView key={slug} slug={slug} /> : memory}
+          {rulesOpen ? (
+            <RulesView key={slug} slug={slug} />
+          ) : message ? (
+            <BackHeader>{message}</BackHeader>
+          ) : (
+            <Outlet />
+          )}
         </div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+      }
+    />
   );
 }

@@ -6,6 +6,10 @@ import {
 } from "#/../shared/instructions";
 import { MarkdownBody } from "#/components/shared/common/markdown-body";
 import { InstructionsMessage } from "#/components/shared/instructions/instructions-message";
+import {
+  BackHeader,
+  BackToList,
+} from "#/components/shared/navigation/list-detail";
 import { useSettingsProject } from "#/components/shared/settings/project-picker";
 import { fileSize } from "#/lib/file-size";
 import { AGENT_LABELS, SCOPE_LABELS } from "#/lib/instructions";
@@ -45,19 +49,25 @@ export function InstructionsEffective() {
 
   if (!agent)
     return (
-      <InstructionsMessage
-        title="No such agent"
-        description="Instructions are shown for Claude, Codex and OpenCode."
-      />
+      <BackHeader>
+        <InstructionsMessage
+          title="No such agent"
+          description="Instructions are shown for Claude, Codex and OpenCode."
+        />
+      </BackHeader>
     );
   if (!effective)
-    return error ? (
-      <InstructionsMessage
-        alert
-        title="Could not gather it"
-        description={error}
-      />
-    ) : null;
+    return (
+      <BackHeader>
+        {error && (
+          <InstructionsMessage
+            alert
+            title="Could not gather it"
+            description={error}
+          />
+        )}
+      </BackHeader>
+    );
 
   const name = AGENT_LABELS[agent];
   return (
@@ -66,6 +76,7 @@ export function InstructionsEffective() {
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
       <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-6 pe-4">
+        <BackToList className="-ml-3" />
         <h1 className="min-w-0 truncate text-[length:calc(13px*var(--lw-font-scale,1))] font-medium">
           Effective — {name}
         </h1>

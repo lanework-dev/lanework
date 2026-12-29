@@ -40,6 +40,7 @@ import {
 } from "#/components/ui/empty";
 import { ScrollArea } from "#/components/ui/scroll-area";
 import { useCovered } from "#/hooks/use-covered";
+import { useListDetailState } from "#/hooks/use-list-detail";
 import {
   checklistProgress,
   columnOf,
@@ -403,11 +404,14 @@ export function IssuesList() {
 
   // j/k anywhere a letter is not being typed; the arrows only while the list
   // or nothing has focus, so they still scroll the issue being read.
-  const keys = useRef({ entries, current, go });
+  // Back on a narrow page's list, they go on from the issue just left.
+  const { narrow, last } = useListDetailState();
+  const from = current ?? (narrow ? last : null);
+  const keys = useRef({ entries, from, go });
   // NOTE: Written after the commit, never while rendering: a render React
   // throws away must not leave its values behind.
   useLayoutEffect(() => {
-    keys.current = { entries, current, go };
+    keys.current = { entries, from, go };
   });
   const covered = useCovered();
   useEffect(() => {
@@ -423,9 +427,9 @@ export function IssuesList() {
         const inList = scrollRef.current?.contains(focus) ?? false;
         if (!inList && focus && focus !== document.body) return;
       }
-      const { entries, current, go } = keys.current;
+      const { entries, from, go } = keys.current;
       if (!entries.length) return;
-      const at = entries.indexOf(current ?? "");
+      const at = entries.indexOf(from ?? "");
       const next =
         at === -1
           ? down

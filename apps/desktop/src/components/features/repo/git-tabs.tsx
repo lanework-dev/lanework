@@ -10,8 +10,11 @@ import { type GitTab, useGitView } from "#/stores/git-view";
  *
  * History opens on the commit last open there, and on the file it was
  * narrowed to (FE-130/D9), so going to Changes and back lands on the same.
+ *
+ * @param listFirst One column shows at a time: the tab is over the list, so
+ *   it opens the list, not the commit in its place.
  */
-export function useGitTabNavigate(slug: string) {
+export function useGitTabNavigate(slug: string, listFirst: boolean) {
   const navigate = useNavigate();
   return useCallback(
     (tab: GitTab) => {
@@ -20,7 +23,7 @@ export function useGitTabNavigate(slug: string) {
         return;
       }
       const place = useGitView.getState().bySlug[slug];
-      const sha = place?.sha;
+      const sha = listFirst ? null : place?.sha;
       const search = historySearch(place?.file ?? null);
       void (sha
         ? navigate({
@@ -30,7 +33,7 @@ export function useGitTabNavigate(slug: string) {
           })
         : navigate({ to: "/w/$slug/history", params: { slug }, search }));
     },
-    [navigate, slug],
+    [navigate, slug, listFirst],
   );
 }
 

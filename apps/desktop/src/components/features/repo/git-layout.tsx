@@ -4,12 +4,14 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
   DocumentSkeleton,
   ListSkeleton,
 } from "#/components/shared/loading/skeletons";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
 import { SourceHeader } from "#/components/shared/navigation/source-tabs";
 import {
   WINDOW_TITLE,
@@ -20,14 +22,11 @@ import {
   RepoEmpty,
   RepoMessage,
 } from "#/components/shared/repo/repo-empty";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
+import { useOpened } from "#/components/shared/repo/use-opened";
 import { useGitReads } from "#/hooks/use-git-reads";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
-import type { HistoryFile } from "#/lib/history-search";
+import { useListDetail } from "#/hooks/use-list-detail";
+import { useReturnTo } from "#/hooks/use-return-to";
+import { type HistoryFile, historySearch } from "#/lib/history-search";
 import { cn } from "#/lib/utils";
 import { type GitTab, useGitView } from "#/stores/git-view";
 import { useWorktree } from "#/stores/worktree";
@@ -35,7 +34,6 @@ import { ChangesDiff } from "./changes-diff";
 import { ChangesActions, ChangesHeader, ChangesList } from "./changes-list";
 import { CommitBox } from "./commit-box";
 import { CommitDetail } from "./commit-detail";
-import { BackToChanges, useGitStack } from "./git-layout.stack";
 import { GitTabs, useGitTabNavigate } from "./git-tabs";
 import { HistoryEmpty } from "./history-empty";
 import { HistoryFileFilter } from "./history-file";
@@ -199,8 +197,47 @@ export function GitLayout({
   const file = tab === "history" || embedded ? urlFile : (last?.file ?? null);
   const [pressedAt, setPressedAt] = useState(0);
 
-  const routeGo = useGitTabNavigate(slug);
-  const go = embedded ? setLocalTab : routeGo;
+  // One column at a time in a narrow page or side pane: a changed file pressed
+  // in the list, or the commit in the address, is what is read. In a side pane
+  // a commit opens on the page, so its History is the list alone.
+  const returnTo = useReturnTo();
+  const leaveCommit = useGitView((state) => state.leave);
+  const focus = useWorktree((state) => state.focus);
+  const opened = useOpened(focus, slug, {
+    mine: focus?.from !== (embedded ? "page" : "panel"),
+  });
+  const control = useListDetail({
+    id: "lanework:git",
+    panels: ["list", "pane"],
+    size: "280px",
+    open:
+      tab === "history"
+        ? urlSha
+        : opened.reading
+          ? (focus?.path ?? "changes")
+          : null,
+    back:
+      tab === "history" ? "Back to the commits" : "Back to the changed files",
+    asked: tab === "changes" ? opened.asked : undefined,
+    onBack: () => {
+      if (tab === "changes") return opened.leave();
+      leaveCommit(slug);
+      returnTo({
+        to: "/w/$slug/history",
+        params: { slug },
+        search: historySearch(urlFile),
+      });
+    },
+    onRead: () => tab === "changes" && opened.read(),
+  });
+  const { narrow } = control;
+
+  const routeGo = useGitTabNavigate(slug, narrow === true);
+  const go = (next: GitTab) => {
+    // The tabs are over the list, so coming back to one is to its list.
+    if (narrow) opened.leave();
+    (embedded ? setLocalTab : routeGo)(next);
+  };
 
   const [seen, setSeen] = useState<Record<GitTab, boolean>>({
     changes: tab === "changes",
@@ -208,18 +245,23 @@ export function GitLayout({
   });
   if (!seen[tab]) setSeen({ ...seen, [tab]: true });
 
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:git",
-    ["list", "pane"],
-  );
-
+  // As the page was when the list was opened: widening it later is no reason
+  // to forget the commit, so it does not run the effect below again.
+  const alone = useRef(false);
+  useLayoutEffect(() => {
+    alone.current = narrow === true;
+  });
+  const measured = narrow !== null;
   useEffect(() => {
-    remember(
-      slug,
-      tab,
-      tab === "history" ? { sha: urlSha, file: urlFile } : undefined,
-    );
-  }, [remember, slug, tab, urlSha, urlFile]);
+    if (!measured) return;
+    // A side pane's History opens no commit of its own, so it says nothing of
+    // the page's.
+    const history =
+      tab === "history" && !embedded
+        ? { sha: urlSha, file: urlFile, alone: alone.current }
+        : undefined;
+    remember(slug, tab, history);
+  }, [remember, slug, tab, embedded, urlSha, urlFile, measured]);
 
   useEffect(() => {
     void open(slug);
@@ -279,61 +321,34 @@ export function GitLayout({
     </SourceHeader>
   );
 
-  const { box, narrow, reading, back } = useGitStack(embedded);
-  const onlyDiff = reading && tab === "changes";
-  const column = (list: ReactNode, hidden = false) => (
-    <aside
-      aria-label="Commits"
-      hidden={hidden}
-      className={cn(
-        "bg-background flex h-full min-h-0 flex-col",
-        hidden && "hidden",
-      )}
-    >
-      {header}
-      {list}
-    </aside>
-  );
-  /** The two panels, in every state: the column under its header, and the pane. */
-  const panels = (list: ReactNode, pane: ReactNode) => (
-    <ResizablePanelGroup
-      id="lanework:git"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-    >
-      <ResizablePanel
-        id="list"
-        data-list-column=""
-        defaultSize="280px"
-        minSize="15%"
-        maxSize="45%"
-        groupResizeBehavior="preserve-pixel-size"
-      >
-        {column(list)}
-      </ResizablePanel>
-      <ResizableHandle aria-label="Resize Git column" />
-      <ResizablePanel id="pane" minSize="40%">
-        <div className="flex h-full min-h-0">{pane}</div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
-  );
-  const split = (list: ReactNode, pane: ReactNode) =>
-    embedded ? (
-      // A narrow side pane shows one of the two (`useGitStack`). The list
-      // stays mounted behind the diff, with its scroll and its folds.
-      <div ref={box} className="min-h-0 min-w-0 flex-1">
-        {narrow ? (
-          <>
-            {column(list, onlyDiff)}
-            {onlyDiff && <div className="flex h-full min-h-0">{pane}</div>}
-          </>
-        ) : (
-          panels(list, pane)
-        )}
-      </div>
-    ) : (
-      panels(list, pane)
+  /** The two columns, in every state: the list under its header, and the pane. */
+  const split = (list: ReactNode, pane: ReactNode) => {
+    const columns = (
+      <ListDetail
+        control={control}
+        handle="Resize Git column"
+        min="15%"
+        list={
+          <aside
+            aria-label="Commits"
+            className="bg-background flex h-full min-h-0 flex-col"
+          >
+            {header}
+            {list}
+          </aside>
+        }
+        detail={<div className="flex h-full min-h-0">{pane}</div>}
+      />
     );
+    return embedded ? (
+      <div className="min-h-0 min-w-0 flex-1">{columns}</div>
+    ) : (
+      columns
+    );
+  };
+  /** Why there is nothing to list: the pane says it, or the one column. */
+  const nothing = (message: ReactNode) =>
+    split(narrow ? message : null, placeholderPane(message));
 
   // Until there is a repository to show, the pane is headed by the tab's
   // name, as Inbox's pane is by "Pull requests" before one is open.
@@ -350,23 +365,20 @@ export function GitLayout({
 
   if (!state && !elsewhere)
     return error
-      ? split(
-          null,
-          placeholderPane(
-            <RepoMessage
-              title="The repository could not be read"
-              description={error}
-            >
-              <HeldReadAction
-                message={error}
-                onRetry={async (refusal) => {
-                  if (refusal === "refused") await askAgain(slug);
-                  await refresh();
-                  if (tab === "history") await openHistory(slug);
-                }}
-              />
-            </RepoMessage>,
-          ),
+      ? nothing(
+          <RepoMessage
+            title="The repository could not be read"
+            description={error}
+          >
+            <HeldReadAction
+              message={error}
+              onRetry={async (refusal) => {
+                if (refusal === "refused") await askAgain(slug);
+                await refresh();
+                if (tab === "history") await openHistory(slug);
+              }}
+            />
+          </RepoMessage>,
         )
       : split(
           <ListSkeleton
@@ -379,7 +391,7 @@ export function GitLayout({
           ),
         );
   if (state && state.kind !== "ready" && !elsewhere)
-    return split(null, placeholderPane(<RepoEmpty state={state} />));
+    return nothing(<RepoEmpty state={state} />);
 
   return split(
     <>
@@ -390,7 +402,7 @@ export function GitLayout({
             <ChangesList files={files} />
           ) : (
             // The pane says there is nothing; this only holds the commit
-            // box at the foot. Alone in a narrow side pane, it says so itself.
+            // box at the foot. Alone in a narrow view, it says so itself.
             <div className="flex min-h-0 flex-1">
               {narrow && (
                 <RepoMessage
@@ -425,7 +437,6 @@ export function GitLayout({
       {seen.changes && ready && (
         <Shown shown={tab === "changes"}>
           <WindowTitlebar className="border-b">
-            {onlyDiff && <BackToChanges onBack={back} />}
             <h1 className={WINDOW_TITLE}>Changes</h1>
             <ChangesActions files={files} />
           </WindowTitlebar>

@@ -24,12 +24,20 @@ interface GitPlace {
  */
 interface GitViewState {
   bySlug: Record<string, GitPlace>;
-  /** What History showed is left as it was when omitted (Changes is shown). */
+  /**
+   * What History showed is left as it was when omitted (Changes is shown).
+   *
+   * `alone` is a narrow page's list, with no room for a commit beside it: it
+   * keeps the one last open, and forgetting is {@link leave}'s. Another file's
+   * list may not have it.
+   */
   remember: (
     slug: string,
     tab: GitTab,
-    history?: Pick<GitPlace, "sha" | "file">,
+    history?: Pick<GitPlace, "sha" | "file"> & { alone: boolean },
   ) => void;
+  /** The open commit was closed by hand: History opens on its list. */
+  leave: (slug: string) => void;
   /**
    * The project `slug` is opened: the others go back to their whole History.
    * A commit of a second folder goes with its file, as only that names it.
@@ -42,12 +50,25 @@ export const useGitView = create<GitViewState>((set) => ({
   remember: (slug, tab, history) =>
     set((state) => {
       const current = state.bySlug[slug];
-      const { sha, file } = history ?? current ?? { sha: null, file: null };
+      const kept = current ?? { sha: null, file: null };
+      const { sha, file } =
+        history?.alone &&
+        !history.sha &&
+        sameHistoryFile(kept.file, history.file)
+          ? kept
+          : (history ?? kept);
       return current?.tab === tab &&
         current.sha === sha &&
         sameHistoryFile(current.file, file)
         ? state
         : { bySlug: { ...state.bySlug, [slug]: { tab, sha, file } } };
+    }),
+  leave: (slug) =>
+    set((state) => {
+      const current = state.bySlug[slug];
+      return current?.sha
+        ? { bySlug: { ...state.bySlug, [slug]: { ...current, sha: null } } }
+        : state;
     }),
   enter: (slug) =>
     set((state) => ({

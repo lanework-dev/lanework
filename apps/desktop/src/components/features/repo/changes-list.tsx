@@ -28,6 +28,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   type RefObject,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -60,6 +61,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { PageContext } from "#/hooks/use-covered";
 import { type DiffStyle, useWorktree } from "#/stores/worktree";
 import { isFolderEntry, type WorktreeFile } from "../../../../shared/worktree";
 import { ChangeAgents } from "./change-agents";
@@ -136,6 +138,7 @@ function FileRow({
 }) {
   const focus = useWorktree((state) => state.focus);
   const focusFile = useWorktree((state) => state.focusFile);
+  const onPage = useContext(PageContext);
   const { name } = splitPath(file.path);
   const mark = MARK[file.status];
   const active = focus?.path === file.path;
@@ -152,8 +155,9 @@ function FileRow({
     >
       <button
         type="button"
+        data-row={file.path}
         title={file.path}
-        onClick={() => focusFile(file.path)}
+        onClick={() => focusFile(file.path, onPage ? "page" : "panel")}
         style={{ paddingLeft: pad }}
         className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-1 rounded text-left text-xs leading-5.5 outline-none focus-visible:ring-2"
       >

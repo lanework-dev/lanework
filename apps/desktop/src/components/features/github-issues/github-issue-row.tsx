@@ -63,6 +63,7 @@ export function GitHubIssueRow({
     <li>
       <button
         type="button"
+        data-row={issue.number}
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(issue)}
         className={cn(

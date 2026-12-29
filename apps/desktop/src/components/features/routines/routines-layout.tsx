@@ -1,13 +1,10 @@
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
 import { RoutineForm } from "#/components/shared/routines/routine-form";
 import { RoutinesList } from "#/components/shared/routines/routines-list";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { useListDetail } from "#/hooks/use-list-detail";
+import { useReturnTo } from "#/hooks/use-return-to";
 import { useRoutines } from "#/stores/routines";
 
 /**
@@ -41,10 +38,14 @@ export function RoutinesLayout() {
       ? state.routines?.find((entry) => entry.id === editor.id)
       : undefined,
   );
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:routines",
-    ["list", "detail"],
-  );
+  const { id = null } = useParams({ strict: false });
+  const returnTo = useReturnTo();
+  const control = useListDetail({
+    id: "lanework:routines",
+    open: id,
+    back: "Back to the routines",
+    onBack: () => returnTo({ to: "/w/$slug/routines", params: { slug } }),
+  });
 
   useEffect(() => {
     void open(slug);
@@ -70,28 +71,16 @@ export function RoutinesLayout() {
 
   return (
     <>
-      <ResizablePanelGroup
-        id="lanework:routines"
-        defaultLayout={defaultLayout}
-        onLayoutChanged={onLayoutChanged}
-      >
-        <ResizablePanel
-          id="list"
-          data-list-column=""
-          defaultSize="340px"
-          minSize="280px"
-          maxSize="45%"
-          groupResizeBehavior="preserve-pixel-size"
-        >
+      <ListDetail
+        control={control}
+        handle="Resize routine list"
+        list={
           <aside aria-label="Routines" className="flex h-full min-h-0 flex-col">
             <RoutinesList />
           </aside>
-        </ResizablePanel>
-        <ResizableHandle aria-label="Resize routine list" />
-        <ResizablePanel id="detail" minSize="40%">
-          <Outlet />
-        </ResizablePanel>
-      </ResizablePanelGroup>
+        }
+        detail={<Outlet />}
+      />
       {editor && (editor.kind === "new" || editing) && (
         <RoutineForm
           key={editor.kind === "new" ? "new" : editor.id}

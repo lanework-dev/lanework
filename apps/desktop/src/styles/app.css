@@ -1171,12 +1171,34 @@ html[data-window-inactive] .text-shimmer {
 [data-list-column] {
   container: list-column / inline-size;
 }
+/* One column at a time (`ListDetail`): the one shown takes the whole width, the
+   other none, whatever the split between them is. The panels keep their place
+   in the row, which the library reads their order from. Unlayered and
+   important over the sizes it writes inline. */
+[data-stacked] > [data-panel] {
+  /* biome-ignore lint/complexity/noImportantStyles: as said above. */
+  flex-grow: 1 !important;
+}
+[data-stacked] > [data-panel][data-away] {
+  /* biome-ignore lint/complexity/noImportantStyles: as said above. */
+  flex-grow: 0 !important;
+}
+[data-stacked] > [data-away] > * {
+  display: none;
+}
+[data-stacked] > [data-separator] {
+  visibility: hidden;
+  width: 0;
+}
 html[data-vibrancy="true"][data-rail-hidden="true"]
   :is(
-    [data-slot="page-header"],
-    [data-slot="conversation-header"],
-    [data-slot="list-header"],
-    [data-list-head] > :first-child,
+    /* Not one inside the side panel, which has its own header over it. */
+    :is(
+      [data-slot="page-header"],
+      [data-slot="conversation-header"],
+      [data-slot="list-header"],
+      [data-list-head] > :first-child
+    ):not(.side-pane-slot *),
     [data-side-expanded] [data-slot="side-pane-header"]
   ):not([data-list-column]:not([data-collapsed]) ~ * *) {
   padding-inline-start: calc(
@@ -1207,7 +1229,9 @@ html[data-vibrancy="true"][data-rail-hidden="true"] [data-slot="page-header"] {
       [data-slot="page-header"],
       [data-slot="list-header"],
       [data-list-head] > :first-child
-    ):not([data-list-column]:not([data-collapsed]) ~ * *) {
+    ):not(.side-pane-slot *):not(
+      [data-list-column]:not([data-collapsed]) ~ * *
+    ) {
     padding-inline-start: revert-layer;
     margin-top: calc(var(--sidebar-toggle-top, 10px) + 24px);
   }

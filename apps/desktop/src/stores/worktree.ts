@@ -188,9 +188,11 @@ interface WorktreeStore {
   /**
    * The file the list last pointed at.
    *
-   * `at` changes so the same file scrolls into view again.
+   * `at` changes so the same file scrolls into view again. `from` is the view
+   * whose list it was pressed in: the page's or the side panel's, which may
+   * both be there. Left out when it was asked for from elsewhere.
    */
-  focus: { path: string; at: number } | null;
+  focus: { path: string; at: number; from?: "page" | "panel" } | null;
   diffStyle: DiffStyle;
   message: string;
 
@@ -246,7 +248,7 @@ interface WorktreeStore {
    * one is out, this answer is dropped rather than landing on a newer one.
    */
   peek: (slug: string) => Promise<void>;
-  focusFile: (path: string) => void;
+  focusFile: (path: string, from?: "page" | "panel") => void;
   setDiffStyle: (style: DiffStyle) => void;
   setMessage: (message: string) => void;
   clearActionError: () => void;
@@ -624,7 +626,7 @@ export const useWorktree = create<WorktreeStore>((set, get) => {
       }
     },
 
-    focusFile: (path) => set({ focus: { path, at: Date.now() } }),
+    focusFile: (path, from) => set({ focus: { path, at: Date.now(), from } }),
 
     setDiffStyle: (diffStyle) => {
       set({ diffStyle });

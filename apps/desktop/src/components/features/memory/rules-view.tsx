@@ -12,6 +12,7 @@ import { AGENT_LABELS } from "#/../shared/conversation";
 import { agentsMdLine, RULES_SENT_MAX, type Rule } from "#/../shared/rules";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { MemoryMessage } from "#/components/shared/memory/memory-message";
+import { BackToList } from "#/components/shared/navigation/list-detail";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
 import {
@@ -206,6 +207,7 @@ export function RulesView({ slug }: { slug: string }) {
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
       <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-3 border-b ps-6 pe-4">
+        <BackToList className="-ml-3" />
         <h1 className="text-[length:calc(13px*var(--lw-font-scale,1))] font-medium">
           Rules
         </h1>

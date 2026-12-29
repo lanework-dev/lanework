@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select";
+import { useReturnTo } from "#/hooks/use-return-to";
 import { useBoard } from "#/stores/board";
 
 /**
@@ -27,6 +28,23 @@ export function useSettingsProject(): string {
     if (!ready) void hydrate();
   }, [ready, hydrate]);
   return project ?? active ?? "";
+}
+
+/**
+ * Closes what is open on either page, back to its list. With no project in
+ * the address the list is the last open one's, which is the same list.
+ */
+export function useSettingsList(
+  to: "/settings/memory" | "/settings/instructions",
+) {
+  const slug = useSettingsProject();
+  const active = useBoard((state) => state.active?.slug ?? null);
+  const returnTo = useReturnTo();
+  return () =>
+    returnTo(
+      { to, search: { project: slug } },
+      slug === active ? { to, search: {} } : undefined,
+    );
 }
 
 /** Switches the project, back to the page's own first view. */

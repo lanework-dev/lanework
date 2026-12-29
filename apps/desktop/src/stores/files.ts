@@ -309,6 +309,11 @@ interface FilesStore {
    * selects it, as a ⌘⇧F result does (FE-149).
    */
   openFile: (path: string, pin?: boolean, line?: number) => void;
+  /**
+   * The last file asked for, a new object each time: a view with room for one
+   * column goes from the tree to it (FE-313).
+   */
+  opened: { path: string; at: number } | null;
   /** The line the next view of `path` scrolls to, once; null when none. */
   revealAt: { path: string; line: number } | null;
   /** The view has scrolled to {@link revealAt}. */
@@ -901,6 +906,7 @@ export const useFiles = create<FilesStore>((set, get) => {
       remember();
     },
 
+    opened: null,
     revealAt: null,
     clearReveal: () => set({ revealAt: null }),
     findRequest: null,
@@ -918,6 +924,10 @@ export const useFiles = create<FilesStore>((set, get) => {
           : pending?.path === path
             ? pending
             : null,
+        // Not for that echo: nobody asked for the file again.
+        ...((pin || line || path !== get().active) && {
+          opened: { path, at: Date.now() },
+        }),
       });
       const { tabs } = get();
       const existing = tabs.find((tab) => tab.path === path);

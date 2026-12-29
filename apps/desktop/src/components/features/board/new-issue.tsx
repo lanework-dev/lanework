@@ -6,6 +6,11 @@ import {
   PriorityIcon,
   StatusIcon,
 } from "#/components/shared/board/glyphs";
+import {
+  IssueRail,
+  IssueRailToggle,
+  useIssueRail,
+} from "#/components/shared/board/issue-rail";
 import { LabelChip } from "#/components/shared/board/label-chip";
 import { LabelPicker } from "#/components/shared/board/label-picker";
 import { RAIL, RailGroup, Row } from "#/components/shared/board/properties";
@@ -63,6 +68,9 @@ export function NewIssue() {
   const [priority, setPriority] = useState(NONE);
   const [tags, setTags] = useState<string[]>([]);
   const formId = useId();
+  // Docked in the window's default size already: an issue with no category gets
+  // no key, which has to be seen before it is saved.
+  const rail = useIssueRail(true, 500);
 
   const columns = view?.columns ?? [];
   const categories = view?.categories ?? [];
@@ -73,6 +81,8 @@ export function NewIssue() {
 
   const leave = () =>
     void navigate({ to: "/w/$slug/issues", params: { slug }, search: filters });
+  /** Escape puts the sheet away before it leaves the page. */
+  const back = () => (rail.floating ? rail.shut() : leave());
 
   const save = async () => {
     if (!ready) return;
@@ -103,11 +113,12 @@ export function NewIssue() {
   return (
     <form
       id={formId}
+      ref={rail.attach}
       // Two panels, not one page with a rail floating in it. The divider runs
       // the full height and each side scrolls on its own, so "what this issue
       // says" and "what this issue is" read as two places rather than one
       // column that happens to have fields at the end of it.
-      className="flex min-h-0 flex-1"
+      className="relative flex min-h-0 flex-1"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -120,7 +131,11 @@ export function NewIssue() {
           event.preventDefault();
           void save();
         }
-        if (event.key === "Escape") leave();
+        // The editor has already answered its own Escape.
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          back();
+        }
       }}
     >
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -129,10 +144,18 @@ export function NewIssue() {
             `form`: a bare submit button out there submits nothing. ⌘↵ and
             Escape still reach the form's handler, because React bubbles a
             portal's events through the tree it was rendered from. */}
-        <WindowTitlebar>
+        {/* No way back of its own when narrow: Cancel is that. */}
+        <WindowTitlebar back={false}>
           <h1 className={WINDOW_TITLE}>New issue</h1>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {rail.narrow && (
+              <IssueRailToggle
+                control={rail}
+                name="Details"
+                onToggle={rail.flip}
+              />
+            )}
             <Button type="button" variant="ghost" onClick={leave}>
               Cancel
             </Button>
@@ -199,7 +222,7 @@ export function NewIssue() {
                 // sees them from the field a person is most likely to be
                 // typing in.
                 onSubmit={() => void save()}
-                onCancel={leave}
+                onCancel={back}
                 readOnly={stale}
                 className="-mx-1.5 min-h-0 flex-1 text-[length:calc(13px*var(--lw-font-scale,1))]"
               />
@@ -208,10 +231,7 @@ export function NewIssue() {
         </div>
       </section>
 
-      <aside
-        aria-label="Issue properties"
-        className="border-border flex w-72 shrink-0 flex-col border-l"
-      >
+      <IssueRail control={rail}>
         {/* The rail's own header band. It is no drag region: it does not sit
             at the window's top edge. */}
         <header className="border-border flex h-11 shrink-0 items-center border-b px-4">
@@ -349,7 +369,7 @@ export function NewIssue() {
             )}
           </RailGroup>
         </div>
-      </aside>
+      </IssueRail>
     </form>
   );
 }

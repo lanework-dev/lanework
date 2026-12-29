@@ -12,6 +12,7 @@ import {
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
+import { BackToList } from "./list-detail";
 
 export function BroadcastBadge({ className }: { className?: string }) {
   const { enabled, setEnabled } = useBroadcast();
@@ -117,13 +118,18 @@ export const WINDOW_TITLE =
  * NOTE: The name is kept so the pages did not have to change; it draws in
  * place, where the page puts it, so it must sit in a column (a page's
  * `flex-col` root) to read as a header.
+ *
+ * @param back Off for a page with its own way back to the list. A detail's
+ *   header holds the button wherever one column shows (`ListDetail`).
  */
 export function WindowTitlebar({
   children,
   className,
+  back = true,
 }: {
   children: ReactNode;
   className?: string;
+  back?: boolean;
 }) {
   return (
     <div
@@ -133,6 +139,7 @@ export function WindowTitlebar({
         className,
       )}
     >
+      {back && <BackToList className="-ml-2" />}
       {children}
     </div>
   );

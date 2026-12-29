@@ -201,6 +201,64 @@ test("the title stays in view as row two while the issue scrolls", async () => {
   }
 });
 
+test("FE-313: a narrow page shows the list or the issue, and New issue keeps its details in a sheet", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-cloud-project", board);
+  const profile = await mkdtemp(join(tmpdir(), "lanew-issue-narrow-"));
+  const home = join(profile, "home");
+  await seedCredential(home, plane.origin);
+  const app = await electron.launch({
+    args: [process.cwd()],
+    env: launchEnv({ profile, home, apiUrl: plane.origin }),
+  });
+  try {
+    const page = await app.firstWindow();
+    // The Electron window's minimum size.
+    await page.setViewportSize({ width: 900, height: 560 });
+    // An address opened directly lands on the issue.
+    const errors = await openIssue(page);
+    const list = page.getByRole("complementary", {
+      name: "Issues",
+      exact: true,
+    });
+    const back = page.getByRole("button", { name: "Back to the issues" });
+    await expect(list).toHaveCount(0);
+
+    await back.click();
+    await expect(page).toHaveURL(/\/issues(\?|$)/);
+    await expect(list).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await expect(list.getByRole("link", { name: /FE-11/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(back).toBeFocused();
+
+    // As narrow as the side panel makes it.
+    await page.setViewportSize({ width: 660, height: 560 });
+    await page.goto("app://lanework/w/cloud-project/issues/new");
+    await page.getByLabel("Issue title").fill("Half typed");
+    const details = page.getByRole("button", { name: "Details" });
+    const rail = page.getByRole("complementary", { name: "Issue properties" });
+    await expect(rail).toHaveCount(0);
+    await details.click();
+    await expect(rail).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rail).toHaveCount(0);
+    await expect(details).toBeFocused();
+
+    // Wide again: both columns, the rail docked, the words still there.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(list).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(details).toHaveCount(0);
+    await expect(page.getByLabel("Issue title")).toHaveValue("Half typed");
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
 test("the issue page carries the card's labels, people, files and sub-issues", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-cloud-project", board);

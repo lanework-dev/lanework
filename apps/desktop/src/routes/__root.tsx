@@ -17,6 +17,7 @@ import { useCustomModels } from "#/hooks/use-custom-models";
 import { useFonts } from "#/hooks/use-fonts";
 import { useLinkFallback } from "#/hooks/use-link-fallback";
 import { useNotificationRouting } from "#/hooks/use-notification-routing";
+import { useHistoryTrail } from "#/hooks/use-return-to";
 import { useTheme } from "#/hooks/use-theme";
 import { useVibrancy } from "#/hooks/use-vibrancy";
 import { useWindowActive } from "#/hooks/use-window-active";
@@ -44,6 +45,7 @@ function RootShell() {
   useCustomModels();
   useNotificationRouting();
   useLinkFallback();
+  useHistoryTrail();
   // Hydrated here, once for the whole app, so a route outside `AppShell` reads
   // the user's saved preference rather than the store's defaults.
   useEffect(() => {
