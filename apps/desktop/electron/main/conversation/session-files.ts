@@ -325,8 +325,8 @@ export async function readSessionFiles(
   for (const file of files) {
     const place = places.get(file.path);
     if (!place) continue;
-    const { path, name, kind, inside } = place;
-    const folder = folders.get(path) ?? { path, name, kind, files: [] };
+    const { path, real, name, kind, inside } = place;
+    const folder = folders.get(path) ?? { path, real, name, kind, files: [] };
     folders.set(path, folder);
     const { op, from, added, removed } = file;
     folder.files.push({

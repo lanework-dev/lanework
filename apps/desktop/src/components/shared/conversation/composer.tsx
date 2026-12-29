@@ -126,8 +126,12 @@ export interface ComposerHandle {
    * the composer, sent as `> ` quotes ahead of what is typed.
    */
   quote: (text: string, kind: Quote["kind"]) => void;
-  /** Attach a picked element's picture with its hints, and focus it. */
-  pick: (picture: File, hints: PickHints) => void;
+  /**
+   * Attach a picked element's picture with its hints, and focus it.
+   *
+   * @returns False when its harness is off: it has no field to attach it to.
+   */
+  pick: (picture: File, hints: PickHints) => boolean;
   /** Put a queued message back in the composer to be edited. */
   restore: (taken: Unqueued) => void;
 }
@@ -1152,8 +1156,11 @@ export const Composer = forwardRef<
       setText(next);
     },
     pick: (picture, hints) => {
+      // Its harness is off: a note stands in place of the field.
+      if (agent && !enabledHarnesses[agent]) return false;
       field.current?.focus();
       void addFiles([picture], true, undefined, hints);
+      return true;
     },
     focus: () => field.current?.focus(),
     restore: (taken) => {

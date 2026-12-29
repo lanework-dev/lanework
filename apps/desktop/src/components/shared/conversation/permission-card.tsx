@@ -1,5 +1,4 @@
 import {
-  ArrowDown01Icon,
   CodeIcon,
   Copy01Icon,
   Delete02Icon,
@@ -27,6 +26,11 @@ import { bashCommand, isJsonLine } from "#/../shared/permission-words";
 import { maskToolNames } from "#/../shared/tool-names";
 import { PermissionAlwaysAllow } from "#/components/features/conversation/permission-always-allow";
 import logo from "#/components/shared/common/lanework-logo.png";
+import {
+  SplitButton,
+  SplitButtonMain,
+  SplitButtonMenu,
+} from "#/components/shared/common/split-button";
 import { PermissionIcon } from "#/components/shared/conversation/composer.menus";
 import {
   type BoardNames,
@@ -56,7 +60,6 @@ import {
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { Button } from "#/components/ui/button";
-import { ButtonGroup } from "#/components/ui/button-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -280,82 +283,64 @@ function AllowButton({
 }) {
   const [shown, setShown] = useState(false);
   const more = suggested !== null || onAlways !== null || blocked !== null;
-  const allow = (
-    <Button
-      size="sm"
-      className={cn(PERMISSION_PILL, more && "min-w-0 border-r-0 pr-2.5")}
-      disabled={busy}
-      onClick={() => onAllow()}
-    >
-      Allow
-    </Button>
-  );
-  if (!more) return allow;
+  if (!more)
+    return (
+      <Button
+        size="sm"
+        className={PERMISSION_PILL}
+        disabled={busy}
+        onClick={() => onAllow()}
+      >
+        Allow
+      </Button>
+    );
   return (
-    // One pill in two parts, a hairline between them.
-    <ButtonGroup className="[&>[data-slot]:not(:has(~[data-slot]))]:rounded-r-full!">
-      {allow}
-      <DropdownMenu open={shown && front} onOpenChange={setShown}>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    size="sm"
-                    aria-label="More ways to allow"
-                    className="h-8 rounded-full pr-2 pl-1.5 shadow-[inset_1px_0_0_color-mix(in_srgb,currentColor_30%,transparent)]"
-                    disabled={busy}
-                  />
-                }
-              />
-            }
+    <SplitButton>
+      <SplitButtonMain
+        className={cn(PERMISSION_PILL, "min-w-0 pr-3")}
+        disabled={busy}
+        onClick={() => onAllow()}
+      >
+        Allow
+      </SplitButtonMain>
+      <SplitButtonMenu
+        label="More ways to allow"
+        className="h-8 rounded-full pr-2.5 pl-2"
+        disabled={busy}
+        open={shown && front}
+        onOpenChange={setShown}
+        menuClassName={
+          blocked && !suggested ? "w-64" : "w-auto max-w-72 min-w-40"
+        }
+      >
+        {suggested && (
+          <DropdownMenuItem onClick={() => onAllow(suggested)}>
+            <PermissionIcon permission={suggested} className="size-3.5" />
+            Allow and switch to {PERMISSION_COPY[suggested].label}
+          </DropdownMenuItem>
+        )}
+        {onAlways && (
+          <DropdownMenuItem onClick={onAlways}>
+            <HugeiconsIcon icon={SquareUnlock02Icon} strokeWidth={1.8} />
+            Always allow…
+          </DropdownMenuItem>
+        )}
+        {blocked && (
+          // Where Always allow would be, why it is not: read, never pressed.
+          <DropdownMenuItem
+            disabled
+            className="text-muted-foreground items-start data-disabled:opacity-100"
           >
             <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              strokeWidth={2}
-              aria-hidden="true"
+              icon={SquareUnlock02Icon}
+              strokeWidth={1.8}
+              className="mt-[0.2em]"
             />
-          </TooltipTrigger>
-          <TooltipContent>More ways to allow</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent
-          align="end"
-          className={
-            blocked && !suggested ? "w-64" : "w-auto max-w-72 min-w-40"
-          }
-        >
-          {suggested && (
-            <DropdownMenuItem onClick={() => onAllow(suggested)}>
-              <PermissionIcon permission={suggested} className="size-3.5" />
-              Allow and switch to {PERMISSION_COPY[suggested].label}
-            </DropdownMenuItem>
-          )}
-          {onAlways && (
-            <DropdownMenuItem onClick={onAlways}>
-              <HugeiconsIcon icon={SquareUnlock02Icon} strokeWidth={1.8} />
-              Always allow…
-            </DropdownMenuItem>
-          )}
-          {blocked && (
-            // Where Always allow would be, why it is not: read, never pressed.
-            <DropdownMenuItem
-              disabled
-              className="text-muted-foreground items-start data-disabled:opacity-100"
-            >
-              <HugeiconsIcon
-                icon={SquareUnlock02Icon}
-                strokeWidth={1.8}
-                className="mt-[0.2em]"
-              />
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                {blocked}
-              </span>
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </ButtonGroup>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{blocked}</span>
+          </DropdownMenuItem>
+        )}
+      </SplitButtonMenu>
+    </SplitButton>
   );
 }
 

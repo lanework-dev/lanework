@@ -65,6 +65,7 @@ import {
   useBrowser,
 } from "#/stores/browser";
 import type { SidePaneBrowserTab } from "#/stores/side-pane";
+import { PickedFor } from "./browser-tab.picked";
 
 function ToolButton({
   label,
@@ -500,14 +501,16 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
         <div className="mx-1 flex min-w-0 flex-1">
           <AddressBar tab={tab.key} url={url} path={file?.path ?? null} />
         </div>
-        <ToolButton
-          label={picking ? "Stop picking" : "Pick an element for the chat"}
-          keys={picking ? "Esc" : undefined}
-          icon={CursorInWindowIcon}
-          pressed={picking}
-          disabled={!page || page.problem !== null}
-          onClick={() => void pickInto(tab.key)}
-        />
+        <PickedFor tab={tab}>
+          <ToolButton
+            label={picking ? "Stop picking" : "Pick an element for the chat"}
+            keys={picking ? "Esc" : undefined}
+            icon={CursorInWindowIcon}
+            pressed={picking}
+            disabled={!page || page.problem !== null}
+            onClick={() => void pickInto(tab.key)}
+          />
+        </PickedFor>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

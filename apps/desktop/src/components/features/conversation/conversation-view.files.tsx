@@ -11,6 +11,11 @@ import type {
   SessionFolder,
   Turn,
 } from "#/../shared/conversation";
+import {
+  editingNow,
+  isFileAt,
+  useSessionFiles,
+} from "#/components/shared/conversation/use-session-files";
 import { Counts } from "#/components/shared/repo/change-counts";
 import {
   Popover,
@@ -26,7 +31,6 @@ import { useBroadcast } from "#/hooks/use-broadcast";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { EditRow } from "./turn-view.edits.row";
-import { editingNow, isFileAt, useSessionFiles } from "./use-session-files";
 
 /** 12px over a line of 16: 28px rows with 6 above and below. */
 const SMALL =
@@ -44,7 +48,7 @@ export const SESSION_FILES_ROOM = "pt-10";
 const countOf = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
 /** The counted lines of `files`, and how many files are not counted. */
-function sumOf(files: SessionFolder["files"]) {
+export function sumOf(files: SessionFolder["files"]) {
   let added = 0;
   let removed = 0;
   let uncounted = 0;
@@ -229,16 +233,19 @@ export function SessionFilesLine({
 }
 
 /** One folder's files, under its name when there are more folders. */
-function FolderFiles({
+export function FolderFiles({
   folder,
   titled,
   editing,
   read,
   slug,
   conversation,
+  first = SHOWN,
 }: {
   folder: SessionFolder;
   titled: boolean;
+  /** Files drawn before "Show N more". */
+  first?: number;
   /** The path of the file the agent edits now. */
   editing: string | null;
   read: (
@@ -250,7 +257,7 @@ function FolderFiles({
   conversation: string;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? folder.files : folder.files.slice(0, SHOWN);
+  const shown = all ? folder.files : folder.files.slice(0, first);
   const more = folder.files.length - shown.length;
   const { added, removed } = sumOf(folder.files);
   return (

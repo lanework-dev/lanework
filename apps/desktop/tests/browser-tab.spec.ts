@@ -1,6 +1,6 @@
 // The side panel's Browser tab (FE-286): what a page may never do, what the
 // tab does with one, and Pick. Every page is a small local server's.
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,8 +11,20 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import type { MachineRecord } from "../electron/main/auth/store";
+import { writeFolders } from "../electron/main/projects/store";
+import { claudeProjectDir } from "../electron/main/terminal/agent-sessions";
+import { laneworkMcpChannels } from "../shared/auth";
+import { conversationChannels } from "../shared/conversation";
 import type { DesktopApi } from "../shared/desktop";
 import type { Project } from "../shared/projects";
+import {
+  agentStandIn,
+  CLAUDE_EDITS_ID,
+  resumeClaudeInTerminal,
+  seedClaudeEdits,
+  showSessions,
+} from "./agent-fixtures";
 import {
   launchEnv,
   removeProfile,
@@ -144,21 +156,72 @@ async function go(page: Page, address: string): Promise<void> {
   await bar.evaluate((field: HTMLInputElement) => field.form?.requestSubmit());
 }
 
+/** Links the project to a folder of the profile, with one chat in it. */
+async function seedChat(profile: string, home: string, apiUrl: string) {
+  const agentHome = join(profile, "agent-home");
+  await mkdir(join(profile, "alpha"));
+  const folder = await realpath(join(profile, "alpha"));
+  await seedClaudeEdits(agentHome, folder);
+  const previous = process.env.LANEWORK_HOME;
+  process.env.LANEWORK_HOME = home;
+  await writeFolders(
+    {
+      machineId: "test-machine",
+      userId: "test-user",
+      apiUrl,
+      name: "test-machine",
+      secret: "lw_mch_test-secret",
+      owner: null,
+    } satisfies MachineRecord,
+    "alpha",
+    [folder],
+  );
+  if (previous === undefined) delete process.env.LANEWORK_HOME;
+  else process.env.LANEWORK_HOME = previous;
+  return {
+    transcript: join(
+      agentHome,
+      ".claude",
+      "projects",
+      claudeProjectDir(folder),
+      `${CLAUDE_EDITS_ID}.jsonl`,
+    ),
+    env: {
+      LANEWORK_TEST_AGENT_HOME: agentHome,
+      LANEWORK_TERMINAL_AGENTS: "claude",
+      LANEWORK_CLAUDE_BIN: await agentStandIn(profile, "claude"),
+    },
+  };
+}
+
 async function withApp(
   run: (at: {
     application: ElectronApplication;
     page: Page;
+    /** The seeded chat's, else empty. */
+    transcript: string;
     relaunch: () => Promise<{ application: ElectronApplication; page: Page }>;
   }) => Promise<void>,
+  seed?: typeof seedChat,
 ): Promise<void> {
   const profile = await mkdtemp(join(tmpdir(), "lanework-browser-"));
   const home = join(profile, "home");
   const plane = await startStubPlane({ projects });
   await seedCredential(home, plane.origin);
+  const seeded = await seed?.(profile, home, plane.origin);
+  // With none, "Could not load this board" stands over every other notice.
+  if (seed)
+    plane.setBoard(projects[0].id as string, {
+      columns: [{ key: "todo", name: "To-Do", role: "start" }],
+      cards: [],
+    });
   const start = async () => {
     const application = await electron.launch({
       args: [resolve(".")],
-      env: launchEnv({ profile, home, apiUrl: plane.origin }),
+      env: {
+        ...launchEnv({ profile, home, apiUrl: plane.origin }),
+        ...seeded?.env,
+      },
     });
     const page = await application.firstWindow();
     await waitForApp(page);
@@ -172,6 +235,7 @@ async function withApp(
   try {
     await run({
       ...live,
+      transcript: seeded?.transcript ?? "",
       relaunch: async () => {
         await live.application.close();
         live = await start();
@@ -509,6 +573,33 @@ test("FE-306: while the browsing data is cleared its tab says so, and its pages 
   });
 });
 
+/** The Pick button, off and on, and a pick of one element of the page. */
+function picking(application: ElectronApplication, page: Page) {
+  const arm = page.getByRole("button", {
+    name: "Pick an element for the chat",
+  });
+  const armed = page.getByRole("button", { name: "Stop picking" });
+  return {
+    arm,
+    armed,
+    /** `meanwhile` runs while the page waits for the press. */
+    press: async (selector: string, meanwhile?: () => Promise<void>) => {
+      await arm.click();
+      await expect(armed).toBeVisible();
+      await page.waitForTimeout(300);
+      await meanwhile?.();
+      const frame = await page.locator("webview").boundingBox();
+      const [x, y] = await inPage<[number, number]>(
+        application,
+        page,
+        `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + 5, r.y + 5]; })()`,
+      );
+      await page.mouse.click((frame?.x ?? 0) + x, (frame?.y ?? 0) + y);
+      await expect(armed).toBeHidden();
+    },
+  };
+}
+
 test("Pick puts one element in the chat beside the page, and Esc cancels", async () => {
   await withApp(async ({ application, page }) => {
     await page.goto("app://lanework/w/alpha/agents/chat/new");
@@ -516,10 +607,7 @@ test("Pick puts one element in the chat beside the page, and Esc cancels", async
     await openTab(page, `${base}/?token=secret`);
     await expect.poll(() => pages(application)).toHaveLength(1);
 
-    const arm = page.getByRole("button", {
-      name: "Pick an element for the chat",
-    });
-    const armed = page.getByRole("button", { name: "Stop picking" });
+    const { arm, armed, press } = picking(application, page);
     await arm.click();
     await expect(armed).toBeVisible();
     await pressInPage(application, "Escape");
@@ -527,20 +615,8 @@ test("Pick puts one element in the chat beside the page, and Esc cancels", async
     const picked = page.getByRole("group", { name: "Picked element" });
     await expect(picked).toHaveCount(0);
 
-    const press = async (selector: string) => {
-      const frame = await page.locator("webview").boundingBox();
-      const [x, y] = await inPage<[number, number]>(
-        application,
-        page,
-        `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + 5, r.y + 5]; })()`,
-      );
-      await arm.click();
-      await expect(armed).toBeVisible();
-      await page.waitForTimeout(300);
-      await page.mouse.click((frame?.x ?? 0) + x, (frame?.y ?? 0) + y);
-      await expect(armed).toBeHidden();
-    };
     await press("#card");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(picked).toHaveCount(1);
     await expect(picked).toContainText("card.tsx:12");
     await picked.getByRole("button", { name: /card\.tsx:12/ }).click();
@@ -555,6 +631,228 @@ test("Pick puts one element in the chat beside the page, and Esc cancels", async
     await expect(picked.last()).toContainText("input");
     await expect(picked.last()).not.toContainText("hunter2");
   });
+});
+
+test("FE-311: with no chat beside the page, Pick asks which one gets the element", async () => {
+  test.setTimeout(60_000);
+  await withApp(async ({ application, page, transcript }) => {
+    await page.evaluate(async (project) => {
+      const { desktop } = globalThis as unknown as { desktop: DesktopApi };
+      await desktop.terminal.pullAgentSessions(project, ["claude"]);
+      window.dispatchEvent(new Event("focus"));
+    }, projects[0].id as string);
+    const before = await readFile(transcript, "utf8");
+    await openTab(page, `${base}/`);
+    await expect.poll(() => pages(application)).toHaveLength(1);
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    await expect(page).toHaveURL(/\/files/);
+    const { arm, armed, press } = picking(application, page);
+    // Exact: the words a screen reader was told stay in the page.
+    const dropped = page.getByText("Element not added to a chat", {
+      exact: true,
+    });
+    const menu = page.getByRole("menu", { name: "Add the element to a chat" });
+    const rows = menu.getByRole("menuitem");
+    const picked = page
+      .getByRole("main")
+      .getByRole("group", { name: "Picked element" });
+
+    // Esc in the page ends the pick, and nothing is asked.
+    await arm.click();
+    await expect(armed).toBeVisible();
+    await pressInPage(application, "Escape");
+    await expect(armed).toBeHidden();
+    await page.waitForTimeout(300);
+    await expect(menu).toHaveCount(0);
+    await expect(page).toHaveURL(/\/files/);
+
+    // Closed with no choice: that is said, and the button has the keys.
+    await press("#card");
+    await expect(menu).toBeVisible();
+    await expect(rows).toHaveText([
+      /^Wire the router/,
+      /^Tidy the notebook/,
+      "New conversation",
+    ]);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(arm).toBeFocused();
+    await expect(dropped.first()).toBeVisible();
+    await expect(page).toHaveURL(/\/files/);
+
+    // By the keyboard alone, into the conversation chosen; nothing is sent.
+    await press("#card");
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/agents\/chat\/[0-9a-f-]{36}$/);
+    await expect(picked).toHaveCount(1);
+    await expect(picked).toContainText("card.tsx:12");
+    await expect(
+      page.getByRole("main").getByRole("textbox", { name: /^Message/ }),
+    ).toBeFocused();
+    await expect(menu).toHaveCount(0);
+    // With that chat beside the page, the next one goes straight in.
+    await press("#secret");
+    await expect(picked).toHaveCount(2);
+    await expect(menu).toHaveCount(0);
+    expect(await readFile(transcript, "utf8")).toBe(before);
+
+    // The chat is left while the pointer is over the page: it asks after all.
+    await press("#card", async () => {
+      await page
+        .getByRole("link", { name: "Issues", exact: true })
+        .first()
+        .click();
+      await expect(page).toHaveURL(/\/issues/);
+      await expect(armed).toBeVisible();
+    });
+    await expect(menu).toBeVisible();
+    await expect(dropped).toHaveCount(0);
+    await rows.last().click();
+    await page.waitForTimeout(500);
+    expect(await dropped.count()).toBe(0);
+    await expect(page).toHaveURL(/\/agents\/chat\/new/);
+    await expect(picked).toHaveCount(1);
+    await expect(picked).toContainText("card.tsx:12");
+  }, seedChat);
+});
+
+test("FE-311: a project with no chat offers a new one alone, and a press on the page closes it", async () => {
+  await withApp(async ({ application, page }) => {
+    await openTab(page, `${base}/`);
+    await expect.poll(() => pages(application)).toHaveLength(1);
+    const { press } = picking(application, page);
+    const menu = page.getByRole("menu", { name: "Add the element to a chat" });
+    await press("#card");
+    await expect(menu.getByRole("menuitem")).toHaveText(["New conversation"]);
+    await expect(menu.getByRole("separator")).toHaveCount(0);
+    // The page is under the list, and a press there closes it.
+    const frame = await page.locator("webview").boundingBox();
+    await page.mouse.click(
+      (frame?.x ?? 0) + 20,
+      (frame?.y ?? 0) + (frame?.height ?? 0) - 20,
+    );
+    await expect(menu).toHaveCount(0);
+    await expect(page).toHaveURL(/\/issues/);
+  });
+});
+
+/** Has main answer `channel` another way; null gives it its own answer back. */
+function answering(
+  application: ElectronApplication,
+  channel: string,
+  how: { fails: string } | { says: unknown } | "never" | null,
+) {
+  return application.evaluate(
+    ({ ipcMain }, { channel, how }) => {
+      type Handler = (...args: unknown[]) => unknown;
+      const { _invokeHandlers: handlers } = ipcMain as unknown as {
+        _invokeHandlers: Map<string, Handler>;
+      };
+      const kept = globalThis as {
+        own?: Map<string, Handler>;
+        waiting?: unknown[];
+      };
+      kept.own ??= new Map();
+      kept.waiting ??= [];
+      const { waiting } = kept;
+      const own = kept.own.get(channel) ?? (handlers.get(channel) as Handler);
+      kept.own.set(channel, own);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, (...args) => {
+        if (how === null) return own(...args);
+        // Kept: Electron answers with an error once nothing holds the promise.
+        if (how === "never") return new Promise((done) => waiting.push(done));
+        if ("fails" in how) throw new Error(how.fails);
+        return how.says;
+      });
+    },
+    { channel, how },
+  );
+}
+
+test("FE-311: a chat that cannot take the element says so, and nothing arrives later", async () => {
+  test.setTimeout(120_000);
+  await withApp(async ({ application, page }) => {
+    // Else the first chat asks to connect the board, over every notice.
+    await answering(application, laneworkMcpChannels.status, { fails: "Off" });
+    await page.reload();
+    await page.evaluate(async (project) => {
+      const { desktop } = globalThis as unknown as { desktop: DesktopApi };
+      await desktop.terminal.pullAgentSessions(project, ["claude"]);
+      window.dispatchEvent(new Event("focus"));
+    }, projects[0].id as string);
+    await openTab(page, `${base}/`);
+    await expect.poll(() => pages(application)).toHaveLength(1);
+    const { press } = picking(application, page);
+    const files = page.getByRole("link", { name: "Files", exact: true });
+    const dropped = page.getByText("Element not added to a chat", {
+      exact: true,
+    });
+    const menu = page.getByRole("menu", { name: "Add the element to a chat" });
+    const rows = menu.getByRole("menuitem");
+    const main = page.getByRole("main");
+    const picked = main.getByRole("group", { name: "Picked element" });
+    const field = main.getByRole("textbox", { name: /^Message/ });
+    /** Picks from the Files page, for the chat `row` names. */
+    const pickFor = async (row: string | RegExp) => {
+      await files.click();
+      await expect(page).toHaveURL(/\/files/);
+      await expect(dropped).toHaveCount(0, { timeout: 15_000 });
+      await press("#card");
+      await rows.filter({ hasText: row }).click();
+    };
+    /** Left and come back to, the page has its composer, and it is empty. */
+    const comeBack = async () => {
+      await files.click();
+      await expect(page).toHaveURL(/\/files/);
+      await page.goBack();
+      await expect(field).toBeVisible({ timeout: 15_000 });
+      await page.waitForTimeout(500);
+      await expect(picked).toHaveCount(0);
+    };
+
+    // One that could not be read.
+    const { read, engineState, newChatConfig } = conversationChannels;
+    await answering(application, read, { fails: "It is gone." });
+    await pickFor(/^Wire the router/);
+    await expect(
+      main.getByText("Could not open this conversation"),
+    ).toBeVisible();
+    await expect(dropped.first()).toBeVisible();
+    await answering(application, read, null);
+    await comeBack();
+
+    // One that turns out to run in a terminal's tab.
+    await answering(application, engineState, {
+      says: { state: "terminal", terminalId: "elsewhere" },
+    });
+    await pickFor(/^Tidy the notebook/);
+    await expect(dropped.first()).toBeVisible();
+    await answering(application, engineState, null);
+
+    // A new one whose settings never come.
+    await answering(application, newChatConfig, "never");
+    await pickFor("New conversation");
+    await expect(page).toHaveURL(/\/agents\/chat\/new/);
+    await expect(dropped.first()).toBeVisible({ timeout: 20_000 });
+    await answering(application, newChatConfig, null);
+    await comeBack();
+
+    // One known to run in a tab is not offered.
+    await showSessions(page);
+    await resumeClaudeInTerminal(page, "Wire the router");
+    await files.click();
+    await expect(page).toHaveURL(/\/files/);
+    await press("#card");
+    await expect(rows).toHaveText([/^Tidy the notebook/, "New conversation"]);
+    // And one that can take it still does.
+    await rows.first().click();
+    await expect(picked).toHaveCount(1);
+    await expect(dropped).toHaveCount(0);
+  }, seedChat);
 });
 
 test("a link opens in the project's Browser tab when that is the choice", async () => {

@@ -31,7 +31,11 @@ import {
 import { pickBlock } from "../shared/pick";
 import type { Project } from "../shared/projects";
 import type { DesktopTerminalApi } from "../shared/terminal";
-import { claudeRowName, showSessions } from "./agent-fixtures";
+import {
+  claudeRowName,
+  countSessionFiles,
+  showSessions,
+} from "./agent-fixtures";
 import {
   chooseProject,
   launchEnv,
@@ -1104,15 +1108,60 @@ test("FE-284: a finished turn lists the files it edited and unfolds a diff", asy
 /**
  * FE-309: over the chat, the files its session edited in all of its turns: in
  * the project (the seeded chat's one), a worktree of it and a clone elsewhere,
- * which main reads by the recorded edits alone.
+ * which main reads by the recorded edits alone. In the side panel only: a chat
+ * on the page has its details panel for them (FE-311).
  */
-test("FE-309: a line over the chat lists the files its session edited, by folder, with their diffs", async () => {
+test("FE-309: a line over a chat in the side panel lists the files its session edited, by folder, with their diffs", async () => {
   test.setTimeout(60_000);
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
   const transcript = await seedChat(agentHome, repo);
-  await seedLong(agentHome, repo, 3);
+  // The other chat started this one: its card there opens it beside it.
+  const starter = { sessionId: LONG_ID, cwd: repo };
+  await appendFile(
+    await seedLong(agentHome, repo, 3),
+    jsonl([
+      {
+        ...starter,
+        type: "assistant",
+        uuid: "a-start",
+        timestamp: at(40),
+        message: {
+          id: "msg_start",
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_start",
+              name: "Bash",
+              input: { command: "lanework sessions.start" },
+            },
+          ],
+        },
+      },
+      {
+        ...starter,
+        type: "user",
+        uuid: "r-start",
+        timestamp: at(41),
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_start",
+              content: JSON.stringify({
+                ok: true,
+                result: { sessionId: CHAT_ID, title: TITLE, agent: "claude" },
+              }),
+            },
+          ],
+        },
+      },
+      { ...starter, type: "system", subtype: "turn_duration" },
+    ]),
+  );
   const clone = join(profile, "clone-of-alpha");
   const worktree = join(profile, "alpha-fix");
   await mkdir(clone);
@@ -1255,8 +1304,70 @@ test("FE-309: a line over the chat lists the files its session edited, by folder
       page
         .getByRole("button", { name: claudeRowName(title), exact: true })
         .click();
+    // On the page: no line, nor its room, and nothing is read for one.
+    const asked = await countSessionFiles(app);
     await open(TITLE);
-    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    const main = page.getByRole("main");
+    await expect(main.getByText("Tried in the clone.")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(page.locator("[data-session-files]")).toHaveCount(0);
+    expect(await asked()).toBe(0);
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await main.getByRole("tab", { name: "Activity" }).click();
+    // Its details have the same five, each once: the project's first, as they
+    // were, then every other folder's under its name, which unfold here.
+    const changes = main
+      .getByRole("complementary")
+      .getByRole("region", { name: "Changes", exact: true });
+    const summary = changes.locator("button[aria-controls]").first();
+    await expect(summary.locator("..")).toHaveText(/^Changes\+\d+−\d+5$/);
+    await expect(changes.getByText("util.ts")).toHaveCount(1);
+    await expect(changes.getByText("login.spec.ts")).toHaveCount(1);
+    await expect(changes.getByRole("heading")).toHaveText([
+      /^clone-of-alpha/,
+      /^alpha-fix/,
+    ]);
+    const own = changes.getByRole("button", { name: /^What changed in / });
+    await expect(own).toHaveCount(3);
+    const elsewhere = changes.getByRole("region", {
+      name: "clone-of-alpha",
+      exact: true,
+    });
+    await elsewhere
+      .getByRole("button", { name: /^What changed in ruler\.ts/ })
+      .click();
+    await expect(
+      elsewhere.getByRole("region", { name: "What changed in ruler.ts" }),
+    ).toContainText("const width = 2;");
+    // Folded with the group.
+    await summary.click();
+    await expect(own.first()).toBeHidden();
+    await summary.click();
+    await expect(own.first()).toBeVisible();
+
+    // Closed, it reads nothing more, also when the chat edits again.
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await expect(changes).toHaveCount(0);
+    const before = await asked();
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(1_500);
+    expect(await asked()).toBe(before);
+
+    // A chat that edited nothing has no such group.
+    await open(LONG_TITLE);
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await expect(
+      main
+        .getByRole("complementary")
+        .getByRole("region", { name: "Repository", exact: true }),
+    ).toBeVisible();
+    await expect(changes).toHaveCount(0);
+    await main.getByRole("button", { name: "This session's details" }).click();
+
+    await main.getByRole("button", { name: `Open “${TITLE}”` }).click();
+    const chat = page
+      .getByRole("complementary", { name: /^Side panel/ })
+      .getByRole("region", { name: `Claude — ${TITLE}` });
     // The folder edited last, and how many more there are.
     const line = chat.locator("[data-session-files]");
     await expect(line).toHaveAccessibleName(
@@ -1334,17 +1445,128 @@ test("FE-309: a line over the chat lists the files its session edited, by folder
     for (const reason of refused) expect(reason).toMatch(/did not edit/);
     await page.keyboard.press("Escape");
     await expect(list).toHaveCount(0);
-
-    // A chat that edited nothing has no line.
-    await open(LONG_TITLE);
-    await expect(
-      page
-        .getByRole("region", { name: `Claude — ${LONG_TITLE}` })
-        .getByText("Answer number 3."),
-    ).toBeVisible();
-    await page.waitForTimeout(1_000);
-    await expect(page.locator("[data-session-files]")).toHaveCount(0);
     expect(existsSync(ran)).toBe(false);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+/**
+ * FE-311: a chat's details list what it edited for every kind of chat. One
+ * that worked in its project alone looks as it did; Antigravity, whose edits
+ * only Lanework's own log has, gets the group too.
+ */
+test("FE-311: the details of a chat list the files it edited, an Antigravity one's too", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  await seedChat(agentHome, repo);
+  const clone = join(profile, "clone-of-alpha");
+  await mkdir(clone);
+  for (const cwd of [repo, clone])
+    execFileSync("git", ["init", "-q"], { cwd, stdio: "ignore" });
+  const agy = "77777777-2222-4333-8444-555555555555";
+  const logs = join(home, "antigravity", "conversations");
+  await mkdir(logs, { recursive: true });
+  const outside = join(clone, "ruler.ts");
+  await writeFile(
+    join(logs, `${agy}.jsonl`),
+    jsonl([
+      { v: 1, folder: repo, project: "ws-alpha", at: at(0) },
+      {
+        turn: {
+          role: "user",
+          id: "agy-u",
+          text: "Measure it",
+          attachments: [],
+          at: at(1),
+        },
+      },
+      {
+        turn: {
+          role: "assistant",
+          id: "agy-a",
+          blocks: [{ type: "text", text: "Measured in both." }],
+          model: null,
+          usage: null,
+          at: at(2),
+          endedAt: at(3),
+          open: false,
+          files: [
+            { path: "src/size.ts", op: "added", added: 2, removed: 0 },
+            { path: outside, op: "modified", added: 1, removed: 1 },
+          ],
+        },
+        diffs: {
+          "src/size.ts": {
+            patch: "@@ -0,0 +1,2 @@\n+one\n+two\n",
+            numbered: true,
+            partial: false,
+            cut: false,
+            file: join(repo, "src/size.ts"),
+          },
+          [outside]: {
+            patch: "@@ -4,1 +4,1 @@\n-const a = 1;\n+const a = 2;\n",
+            numbered: true,
+            partial: false,
+            cut: false,
+            file: outside,
+          },
+        },
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    const main = page.getByRole("main");
+    const changes = main
+      .getByRole("complementary")
+      .getByRole("region", { name: "Changes", exact: true });
+    const show = async () => {
+      await main
+        .getByRole("button", { name: "This session's details" })
+        .click();
+      await main.getByRole("tab", { name: "Activity" }).click();
+    };
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    await show();
+    // One file, once, opened as before: no folder's name, nothing unfolds.
+    await expect(changes.getByText("login.spec.ts")).toHaveCount(1);
+    await page.waitForTimeout(1_000);
+    await expect(changes.getByRole("listitem")).toHaveCount(1);
+    await expect(changes.getByRole("heading")).toHaveCount(0);
+    await expect(
+      changes.getByRole("button", { name: /^What changed in / }),
+    ).toHaveCount(0);
+
+    await page.goto(`app://lanework/w/alpha/agents/chat/${agy}`);
+    await expect(main.getByText("Measured in both.")).toBeVisible();
+    await show();
+    await expect(changes.getByRole("listitem")).toHaveCount(2);
+    await expect(
+      changes.getByRole("button", { name: /^What changed in / }).first(),
+    ).toHaveAccessibleName(
+      "What changed in src/size.ts, new file, 2 lines added",
+    );
+    await expect(changes.getByRole("heading")).toHaveText([/^clone-of-alpha/]);
+    await changes
+      .getByRole("button", { name: /^What changed in ruler\.ts/ })
+      .click();
+    await expect(
+      changes.getByRole("region", { name: "What changed in ruler.ts" }),
+    ).toContainText("const a = 2;");
   } finally {
     await app.close();
     await plane.close();

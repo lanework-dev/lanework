@@ -168,8 +168,10 @@ import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import {
   ASSISTANT_HANDOFF,
+  chatHandoff,
   useHandoffInto,
   useMainComposer,
+  useNoComposer,
 } from "#/stores/composer-handoff";
 import {
   assistantProfile,
@@ -189,7 +191,6 @@ import {
   turnsSince,
   useConversationSends,
 } from "#/stores/conversation-sends";
-import { chatHandoff } from "#/stores/diff-comments";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 import { islandConsumedEscape } from "#/stores/island";
 import { useLastConversation } from "#/stores/last-conversation";
@@ -852,6 +853,14 @@ function ConversationPage({
   useHandoffInto(
     project && settings && !readOnly ? chatHandoff(id) : null,
     composer,
+    engineLoaded && !tab,
+  );
+  // Nothing to put an element in (FE-311): read-only, running in a terminal's
+  // tab, or not read at all.
+  useNoComposer(
+    !embedded && (tab || (conversation ? readOnly : error))
+      ? chatHandoff(id)
+      : null,
   );
   // FE-216: the colour of the user's bubbles, as picked in its settings.
   const look = conductor?.assistant ? appearanceOf(conductor.appearance) : null;
@@ -872,8 +881,17 @@ function ConversationPage({
   // The conductor's own conversation, counted in the panel's overview.
   const conductorSelf = useMemo(
     () =>
-      agent ? { agent, id, working: running, session: listed ?? null } : null,
-    [agent, id, running, listed],
+      agent
+        ? {
+            agent,
+            id,
+            working: running,
+            session: listed ?? null,
+            turns: conversation?.turns ?? null,
+            busy: working,
+          }
+        : null,
+    [agent, id, running, listed, conversation?.turns, working],
   );
   // The composer's `/clear`: asks, then resets a conductor's conversation or
   // ends a session for a new one.
@@ -2298,8 +2316,9 @@ function ConversationPage({
                   ref={content}
                   className={cn(
                     "mx-auto flex w-full max-w-[920px] min-w-0 flex-col",
-                    SESSION_FILES_ROOM,
-                    embedded ? "px-5 pb-8" : "px-10 pb-10",
+                    embedded
+                      ? cn(SESSION_FILES_ROOM, "px-5 pb-8")
+                      : "px-10 pt-6 pb-10",
                     // FE-213: a messenger's turns sit closer.
                     messenger ? "gap-2" : "gap-6",
                   )}
@@ -2559,20 +2578,23 @@ function ConversationPage({
                 />
               </div>
 
-              {/* Its files open in Files, as the chat's file badges do. */}
-              <FileOpenerProvider
-                slug={slug}
-                project={project}
-                conversation={id}
-              >
-                <SessionFilesLine
+              {/* On the page the details panel lists them (FE-311). Its files
+                  open in Files, as the chat's file badges do. */}
+              {embedded && (
+                <FileOpenerProvider
                   slug={slug}
+                  project={project}
                   conversation={id}
-                  turns={conversation ? turns : null}
-                  working={working}
-                  className={embedded ? "px-5" : "px-10"}
-                />
-              </FileOpenerProvider>
+                >
+                  <SessionFilesLine
+                    slug={slug}
+                    conversation={id}
+                    turns={conversation ? turns : null}
+                    working={working}
+                    className="px-5"
+                  />
+                </FileOpenerProvider>
+              )}
 
               <TocRail
                 entries={entries}

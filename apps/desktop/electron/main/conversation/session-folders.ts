@@ -28,7 +28,7 @@ interface Checkout {
 }
 
 /** Where a file is: the folder it is grouped under, and its path in it. */
-interface Place extends Pick<SessionFolder, "path" | "name" | "kind"> {
+interface Place extends Pick<SessionFolder, "path" | "real" | "name" | "kind"> {
   inside: string;
 }
 
@@ -217,6 +217,7 @@ export class SessionFolders {
         tops.set(at.real, path);
         out.set(file, {
           path,
+          real: at.real,
           name: nameOf(path),
           kind: kind ?? "other",
           inside: relative(at.top, file),
@@ -224,6 +225,7 @@ export class SessionFolders {
       } else if (root !== undefined)
         out.set(file, {
           path: root,
+          real: await real(root),
           name: nameOf(root),
           kind: "project",
           inside: relative(root, file),
@@ -233,6 +235,7 @@ export class SessionFolders {
     for (const [file, folder] of looseFolders(loose))
       out.set(file, {
         path: folder,
+        real: await real(folder),
         name: nameOf(folder),
         kind: "other",
         inside: relative(folder, file),

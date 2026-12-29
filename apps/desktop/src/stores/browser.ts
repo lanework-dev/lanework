@@ -14,7 +14,7 @@ import type {
 } from "#/../shared/browser-agent";
 import { findDesktopSurface } from "#/server/desktop";
 import { useBoard } from "./board";
-import { mainComposer } from "./composer-handoff";
+import { type HandedPick, mainComposer } from "./composer-handoff";
 import { useFiles } from "./files";
 import { notify } from "./notify";
 import { browserTabs, useSidePane } from "./side-pane";
@@ -26,6 +26,8 @@ interface BrowserState {
   shown: string | null;
   /** The tab whose page Pick waits on. */
   picking: string | null;
+  /** What was picked in `tab` with no chat beside it: which one is asked. */
+  picked: (HandedPick & { tab: string }) | null;
   /** The tab whose new page takes the keys: its address was just typed. */
   focusing: string | null;
   /** By tab key: the chat whose agent has it (BE-77). */
@@ -42,6 +44,7 @@ export const useBrowser = create<BrowserState>(() => ({
   pages: {},
   shown: null,
   picking: null,
+  picked: null,
   focusing: null,
   agents: {},
   cursors: {},
@@ -170,25 +173,29 @@ export async function openPageCode(
   if (!inMain) pane.openFile(slug, path, at);
 }
 
-/** Pick an element of `tab`'s page into the chat beside it. */
+/**
+ * Pick an element of `tab`'s page into the chat beside it. With none beside
+ * it, the element waits as `picked`: the tab asks which chat it is for.
+ */
 export async function pickInto(tab: string): Promise<void> {
   const surface = findDesktopSurface("browser");
   if (!surface) return;
   if (useBrowser.getState().picking === tab) return surface.cancelPick(tab);
-  if (!mainComposer()) {
-    notify("warning", "Open a chat beside the page first", { project: null });
-    return;
-  }
   // The page takes the keys too, so Esc reaches it.
-  useBrowser.setState({ picking: tab, focusing: tab });
+  useBrowser.setState({ picking: tab, focusing: tab, picked: null });
   try {
     const picked = await surface.pick(tab);
     if (!picked) return;
     const picture = new File([new Uint8Array(picked.png)], "element.png", {
       type: "image/png",
     });
-    // The chat may have closed while the pointer was over the page.
-    mainComposer()?.pick(picture, picked.hints);
+    const { hints } = picked;
+    // Asked now, not before: the chat may have closed, or opened, while the
+    // pointer was over the page.
+    if (mainComposer()?.pick(picture, hints)) return;
+    // Its tab may be gone too, and the question with it.
+    if (useBrowser.getState().shown === tab)
+      useBrowser.setState({ picked: { tab, picture, hints } });
   } catch (error) {
     console.error("Pick could not read the page", error);
     notify("error", "Could not pick that element", { project: null });
@@ -216,6 +223,7 @@ export function setClearing(on: boolean): void {
     clearing: on,
     pages: {},
     picking: null,
+    picked: null,
     epoch: epoch + 1,
   });
 }

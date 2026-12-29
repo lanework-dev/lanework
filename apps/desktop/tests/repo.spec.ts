@@ -20,6 +20,7 @@ import * as worktree from "../electron/main/git/worktree";
 import { writeFolders } from "../electron/main/projects/store";
 import type { Project } from "../shared/projects";
 import type { DesktopTerminalApi } from "../shared/terminal";
+import { type SyncProgress, worktreeChannels } from "../shared/worktree";
 import {
   agentStandIn,
   CLAUDE_EDITS_ID,
@@ -1032,7 +1033,7 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
   const { repo, origin } = await makeTrackedRepo();
   git(repo, "commit", "-qm", "chore: first unpushed", "--allow-empty");
   git(repo, "commit", "-qam", "feat: unpushed");
-  const { page, cleanup } = await open(repo);
+  const { app, page, cleanup } = await open(repo);
   try {
     await page.goto("app://lanework/w/alpha/changes");
     // The rail's History row counts what the push will send.
@@ -1053,7 +1054,20 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
     );
 
     // The rest lives in the menu; Force Push asks before it does anything.
-    await page.getByRole("button", { name: "More sync actions" }).click();
+    const more = page.getByRole("button", { name: "More sync actions" });
+    // Again when it did not show: the button is drawn anew as a sync ends, and
+    // a pointer that came right then moved for the one before.
+    const tip = page.locator('[data-slot="tooltip-content"]');
+    const hint = (button: Locator, text: string) =>
+      expect(async () => {
+        await page.mouse.move(0, 0);
+        await button.hover();
+        await expect(tip.filter({ hasText: text })).toBeVisible({
+          timeout: 1_000,
+        });
+      }).toPass({ timeout: 15_000 });
+    await hint(more, "More sync actions");
+    await more.click();
     for (const item of ["Pull", "Pull (Rebase)", "Push", "Force Push"])
       await expect(
         page.getByRole("menuitem", { name: item, exact: true }),
@@ -1071,6 +1085,26 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
     await expect(force).toBeEnabled();
     await ask.getByRole("button", { name: "Cancel" }).click();
     await expect(ask).toHaveCount(0);
+
+    // While it runs, the button says how far it is, and how fast on hover.
+    await app.evaluate(({ ipcMain }, { sync, syncProgress }) => {
+      ipcMain.removeHandler(sync);
+      ipcMain.handle(sync, ({ sender }) => {
+        sender.send(syncProgress, {
+          slug: "alpha",
+          action: "fetch",
+          phase: "Receiving objects",
+          percent: 62,
+          rate: "850.00 KiB/s",
+        } satisfies SyncProgress);
+        // Kept: Electron answers with an error once nothing holds the promise.
+        return new Promise((done) => Object.assign(globalThis, { done }));
+      });
+    }, worktreeChannels);
+    await page.getByRole("button", { name: "Fetch", exact: true }).click();
+    const running = page.getByRole("button", { name: /^Fetching ?62%$/ });
+    await expect(running).toBeDisabled();
+    await hint(running, "850.00 KiB/s");
   } finally {
     await cleanup();
     await rm(repo, { recursive: true, force: true });

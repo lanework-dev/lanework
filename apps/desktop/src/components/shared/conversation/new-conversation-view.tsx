@@ -48,11 +48,11 @@ import { useAgentSessions } from "#/stores/agent-sessions";
 import { useBoard } from "#/stores/board";
 import {
   ASSISTANT_HANDOFF,
+  newChatHandoff,
   useHandoffInto,
   useMainComposer,
 } from "#/stores/composer-handoff";
 import { withLiveContext } from "#/stores/conductor-context";
-import { newChatHandoff } from "#/stores/diff-comments";
 import { useHarness, useHarnessWatch } from "#/stores/harness";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 import { useNewChatDefaults } from "#/stores/new-chat-defaults";

@@ -206,19 +206,23 @@ function FolderRow({
 }
 
 /**
- * What a `git add` stages. `preview` is main's answer for the step, or null:
- * then a literal path list, and for `.` or `-A` a line saying so.
+ * What a `git add` stages, or with `only` what a `git commit` takes by path.
+ * `preview` is main's answer for the step, or null: then a literal path list,
+ * and for `.` or `-A` a line saying so.
  */
 export function FilesBlock({
   target,
   preview,
   flags,
+  only = false,
   capped = true,
 }: {
   target: AddTarget;
   preview: AddPreview | null;
   /** What the add does beyond naming paths: force (-f), all (-A)… */
   flags: string[];
+  /** The paths of a commit: it takes these as they are, and nothing staged. */
+  only?: boolean;
   /** Scrolls inside itself: off when the whole command body scrolls. */
   capped?: boolean;
 }) {
@@ -279,7 +283,12 @@ export function FilesBlock({
             {(preview.files.length + preview.more).toLocaleString()}
           </span>
         )}
-        {all && <span className="font-normal">All changes</span>}
+        {all && !only && <span className="font-normal">All changes</span>}
+        {only && (
+          <span className="font-normal">
+            {all ? "All changes, staged or not" : "Only these, staged or not"}
+          </span>
+        )}
         <FlagLabels flags={flags} />
         <span className="ml-auto" />
         {preview && (
@@ -316,7 +325,9 @@ export function FilesBlock({
           <p className="text-muted-foreground px-1 py-0.5 text-xs">
             {all
               ? preview
-                ? "Nothing to add."
+                ? only
+                  ? "Nothing to commit."
+                  : "Nothing to add."
                 : // With `-A` or `-u` a subfolder still means the repository.
                   flags.some((flag) => /\(-[Au]\)$/.test(flag))
                   ? "Every change in the repository."

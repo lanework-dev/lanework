@@ -742,8 +742,10 @@ export interface SessionFile extends Omit<TurnFile, "path"> {
 
 /** A folder a session edited files in: a checkout, or where they lie. */
 export interface SessionFolder {
-  /** Whole. */
+  /** Whole, as the session wrote it. */
   path: string;
+  /** The same folder with every link in its path followed. */
+  real: string;
   /** Its last part. */
   name: string;
   /** Linked to the project, a worktree of its checkout, or any other. */

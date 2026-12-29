@@ -36,8 +36,8 @@ export interface AddPreview {
 }
 
 /**
- * Previews by the offset of the `git add` step in the command, as
- * `displayCommand` reports it. A step with no entry has no preview: the
+ * Previews by the offset of the step in the command, as `displayCommand`
+ * reports it: a `git add`, or a `git commit` that names paths. A step with no entry has no preview: the
  * card shows its plain path list.
  */
 export type PermissionPreview = Record<number, AddPreview>;

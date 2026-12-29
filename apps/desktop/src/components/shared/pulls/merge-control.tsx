@@ -1,11 +1,15 @@
 import {
-  ArrowDown01Icon,
   GitCommitIcon,
   GitMergeIcon,
   Layers01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useId, useState } from "react";
+import {
+  SplitButton,
+  SplitButtonMain,
+  SplitButtonMenu,
+} from "#/components/shared/common/split-button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,12 +22,9 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import {
   Tooltip,
@@ -141,13 +142,12 @@ export function MergeButton({
 }) {
   const reasonId = useId();
   return (
-    <fieldset aria-label="Merge pull request" className="flex items-center">
+    <SplitButton aria-label="Merge pull request">
       <Tooltip disabled={!reason}>
         <TooltipTrigger
           render={
-            <Button
-              size="sm"
-              className="rounded-e-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            <SplitButtonMain
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               aria-label={busy ? "Merging…" : methods[method].button}
               aria-describedby={reason ? reasonId : undefined}
               disabled={busy || disabled}
@@ -178,52 +178,47 @@ export function MergeButton({
           {reason}
         </span>
       )}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={<Button size="sm" className="rounded-s-none border-s" />}
-          disabled={busy || !choosing || !available.length}
-          aria-label="Choose merge method"
-        >
-          <HugeiconsIcon icon={ArrowDown01Icon} data-icon="inline-end" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-80">
-          <DropdownMenuGroup>
-            <DropdownMenuRadioGroup
-              value={method}
-              onValueChange={(value) => onMethod(value as MergeMethod)}
-            >
-              {MERGE_METHODS.map((value) => (
-                <DropdownMenuRadioItem
-                  key={value}
-                  value={value}
-                  closeOnClick
-                  disabled={!available.includes(value)}
-                  className="items-start gap-2.5"
-                >
-                  <HugeiconsIcon
-                    icon={methods[value].icon}
-                    className="text-muted-foreground mt-0.5 size-4 shrink-0 self-start"
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                  <div className="flex flex-col gap-1">
-                    <span className="text-foreground font-medium">
-                      {methods[value].title}
-                    </span>
-                    <span className="text-muted-foreground text-xs">
-                      {methods[value].description}
-                      {!available.includes(value)
-                        ? " Disabled by repository settings."
-                        : ""}
-                    </span>
-                  </div>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </fieldset>
+      <SplitButtonMenu
+        label="Choose merge method"
+        disabled={busy || !choosing || !available.length}
+        menuClassName="w-80"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuRadioGroup
+            value={method}
+            onValueChange={(value) => onMethod(value as MergeMethod)}
+          >
+            {MERGE_METHODS.map((value) => (
+              <DropdownMenuRadioItem
+                key={value}
+                value={value}
+                closeOnClick
+                disabled={!available.includes(value)}
+                className="items-start gap-2.5"
+              >
+                <HugeiconsIcon
+                  icon={methods[value].icon}
+                  className="text-muted-foreground mt-0.5 size-4 shrink-0 self-start"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col gap-1">
+                  <span className="text-foreground font-medium">
+                    {methods[value].title}
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    {methods[value].description}
+                    {!available.includes(value)
+                      ? " Disabled by repository settings."
+                      : ""}
+                  </span>
+                </div>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </SplitButtonMenu>
+    </SplitButton>
   );
 }
 

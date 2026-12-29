@@ -260,11 +260,6 @@ export const useDiffDrafts = create<DiffDraftsState>((set, get) => ({
   },
 }));
 
-/** The composer handoff's name for a conversation's own composer. */
-export const chatHandoff = (conversation: string) => `chat:${conversation}`;
-/** The composer handoff's name for a project's new-conversation page. */
-export const newChatHandoff = (slug: string) => `new-chat:${slug}`;
-
 /**
  * Leaves `text` for the composer named `to`, and drops the comments it was
  * made of once that composer has it.

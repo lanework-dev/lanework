@@ -10,6 +10,8 @@ import {
   displayCommand,
   layoutSteps,
   type MessageSpan,
+  messageText,
+  PARAGRAPH,
   runsOnFailure,
   type SpanKind,
 } from "#/../shared/command-display";
@@ -74,6 +76,7 @@ const KIND: Record<SpanKind, string> = {
 function Spans({ command, spans }: { command: string; spans: MessageSpan[] }) {
   return spans.map((span) => (
     <span key={span.start} className={KIND[span.kind]}>
+      {span.paragraph && PARAGRAPH}
       {command.slice(span.start, span.end)}
     </span>
   ));
@@ -155,9 +158,7 @@ function MessageBlock({
   /** Scrolls inside itself: off when the whole command body scrolls. */
   capped: boolean;
 }) {
-  const text = spans
-    .map((span) => command.slice(span.start, span.end))
-    .join("");
+  const text = messageText(command, spans);
   return (
     <div className="bg-foreground/[0.04] rounded-lg">
       <div className="text-muted-foreground flex items-center gap-2 ps-2.5 pe-1 pt-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
@@ -196,7 +197,7 @@ function OnFailure() {
 /**
  * The command of a Bash request, laid out by `layoutSteps`: an add is a Files
  * tree and a commit a Commit message block (their flags are labels in the
- * header), each add with the commit it leads to as one numbered section when
+ * header), under a Files tree of the paths it names if any, each add with the commit it leads to as one numbered section when
  * there are several commits. The steps around them are blocks of lines, with
  * their risk labels, headed by when they run. A command it cannot read with
  * confidence is one verbatim block.
@@ -209,7 +210,7 @@ export function CommandBlock({
   command: string;
   /** The card's title says what runs, and its folder where. */
   titled: boolean;
-  /** Where main previews a `git add` from; none, no counts. */
+  /** Where main previews a step's files from; none, no counts. */
   source?: PreviewSource | null;
 }) {
   const { maskText } = useBroadcast();
@@ -219,7 +220,9 @@ export function CommandBlock({
     () => (shown.ok ? layoutSteps(shown.steps, titled) : []),
     [shown, titled],
   );
-  const adds = shown.ok && shown.steps.some((step) => step.add && step.flags);
+  const adds =
+    shown.ok &&
+    shown.steps.some((step) => (step.add || step.only) && step.flags);
   const preview = usePermissionPreview(source ?? null, adds);
   if (!shown.ok)
     return (
@@ -250,13 +253,26 @@ export function CommandBlock({
   const message = (index: number) => {
     const step = steps[index];
     if (!step.spans || !step.flags) return null;
-    return (
+    const block = (
       <MessageBlock
         command={maskedCommand}
         spans={step.spans}
         flags={step.flags}
         capped={!many}
       />
+    );
+    if (!step.only) return block;
+    return (
+      <div className="flex flex-col gap-2">
+        <FilesBlock
+          target={step.only}
+          preview={preview?.[step.start] ?? null}
+          flags={[]}
+          only
+          capped={!many}
+        />
+        {block}
+      </div>
     );
   };
   const out = items.map((item, at): ReactNode => {

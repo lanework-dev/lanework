@@ -57,6 +57,7 @@ import { SavedWorkRow } from "#/components/features/orchestration/saved-work";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { type Fact, Facts } from "#/components/shared/agents/facts";
 import { FileBadge } from "#/components/shared/common/markdown-body";
+import { GROUP_DIVIDER } from "#/components/shared/common/split-button";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
 import {
   FloatingFoot,
@@ -1600,7 +1601,12 @@ export function RunPanel({
               aria-hidden="true"
               className="order-2 h-0 basis-full @[560px]:hidden"
             />
-            <ButtonGroup className="order-4 ml-auto shrink-0 @[560px]:ml-0">
+            <ButtonGroup
+              className={cn(
+                "order-4 ml-auto shrink-0 @[560px]:ml-0",
+                GROUP_DIVIDER,
+              )}
+            >
               {total && (
                 <ButtonGroupText
                   aria-hidden="true"

@@ -46,13 +46,28 @@ export type SpanKind =
 
 /**
  * `input.slice(start, end)`; a step's spans are in order and contiguous, but
- * for the leading tabs a `<<-` drops. Joined, they are the message.
+ * for the leading tabs a `<<-` drops and for what stands between two `-m`.
+ * Joined by {@link messageText}, they are the message.
  */
 export interface MessageSpan {
   start: number;
   end: number;
   kind: SpanKind;
+  /** The first of a later `-m`: git puts an empty line before it. */
+  paragraph?: true;
 }
+
+/** What git puts between the messages of two `-m`. */
+export const PARAGRAPH = "\n\n";
+
+/** The commit message `spans` make of `input`. */
+export const messageText = (input: string, spans: MessageSpan[]): string =>
+  spans
+    .map(
+      (span) =>
+        (span.paragraph ? PARAGRAPH : "") + input.slice(span.start, span.end),
+    )
+    .join("");
 
 /**
  * What a `git add` step stages, read from its words (FE-235). `paths` are
@@ -105,13 +120,26 @@ export interface CommandStep {
   message?: CommandMessage;
   /**
    * The commit message cut into coloured ranges: the heredoc body when
-   * `message` is set, else what the step's single `-m` holds: the inside of
-   * its quotes, or the body of its `"$(cat <<'EOF' … )"`. Absent for anything
-   * odder (`$'…'`, a variable, several `-m`): plain text.
+   * `message` is set, else what each of the step's `-m` holds: the inside of
+   * its quotes, or the body of its `"$(cat <<'EOF' … )"`. Absent when one is
+   * anything odder (`$'…'`, a variable): plain text.
    */
   spans?: MessageSpan[];
+  /**
+   * The paths a `git commit` names, when each is read with confidence and
+   * `flags` is set: git then commits those alone, as they are on disk, whatever
+   * is staged. Relative as {@link CommandStep.add}'s are. A commit whose paths
+   * are not read so has them in `flags`.
+   */
+  only?: AddTarget;
   /** Set for a `git` step: its subcommand and first positional argument. */
   git?: { sub: string; arg?: string };
+  /**
+   * The branch a plain `git switch -c` or `git checkout -b` makes. `plain`:
+   * its name is all the step says, so a card that names it may leave the line
+   * out; a start point or `--track` is not.
+   */
+  branch?: { name: string; plain: boolean };
   /**
    * Set for a plain `git add` read with confidence. Its paths are relative to
    * {@link CommandDisplay.folder}, or with none to where the command starts;
@@ -490,6 +518,11 @@ const takesMessage = (v: string) =>
   v === "--message" || (/^-[A-Za-z]*m$/.test(v) && !v.startsWith("--"));
 const takesFile = (v: string) =>
   v === "--file" || (/^-[A-Za-z]*F$/.test(v) && !v.startsWith("--"));
+/**
+ * A short flag of `git commit` with its value attached (`-mfix`, `-S<key>`):
+ * its letters are not flags, and the next word is not its message.
+ */
+const holdsValue = (v: string) => /^-(?!-)[^-]*?[mFSCctu]./.test(v);
 
 function gitLabels(args: Word[]): {
   risk: string[];
@@ -554,6 +587,7 @@ function gitLabels(args: Word[]): {
   else if (sub === "commit") {
     for (let j = 0; j < values.length; j++) {
       const v = values[j];
+      if (v === "--") break;
       if (takesMessage(v) || takesFile(v)) j++;
       else if (v === "--amend") {
         risk.push("rewrites history");
@@ -577,6 +611,7 @@ function messageOf(
   let stdin = false;
   for (let j = 0; j < rest.length; j++) {
     const v = rest[j].value;
+    if (v === "--") break;
     if (takesFile(v)) {
       if (rest[j + 1]?.value === "-") stdin = true;
       j++;
@@ -603,12 +638,14 @@ const INLINE = /`[^`\n]+`|\*\*[^*\n]+\*\*/g;
  * characters here).
  *
  * @param strip Leaves out each line's leading tabs, as `<<-` does.
+ * @param later A message of a later `-m`: it holds no subject.
  */
 export function messageSpans(
   t: string,
   from: number,
   to: number,
   strip = false,
+  later = false,
 ): MessageSpan[] {
   const out: MessageSpan[] = [];
   const push = (start: number, end: number, kind: SpanKind) => {
@@ -634,7 +671,7 @@ export function messageSpans(
     push(start + at, end, "text");
   };
   let ls = from;
-  let first = true;
+  let first = !later;
   while (ls < to) {
     while (strip && ls < to && t[ls] === "\t") ls++;
     const nl = t.indexOf("\n", ls);
@@ -700,23 +737,32 @@ function catMessage(t: string, word: Word): Region | undefined {
 }
 
 /**
- * What a step's one `-m` holds, as offsets: the inside of its quotes, or the
- * body of {@link catMessage}. Undefined for several `-m`, an unquoted or mixed
- * word, `$'…'`, or a double quoted text that expands something else (`$VAR`,
- * `$( )`, backticks).
+ * What each of a step's `-m` holds, in order; undefined when there is none or
+ * one of them cannot be read: the card would show a part as the whole.
  */
-function inlineMessage(t: string, rest: Word[]): Region | undefined {
-  let found: Word | undefined;
+function inlineMessages(t: string, rest: Word[]): Region[] | undefined {
+  const found: Region[] = [];
   for (let j = 0; j < rest.length; j++) {
     const v = rest[j].value;
+    if (v === "--") break;
     if (takesFile(v)) j++;
-    else if (takesMessage(v)) {
-      if (found || !rest[j + 1]) return undefined;
-      found = rest[j + 1];
+    else if (takesMessage(v) && !holdsValue(v)) {
+      const region = rest[j + 1] && quotedMessage(t, rest[j + 1]);
+      if (!region) return undefined;
+      found.push(region);
       j++;
-    } else if (v.startsWith("--message=")) return undefined;
+    } else if (v.startsWith("--message=") || holdsValue(v)) return undefined;
   }
-  if (!found) return undefined;
+  return found.length ? found : undefined;
+}
+
+/**
+ * What one message word holds, as offsets: the inside of its quotes, or the
+ * body of {@link catMessage}. Undefined for an unquoted or mixed word, `$'…'`,
+ * or a double quoted text that expands something else (`$VAR`, `$( )`,
+ * backticks).
+ */
+function quotedMessage(t: string, found: Word): Region | undefined {
   const q = t[found.start];
   try {
     if (q === "'") {
@@ -746,10 +792,16 @@ const ADD_QUIET = new Set([
   "--no-all",
 ]);
 
+/** Whether a word holds a `{` or `}` the shell reads: `{a,b}` is two paths. */
+const holdsBrace = (t: string, { start, end }: Word): boolean =>
+  /[{}]/.test(
+    t.slice(start, end).replace(/\\[\s\S]|'[^']*'|"(\\[\s\S]|[^"\\])*"/g, ""),
+  );
+
 /**
  * What a `git add` step stages; null for anything odd (`-p`, `-C dir`,
- * `FOO=1 git add`, a `$VAR`, `~` or `:(magic)` path, an unknown flag, no
- * path at all). `all`: `.`, or `-A`/`-u` with no path. A path with `*`, `?`
+ * `FOO=1 git add`, a `$VAR`, `{a,b}`, `~` or `:(magic)` path, an unknown flag,
+ * no path at all). `all`: `.`, or `-A`/`-u` with no path. A path with `*`, `?`
  * or `[` is a `glob`, which only git can expand.
  */
 export function addTarget(text: string): AddTarget | null {
@@ -759,17 +811,18 @@ export function addTarget(text: string): AddTarget | null {
   } catch {
     return null;
   }
-  return addTargetOf(all);
+  return addTargetOf(text, all);
 }
 
-function addTargetOf(all: Word[]): AddTarget | null {
+function addTargetOf(t: string, all: Word[]): AddTarget | null {
   if (all[0]?.value !== "git" || all[1]?.value !== "add") return null;
   let everything = false;
   let updating = false;
   let adding = false;
   let dashdash = false;
   const paths: string[] = [];
-  for (const { value: v } of all.slice(2)) {
+  for (const word of all.slice(2)) {
+    const v = word.value;
     if (!dashdash && v === "--") dashdash = true;
     else if (!dashdash && isFlag(v)) {
       if (ADD_ALL.has(v)) {
@@ -781,18 +834,59 @@ function addTargetOf(all: Word[]): AddTarget | null {
     } else {
       if (!v || /[$`]/.test(v) || v.startsWith("~") || v.startsWith(":"))
         return null;
+      if (holdsBrace(t, word)) return null;
       paths.push(v);
     }
   }
   // `-u` stages changes to tracked files only: untracked files are never
   // added. With `-A` beside it, the add-everything flag decides.
   const update = updating && !adding;
+  if (!paths.length)
+    return everything ? { kind: "all", ...(update ? { update } : {}) } : null;
+  return targetOf(paths, update);
+}
+
+/** What literal paths name, a `.` being everything in the folder. */
+function targetOf(paths: string[], update: boolean): AddTarget {
   const mark = update ? { update: true as const } : {};
-  if (!paths.length) return everything ? { kind: "all", ...mark } : null;
   if (paths.some((x) => x === "." || x === "./"))
     return { kind: "all", ...mark };
   if (paths.some((x) => /[*?[]/.test(x))) return { kind: "glob", paths };
   return { kind: "paths", paths, ...mark };
+}
+
+/**
+ * What the paths of a `git commit` name; null with none, or when one word is
+ * not read for sure. Every flag must be known to take no value, or a value
+ * (`--author "A B"`) would pass for a path; `-a`, `-i` and the like change what
+ * the paths mean.
+ */
+function commitOnly(t: string, rest: Word[]): AddTarget | null {
+  const paths: string[] = [];
+  let dashdash = false;
+  for (let j = 0; j < rest.length; j++) {
+    const { value: v } = rest[j];
+    if (dashdash || !isFlag(v)) {
+      if (!v || v === "-" || /[$`]/.test(v) || /^[~:]/.test(v)) return null;
+      if (holdsBrace(t, rest[j])) return null;
+      paths.push(v);
+    } else if (v === "--") dashdash = true;
+    else if (v === "--message" || /^-[qnsS]*m$/.test(v)) {
+      if (holdsValue(v)) return null;
+      j++;
+    } else if (v === "-F" || v === "--file") {
+      if (rest[++j]?.value !== "-") return null;
+    } else if (
+      v !== "-F-" &&
+      v !== "--file=-" &&
+      v !== "--quiet" &&
+      (v === "--all" || !(v in COMMIT_LONG)) &&
+      !/^-[qns]*S?$/.test(v)
+    )
+      return null;
+  }
+  // What it commits is in the index or in HEAD: never an untracked file.
+  return paths.length ? targetOf(paths, true) : null;
 }
 
 const ADD_LABEL: Record<string, string> = {
@@ -842,10 +936,12 @@ const COMMIT_LONG: Record<string, string> = {
  * - Labels are in the order met, each once. A short cluster (`-am`, `-fv`)
  *   gives one per letter.
  *
+ * @param listed The commit's paths are shown beside it ({@link
+ *   CommandStep.only}): left out here.
  * @returns null when the step is not `git add` or `git commit` written
  *   plainly, with no global option or variable before `git`.
  */
-export function extraFlags(text: string): string[] | null {
+export function extraFlags(text: string, listed = false): string[] | null {
   let all: Word[];
   try {
     all = words(text, 0, text.length);
@@ -877,7 +973,7 @@ export function extraFlags(text: string): string[] | null {
       continue;
     }
     if (!flag) {
-      put(v); // a path after `commit` commits only that
+      if (!listed) put(v); // a path after `commit` commits only that
       continue;
     }
     if (v === "-q" || v === "--quiet" || v === "--file=-" || v === "-F-")
@@ -1621,13 +1717,60 @@ function fileChange(t: string, c: Cut): FileChange | null | undefined {
 
 type Described = Pick<
   CommandStep,
-  "risk" | "message" | "spans" | "git" | "add" | "flags" | "readOnly" | "mixed"
+  | "risk"
+  | "message"
+  | "spans"
+  | "git"
+  | "branch"
+  | "add"
+  | "flags"
+  | "readOnly"
+  | "mixed"
 > & {
+  /** A commit's paths, and its flags without them. */
+  only?: { target: AddTarget; flags: string[] };
   /** The path of a plain `cd`. */
   cd?: string;
   /** A `set` that only makes the command stop on a failure. */
   strict?: true;
 };
+
+/**
+ * The branch a step makes and moves to, when it says nothing else that is not
+ * read here: `-C` and `-B`, which may move one that exists, are not read.
+ */
+function newBranch(all: Word[], bare: boolean): CommandStep["branch"] {
+  const verb = all[1]?.value;
+  if (!bare || all[0]?.value !== "git") return undefined;
+  if (verb !== "switch" && verb !== "checkout") return undefined;
+  const makes = verb === "switch" ? /^(-q?c|--create)$/ : /^-q?b$/;
+  let name: string | undefined;
+  let plain = true;
+  let start = false;
+  for (let j = 2; j < all.length; j++) {
+    const v = all[j].value;
+    if (makes.test(v)) {
+      if (name !== undefined) return undefined;
+      name = all[++j]?.value;
+      if (name === undefined) return undefined;
+    } else if (v === "-q" || v === "--quiet") continue;
+    else if (/^(-t|--track|--no-track)$/.test(v)) plain = false;
+    else if (isFlag(v) || start) return undefined;
+    else {
+      start = true;
+      plain = false;
+    }
+  }
+  // Whole in a title, and a name git takes: a `$VAR` is neither.
+  if (
+    name === undefined ||
+    name.length > 80 ||
+    /^-|[\s$`~^:?*[\]{}\\<>()!"']/.test(name) ||
+    !nameable(name)
+  )
+    return undefined;
+  return { name, plain };
+}
 
 function describe(t: string, c: Cut): Described {
   const all = words(t, c.start, c.end);
@@ -1654,44 +1797,67 @@ function describe(t: string, c: Cut): Described {
     };
     if (isPlainRead(all, bare)) return { ...base, readOnly: true };
     if (sub === "add") {
-      const add = addTargetOf(all);
+      const add = addTargetOf(t, all);
       const flags = bare && add ? extraFlags(text) : null;
       return flags && add
         ? { ...base, add, flags }
         : { ...base, ...(add && bare ? { add } : {}) };
     }
+    if (sub === "switch" || sub === "checkout") {
+      const branch = newBranch(all, bare);
+      return branch ? { ...base, branch } : base;
+    }
     if (sub !== "commit") return base;
     const message = messageOf(t, rest, c.heredocs);
     const [heredoc] = c.heredocs;
-    const region: Region | undefined = message
+    const regions: Region[] = message
       ? literalBody(t, heredoc)
-        ? { start: message.start, end: message.end, strip: heredoc.strip }
-        : undefined
+        ? [{ start: message.start, end: message.end, strip: heredoc.strip }]
+        : []
       : heredoc
-        ? undefined
-        : inlineMessage(t, rest);
-    const spans = region
-      ? messageSpans(t, region.start, region.end, region.strip)
-      : undefined;
+        ? []
+        : (inlineMessages(t, rest) ?? []);
+    const spans: MessageSpan[] = [];
+    for (const { start, end, strip } of regions) {
+      const [first, ...more] = messageSpans(
+        t,
+        start,
+        end,
+        strip,
+        spans.length > 0,
+      );
+      if (first)
+        spans.push(
+          spans.length ? { ...first, paragraph: true } : first,
+          ...more,
+        );
+    }
     // Only the commit's own words, its opener and its end marker may sit
     // around the message: nothing else is replaced by the block.
     let whole = false;
-    if (region && message) {
+    if (regions.length && message) {
       const opener = t.slice(last.end, message.start);
       whole =
         /^\s*<<-?\s*(['"]?)[^\s'"]+\1[ \t]*\n$/.test(opener) &&
         t.slice(message.end, c.end).replace(/^\t+/, "") === heredoc.marker;
-    } else if (region) whole = bare;
+    } else if (regions.length) whole = bare;
     const flags = whole ? extraFlags(text) : null;
+    const target = flags && commitOnly(t, rest);
+    const listed = target && extraFlags(text, true);
     // The message is text, whatever it holds: only what is around it runs.
-    const around = region
-      ? `${t.slice(c.start, region.start)}${t.slice(region.end, c.end)}`
-      : text;
+    let around = "";
+    let from = c.start;
+    for (const { start, end } of regions) {
+      around += t.slice(from, start);
+      from = end;
+    }
+    around += t.slice(from, c.end);
     return {
       risk,
       git,
       message,
-      spans,
+      ...(spans.length ? { spans } : {}),
+      ...(target && listed ? { only: { target, flags: listed } } : {}),
       ...(flags ? { flags } : isMixed(around) ? { mixed: true } : {}),
     };
   }
@@ -1745,10 +1911,8 @@ export function displayCommand(text: string): CommandDisplay {
     // One `$'…'` may have cut the text in the wrong places.
     const readable = !cuts.some((c) => holdsAnsiQuote(text, c));
     const steps: CommandStep[] = cuts.map((c) => {
-      const { cd, strict, spans, add, flags, message, ...rest } = describe(
-        text,
-        c,
-      );
+      const { cd, strict, spans, add, only, flags, message, ...rest } =
+        describe(text, c);
       const own = text.slice(c.start, c.end);
       const lead =
         leading &&
@@ -1766,9 +1930,13 @@ export function displayCommand(text: string): CommandDisplay {
           (x, i) =>
             x.end > x.start &&
             x.end <= text.length &&
-            (i === 0 || /^\t*$/.test(text.slice(spans[i - 1].end, x.start))),
+            (i === 0 ||
+              x.paragraph ||
+              /^\t*$/.test(text.slice(spans[i - 1].end, x.start))),
         ) &&
         (!message || spans[spans.length - 1].end === message.end);
+      // After a `cd` the paths are another folder's: they stay in the flags.
+      const listed = ok && here ? only : undefined;
       return {
         start: c.start,
         end: c.end,
@@ -1780,7 +1948,11 @@ export function displayCommand(text: string): CommandDisplay {
         ...(add && here ? { add } : {}),
         // Set only with the thing a block replaces the step by: the paths
         // of an add, the message of a commit.
-        ...(flags && ((add && here) || ok) ? { flags } : {}),
+        ...(listed
+          ? { only: listed.target, flags: listed.flags }
+          : flags && ((add && here) || ok)
+            ? { flags }
+            : {}),
         ...(lead ? { lead: true } : {}),
         ...(files !== undefined ? { files } : {}),
       };
@@ -1827,6 +1999,10 @@ export function displayCommand(text: string): CommandDisplay {
 //   deduplicated and joined, first one capitalised: "Commit and push". An add
 //   is left out when a commit follows it. A subcommand with no verb of its own
 //   is its name.
+// - A step that makes a branch ({@link CommandStep.branch}) names it: "Commit to
+//   new branch x" when every commit is sure to land there ({@link
+//   commitBranch}). Otherwise "create branch x" with no commit in the command,
+//   and "create a branch" beside one: its line says which (FE-311).
 // - What matters comes first, in command order: a commit and every risky verb.
 //   A push says "push", a force push (`-f`,
 //   `--force-with-lease`, `+ref`) "force push", `reset --hard` "hard reset",
@@ -1934,6 +2110,8 @@ function gitVerbs(step: CommandStep, sub: string, arg?: string): Verb[] | null {
     return [{ text: "amend", risky: true }];
   if (sub === "branch" && has("branch delete"))
     return [{ text: "delete branch", risky: true }];
+  if (step.branch)
+    return [{ text: `create branch ${quote(step.branch.name)}`, risky: false }];
   const text = (VERBS[sub] ?? sub).toLowerCase();
   const risky =
     sub === "tag" ||
@@ -2008,6 +2186,83 @@ const claimOf = (
 ): FileChange | undefined =>
   runsOnFailure(steps, index) ? undefined : (steps[index].files ?? undefined);
 
+/** Commands that only print: they change no branch, folder or variable. */
+const ONLY_PRINTS = /^(:|cat|date|echo|head|ls|pwd|sleep|tail|test|true|wc)$/;
+
+/**
+ * Git steps that leave the shell as it is, which is all that a branch made
+ * after them depends on: `git config` may point git at another repository.
+ */
+const OWN_PROCESS =
+  /^(checkout|fetch|merge|pull|rebase|reset|restore|stash|switch)$/;
+
+/**
+ * The words of a step when they are all that runs in it: no `$( )`, backtick,
+ * `( )`, `&` or file written, and nothing piped but to a shortening of its
+ * output. A commit's `"$(cat <<'EOF' … )"` is text, and stands as one word.
+ */
+function plainArgs(text: string): string[] | null {
+  try {
+    let t = text;
+    for (const word of words(text, 0, text.length).reverse())
+      if (catMessage(text, word))
+        t = `${t.slice(0, word.start)}m${t.slice(word.end)}`;
+    const [only, ...more] = cut(t);
+    if (!only || more.length || holdsAnsiQuote(t, only)) return null;
+    const parts = pipeline(t, only);
+    if (!parts || parts.some((part) => part.writes.length)) return null;
+    const [own, ...after] = parts;
+    if (
+      !after.every(({ args: [to] }) => /^(cat|head|tail|wc)$/.test(to?.value))
+    )
+      return null;
+    return own.args.map(({ value }) => value);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a step surely leaves git on its branch, in its repository. */
+function keepsBranch({ text }: CommandStep): boolean {
+  const args = plainArgs(text);
+  if (!args) return false;
+  if (args[0] !== "git") return ONLY_PRINTS.test(args[0] ?? "");
+  // `git -C other commit` is another repository's.
+  if (args[1] === "commit") return true;
+  if (args[1] === "add") return addTarget(text) !== null;
+  return isPlainRead(words(text, 0, text.length), true);
+}
+
+/** Whether a step surely leaves the shell where, and as, it was. */
+const keepsShell = (step: CommandStep): boolean => {
+  if (step.lead || keepsBranch(step)) return true;
+  const args = plainArgs(step.text);
+  return args?.[0] === "git" && OWN_PROCESS.test(args[1] ?? "");
+};
+
+/**
+ * The step that makes the branch every commit of the command goes to, or -1.
+ *
+ * NOTE: An allow list, on both sides of that step: a program, a script or a
+ * `$( )` between it and the commit may check out another branch, and an
+ * `export GIT_DIR=…` before it may name another repository.
+ *
+ * NOTE: Only through `&&`: after a `;` or a new line the commit runs all the
+ * same when the branch could not be made (it exists already), and lands on the
+ * one checked out now. The title then says the two apart.
+ */
+function commitBranch(steps: CommandStep[]): number {
+  const made = steps.findIndex((s) => s.branch);
+  const commits = steps.flatMap((s, i) => (s.git?.sub === "commit" ? [i] : []));
+  const last = commits.at(-1);
+  if (made < 0 || last === undefined || commits[0] < made) return -1;
+  if (runsOnFailure(steps, made)) return -1;
+  if (!steps.slice(0, made).every(keepsShell)) return -1;
+  for (let i = made + 1; i <= last; i++)
+    if (steps[i - 1].sep.trim() !== "&&" || !keepsBranch(steps[i])) return -1;
+  return made;
+}
+
 export interface CommandTitle {
   text: string;
   /** What it is mostly about: git, a deletion or another change of files. */
@@ -2039,6 +2294,8 @@ export function commandTitle(steps: CommandStep[]): CommandTitle | null {
   if (gitSteps.some((s) => s.mixed && !(changes.length && reads(s))))
     return null;
   const lastCommit = steps.map((s) => s.git?.sub).lastIndexOf("commit");
+  /** Said with the commit, not on its own. */
+  const into = commitBranch(steps);
   const verbs: Verb[] = [];
   let others = 0;
   let readsSeen = 0;
@@ -2082,7 +2339,12 @@ export function commandTitle(steps: CommandStep[]): CommandTitle | null {
       continue;
     }
     if (step.git.sub === "add" && index < lastCommit) continue;
-    const own = gitVerbs(step, step.git.sub, step.git.arg);
+    if (index === into) continue;
+    // Named beside a commit, it would read as where that goes.
+    const own =
+      step.branch && lastCommit >= 0
+        ? [{ text: "create a branch", risky: false }]
+        : gitVerbs(step, step.git.sub, step.git.arg);
     // A read that also writes, where the title cannot say so (`> "$F"`).
     if (own === null && !change) {
       if (step.files !== undefined) others++;
@@ -2093,11 +2355,15 @@ export function commandTitle(steps: CommandStep[]): CommandTitle | null {
       add(v);
     }
   }
-  const matters = (v: Verb) => v.risky || v.text === "commit";
+  const commit = verbs.find((v) => v.text === "commit");
+  const matters = (v: Verb) => v.risky || v === commit;
   const rank = (v: Verb) => (matters(v) ? 0 : v.files ? 1 : 2);
   verbs.sort((a, b) => rank(a) - rank(b));
-  const commit = verbs.find((v) => v.text === "commit");
   if (commit && commits > 1) commit.text = `${commits} commits`;
+  const lands = commit ?? verbs.find((v) => v.text === "amend");
+  const branch = steps[into]?.branch;
+  if (lands && branch)
+    lands.text += ` ${commit ? "to" : "on"} new branch ${quote(branch.name)}`;
   if (!verbs.length) {
     if (others) return null;
     const text =
@@ -2156,6 +2422,15 @@ export function shownFolder(
 }
 
 /**
+ * Whether the files a commit's {@link CommandStep.only} names can be counted
+ * against HEAD as they are now: nothing before it adds, changes or moves any.
+ */
+export const countsNow = (steps: CommandStep[], index: number): boolean =>
+  steps
+    .slice(0, index)
+    .every((s) => s.lead || s.readOnly || s.branch?.plain === true);
+
+/**
  * One piece of a card's body, by step index (FE-235, FE-298).
  *
  * - `lines`: steps shown as their own text, with their labels. `place` says
@@ -2180,7 +2455,8 @@ export const runsOnFailure = (steps: CommandStep[], index: number): boolean =>
  * How a card lays its steps out, in command order. Pure.
  *
  * - With `titled`, the {@link CommandStep.lead} steps are left out: the card
- *   names the folder itself.
+ *   names the folder itself. So is a step that only makes the branch the title
+ *   says the commits go to, once each commit is a block.
  * - Read-only steps ({@link CommandStep.readOnly}) are left out when any
  *   other step is shown and no `||` stands beside them; a chain of only reads
  *   keeps them all, so the body is never empty. With no title, or one that
@@ -2205,13 +2481,18 @@ export function layoutSteps(
     !steps.some((_, i) => claimOf(steps, i));
   const plain = (i: number) =>
     isPlainSep(steps[i].sep) && !runsOnFailure(steps, i);
+  const addable = (i: number) => !!(steps[i].add && steps[i].flags);
+  const commitable = (i: number) => !!(steps[i].spans && steps[i].flags);
+  const into = titled ? commitBranch(steps) : -1;
+  const told =
+    !!steps[into]?.branch?.plain &&
+    steps.every((s, i) => s.git?.sub !== "commit" || commitable(i));
   const shown: number[] = [];
   steps.forEach((s, i) => {
     if (s.lead && titled) return;
+    if (told && i === into) return;
     if (!(hide && s.readOnly && plain(i))) shown.push(i);
   });
-  const addable = (i: number) => !!(steps[i].add && steps[i].flags);
-  const commitable = (i: number) => !!(steps[i].spans && steps[i].flags);
 
   const items: LayoutItem[] = [];
   let pending: number[] = [];

@@ -8,10 +8,12 @@ import {
   addTarget,
   COMMAND_DISPLAY_MAX,
   commandTitle,
+  countsNow,
   displayCommand,
   extraFlags,
   layoutSteps,
   type MessageSpan,
+  messageText,
   runsOnFailure,
   shownFolder,
 } from "./command-display";
@@ -309,7 +311,10 @@ test("odd quoting gets no ranges", () => {
     'git commit -m "$MSG"',
     'git commit -m "fix: $(date)"',
     'git commit -m "fix: `x`"',
-    'git commit -m "a" -m "b"',
+    // One message that cannot be read: the others are not shown as the whole.
+    'git commit -m "a" -m "$MSG"',
+    'git commit -m "a" -m b',
+    'git commit -m "a" -mfix README.md',
     'git commit -m "a"b',
     "git commit --amend --no-edit",
     "git status",
@@ -324,7 +329,7 @@ const title = (input: string) =>
 test("git title: one writing step", () => {
   assert.equal(title('git commit -m "fix: x"'), "Commit");
   assert.equal(title("git pull --rebase"), "Pull");
-  assert.equal(title("git checkout -b x"), "Checkout");
+  assert.equal(title("git checkout x"), "Checkout");
   assert.equal(title("git stash"), "Stash");
 });
 
@@ -782,7 +787,7 @@ test("flags on a step only when its whole text is accounted for", () => {
     'git commit -m "x: y" 2>&1',
     'git -c core.x=1 commit -m "x: y"',
     'FOO=1 git commit -m "x: y"',
-    'git commit -m "a" -m "b"',
+    'git commit -m "a" -m "$B"',
     "git add a && cd x && git add b",
   ]) {
     const out = read(input);
@@ -960,6 +965,310 @@ const messageIn = (input: string) => {
     ? step.spans.map((x) => input.slice(x.start, x.end)).join("")
     : undefined;
 };
+
+// FE-311: several -m, paths after the commit, and the branch it goes to.
+const ASKED =
+  'git switch -c docs/update-readme && git commit -m "docs: update readme" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- README.md';
+/** The commit step as a card tells it: its message, files and labels. */
+const commitOf = (input: string) => {
+  const step = read(input).steps.find((s) => s.git?.sub === "commit");
+  return {
+    message: step?.flags && step.spans && messageText(input, step.spans),
+    only: step?.only,
+    flags: step?.flags,
+  };
+};
+
+test("FE-311: a commit to a new branch says its message, files and branch", () => {
+  const message =
+    "docs: update readme\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
+  for (const input of [ASKED, ASKED.replace("switch -c", "checkout -b")]) {
+    assert.equal(title(input), "Commit to new branch docs/update-readme");
+    assert.deepEqual(layout(input), ["section 1/1 adds: commit:1"]);
+    assert.deepEqual(commitOf(input), {
+      message,
+      only: { kind: "paths", paths: ["README.md"], update: true },
+      flags: [],
+    });
+    // A card that cannot name the branch keeps the line that makes it.
+    assert.deepEqual(layout(input, false)[0], "first 0");
+  }
+  const spans = read(ASKED).steps[1].spans ?? [];
+  assert.deepEqual(
+    spans.map((x) => [x.kind, !!x.paragraph]),
+    [
+      ["type", false],
+      ["text", false],
+      ["key", true],
+      ["value", false],
+    ],
+  );
+});
+
+test("FE-311: every -m is in the message, in order", () => {
+  assert.equal(
+    commitOf('git commit -m "a" -m \'b\' -m "c"').message,
+    "a\n\nb\n\nc",
+  );
+  assert.equal(commitOf('git commit -m "" -m "b"').message, "b");
+  assert.equal(
+    commitOf('git commit -m "a" -m "$(cat <<\'EOF\'\nb\n\nc\nEOF\n)"').message,
+    "a\n\nb\n\nc",
+  );
+  // The second one is no subject, so no type.
+  const input = 'git commit -m "x" -m "fix: y"';
+  assert.ok(!read(input).steps[0].spans?.some((x) => x.kind === "type"));
+  assert.equal(title('git commit -m "a | b" -m "c & d"'), "Commit");
+  assert.equal(title('git commit -m "a" -m "$(rm x)"'), null);
+});
+
+test("FE-311: a commit's paths are its files, its flags stay labels", () => {
+  const only = (rest: string) => {
+    const { only, flags } = commitOf(`git commit ${rest}`);
+    return [only && ("paths" in only ? only.paths : only.kind), flags];
+  };
+  assert.deepEqual(only('-m "x" a.ts "b c.ts"'), [["a.ts", "b c.ts"], []]);
+  assert.deepEqual(only('a.ts -m "x"'), [["a.ts"], []]);
+  assert.deepEqual(only('-m "x" -- .'), ["all", []]);
+  assert.deepEqual(only('-m "x" -- "*.ts"'), [["*.ts"], []]);
+  assert.deepEqual(only('--amend --no-verify -m "x" -- a.ts'), [
+    ["a.ts"],
+    ["amend", "no-verify"],
+  ]);
+  assert.deepEqual(only('-qsnm "x" -- a.ts'), [
+    ["a.ts"],
+    ["signoff", "no-verify"],
+  ]);
+  // A path called as a label is hides no label.
+  assert.deepEqual(only('--amend -m "x" -- amend'), [["amend"], ["amend"]]);
+  assert.deepEqual(only('-m "x" -- -m --amend'), [["-m", "--amend"], []]);
+  assert.equal(title('git commit -m "x" -- --amend'), "Commit");
+  assert.deepEqual(only("-F - -- a.ts <<'EOF'\nx\nEOF"), [["a.ts"], []]);
+  // Not read for sure, or paths that mean something else: labels, as text.
+  for (const [rest, flags] of [
+    ['--author "A B" -m "x" a.ts', ["--author", "A B", "a.ts"]],
+    ['-i -m "x" a.ts', ["-i", "a.ts"]],
+    ['-a -m "x" a.ts', ["all (-a)", "a.ts"]],
+    ['-m "x" -- $FILES', ["$FILES"]],
+    ['-m "x" -- ~/a.ts', ["~/a.ts"]],
+    ['-m "x" -- ":!a.ts"', [":!a.ts"]],
+    ['--pathspec-from-file=f -m "x"', ["--pathspec-from-file=f"]],
+  ] as const)
+    assert.deepEqual(only(rest), [undefined, flags], rest);
+  // Raw text: a value written into its flag.
+  for (const rest of ['-Sm "x" a.ts', '-uno -m "x" a.ts'])
+    assert.deepEqual(only(rest), [undefined, undefined], rest);
+  // Another folder's paths.
+  assert.deepEqual(commitOf('true && cd x && git commit -m "x" -- a').flags, [
+    "a",
+  ]);
+});
+
+test("FE-311: the title names a new branch only when the commit is sure to go there", () => {
+  for (const [input, want] of [
+    [
+      'git checkout -b x && git add a && git commit -m "y" && git push -u origin x',
+      "Commit to new branch x and push",
+    ],
+    [
+      "git switch -c x && git commit --amend --no-edit",
+      "Amend on new branch x",
+    ],
+    [
+      'git switch -c x && git commit -m "a" && git commit -m "b"',
+      "2 commits to new branch x",
+    ],
+    [
+      'cd /a && git switch -qc x && git commit -m "y"',
+      "Commit to new branch x",
+    ],
+    // The commit runs also when the branch could not be made.
+    ['git switch -c x; git commit -m "y"', "Commit and create a branch"],
+    ['git switch -c x\ngit commit -m "y"', "Commit and create a branch"],
+    ['git switch -c x || git commit -m "y"', "Commit and create a branch"],
+    [
+      'git switch -c x && git add a; git commit -m "y"',
+      "Commit and create a branch",
+    ],
+    // Before the branch, in another repository, or after one more move.
+    ['git commit -m "y" && git switch -c x', "Commit and create a branch"],
+    [
+      'git switch -c x && cd ../b && git commit -m "y"',
+      "Commit and create a branch, plus 1 other step",
+    ],
+    [
+      'git switch -c x && git -C ../b commit -m "y"',
+      "Commit and create a branch",
+    ],
+    [
+      'git switch -c x && git switch main && git commit -m "y"',
+      "Commit, create a branch and switch",
+    ],
+    ["git checkout -b x", "Create branch x"],
+    // One that may exist, a name only the shell knows, more than a name.
+    ['git switch -C x && git commit -m "y"', "Commit and switch"],
+    ['git checkout -B x && git commit -m "y"', "Commit and checkout"],
+    ['git switch -c "$B" && git commit -m "y"', "Commit and switch"],
+    ['git switch -c x --orphan y && git commit -m "y"', "Commit and switch"],
+    ['git checkout -b x -- a && git commit -m "y"', "Commit and checkout"],
+  ] as const) {
+    assert.equal(title(input), want, input);
+    // A line for whatever the title does not say in full.
+    if (!/new branch/.test(want))
+      assert.ok(
+        layoutSteps(read(input).steps, true).some(
+          (item) =>
+            item.kind === "lines" &&
+            item.steps.some((i) =>
+              /switch|checkout/.test(read(input).steps[i].text),
+            ),
+        ),
+        input,
+      );
+  }
+  // Where it starts is not in the title; a raw commit keeps the line beside it.
+  for (const input of [
+    'git switch -c x origin/main && git commit -m "y"',
+    'git checkout -b x --track origin/x && git commit -m "y"',
+    "git switch -c x && git commit -F message.txt",
+  ]) {
+    assert.equal(title(input), "Commit to new branch x", input);
+    assert.match(layout(input)[0], /^(first|only) 0/, input);
+  }
+});
+
+test("FE-311: any step that may move the branch or the repository drops the new branch's name", () => {
+  const COMMIT = 'git commit -m "m"';
+  const toNew = "Commit to new branch x";
+  /** Titled as the branch's, its line folded away with the title. */
+  const claims = (input: string) => title(input)?.startsWith(toNew) ?? false;
+  const switchShown = (input: string) => {
+    const { steps } = read(input);
+    return layoutSteps(steps, true).some(
+      (item) =>
+        item.kind === "lines" &&
+        item.steps.some((i) => /^git (switch|checkout)/.test(steps[i].text)),
+    );
+  };
+  // Between the switch and the commit.
+  for (const step of [
+    "gh pr checkout 5",
+    'bash -c "git checkout main"',
+    "(git checkout main)",
+    "echo $(git switch main)",
+    "echo `git switch main`",
+    'echo "$(git switch main)"',
+    "cat <(git switch main)",
+    "./reset.sh",
+    "export GIT_DIR=/o/.git",
+    "GIT_DIR=/o/.git git add a",
+    "git add $(git switch main)",
+    "git status $(git switch main)",
+    "echo a & git switch main",
+    "echo a | sh",
+    "echo a > .git/HEAD",
+    "git log | xargs git checkout",
+    "source env.sh",
+    'eval "git switch main"',
+    "git config core.worktree /o",
+    "git co main",
+    "git -C /o status",
+    "bun run fix",
+  ]) {
+    const input = `git switch -c x && ${step} && ${COMMIT}`;
+    assert.ok(!claims(input), `${input}: ${title(input)}`);
+    assert.doesNotMatch(title(input) ?? "", /branch x/, input);
+    assert.ok(switchShown(input), input);
+  }
+  // Before it, where the rest of the command is run.
+  for (const step of [
+    "export GIT_DIR=/o/.git",
+    "export GIT_WORK_TREE=/o",
+    "GIT_DIR=/o/.git",
+    "git fetch && cd /o",
+    "source env.sh",
+    "git config core.worktree /o",
+    "./setup.sh",
+  ]) {
+    const input = `${step} && git switch -c x && ${COMMIT}`;
+    assert.ok(!claims(input), `${input}: ${title(input)}`);
+    assert.doesNotMatch(title(input) ?? "", /branch x/, input);
+    assert.ok(switchShown(input), input);
+  }
+  // Within the commit itself.
+  const inside = `git switch -c x && ${COMMIT} -- $(git switch main)`;
+  assert.ok(!claims(inside));
+  assert.ok(switchShown(inside));
+  // Adds and reads leave it, and so does git before it.
+  for (const input of [
+    `git switch -c x && git add a b && ${COMMIT}`,
+    `git switch -c x && git add -A && git status --short && ${COMMIT}`,
+    `git switch -c x && git diff --cached | head -20 && ${COMMIT}`,
+    `git switch -c x && echo "now" && ls && ${COMMIT}`,
+    `cd /a && git switch -c x && ${COMMIT}`,
+    `set -e\ncd /a\ngit switch -c x && ${COMMIT}`,
+    `git status && git switch -c x && ${COMMIT}`,
+    "git switch -c x && git commit -m \"$(cat <<'EOF'\nfix: a (b)\n\n$(c)\nEOF\n)\"",
+  ])
+    assert.ok(claims(input), `${input}: ${title(input)}`);
+  assert.equal(
+    title(`git fetch origin && git switch -c x origin/main && ${COMMIT}`),
+    "Commit to new branch x and fetch",
+  );
+});
+
+test("FE-311: a brace the shell reads is no plain path", () => {
+  const flagsOf = (input: string) => {
+    const { only, flags } = commitOf(input);
+    return [only, flags];
+  };
+  assert.deepEqual(flagsOf('git commit -m "a" -- {a,b}'), [
+    undefined,
+    ["{a,b}"],
+  ]);
+  assert.deepEqual(flagsOf('git commit -m "a" -- a{1..3}'), [
+    undefined,
+    ["a{1..3}"],
+  ]);
+  // Its raw text, whole.
+  for (const input of [
+    "git commit -m a -- {a,b}",
+    "git commit -m a -- a{1..3}",
+    "git add {a,b}",
+    "git add src/a{1..3}.ts",
+  ]) {
+    assert.equal(read(input).steps[0].text, input);
+    assert.deepEqual(layout(input), ["only 0"], input);
+  }
+  assert.deepEqual(layout('git add {a,b} && git commit -m "a"')[0], "first 0");
+  // Quoted, it is a letter of the name.
+  assert.deepEqual(commitOf('git commit -m "a" -- "{a,b}"').only, {
+    kind: "paths",
+    paths: ["{a,b}"],
+    update: true,
+  });
+  assert.deepEqual(layout("git add '{a}' && git commit -m \"a\""), [
+    "section 1/1 adds:0 commit:1",
+  ]);
+});
+
+test("FE-311: a commit's files are counted only when nothing before it changes them", () => {
+  const counted = (input: string) => {
+    const { steps } = read(input);
+    return countsNow(
+      steps,
+      steps.findIndex((s) => s.only),
+    );
+  };
+  assert.equal(counted(ASKED), true);
+  assert.equal(counted('git status && git commit -m "x" -- a'), true);
+  assert.equal(counted('git add a && git commit -m "x" -- a'), false);
+  assert.equal(counted('bun run fix && git commit -m "x" -- a'), false);
+  assert.equal(
+    counted('git switch -c x main && git commit -m "x" -- a'),
+    false,
+  );
+});
 
 test("the whole command: title, folder, files, message and the rest", () => {
   for (const input of [byFile, byCat]) {

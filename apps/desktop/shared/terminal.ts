@@ -692,6 +692,8 @@ export interface AgentFileTouch {
 
 /** A conversation's edited files, newest edit first. */
 export interface AgentFiles {
+  /** What the files' paths are from: the repository's top, or the folder. */
+  top: string;
   files: AgentFileTouch[];
   /**
    * A transcript was longer than one scan reads: its newest part was read,

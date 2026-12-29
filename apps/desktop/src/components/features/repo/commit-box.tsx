@@ -1,5 +1,4 @@
 import {
-  ArrowDown01Icon,
   Cancel01Icon,
   CloudDownloadIcon,
   CloudUploadIcon,
@@ -8,6 +7,12 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useState } from "react";
+import {
+  SplitButton,
+  SplitButtonMain,
+  SplitButtonMenu,
+  SplitButtonSide,
+} from "#/components/shared/common/split-button";
 import {
   commitPlan,
   commitScopeLabel,
@@ -24,17 +29,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
-import { Button } from "#/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import { useWorktree } from "#/stores/worktree";
 import type {
   BranchState,
@@ -82,134 +88,140 @@ function SyncButton({
   const canPush = branch.name !== null;
 
   return (
-    <div
-      className="ml-auto flex shrink-0 items-center"
-      title={noRemote ? "This repository has no remote." : undefined}
-    >
-      <Button
-        variant="outline"
-        size="sm"
-        className="rounded-r-none"
-        disabled={disabled}
-        onClick={() => void sync(primary)}
-      >
-        {running ? (
-          <span title={progress?.rate ?? undefined}>
-            {RUNNING[running]}
-            {progress?.percent != null ? (
-              <span className="ml-1 tabular-nums">{progress.percent}%</span>
-            ) : (
-              "…"
-            )}
-          </span>
-        ) : primary === "push" ? (
-          <>
-            <span className="tabular-nums">↑{ahead}</span>
-            Push
-          </>
-        ) : (
-          <>
-            <HugeiconsIcon
-              icon={CloudDownloadIcon}
-              strokeWidth={1.8}
-              data-icon="inline-start"
-              aria-hidden="true"
+    <>
+      <Tooltip disabled={!noRemote}>
+        {/* The halves are disabled then, so the whole shape says why. */}
+        <TooltipTrigger
+          render={
+            <SplitButton
+              variant="outline"
+              aria-label="Sync"
+              className="ml-auto"
             />
-            Fetch
-          </>
-        )}
-      </Button>
-      {running && progress ? (
-        // While it runs the menu half stops it: nothing in the menu could
-        // be used meanwhile anyway.
-        <Button
-          variant="outline"
-          size="icon-sm"
-          className="-ml-px rounded-l-none"
-          aria-label={`Cancel ${RUNNING[running].toLowerCase()}`}
-          title="Cancel"
-          onClick={cancelSync}
+          }
         >
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-        </Button>
-      ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={disabled}
-            render={
-              <Button
-                variant="outline"
-                size="icon-sm"
-                // Overlap the shared edge so the two halves draw one border.
-                className="-ml-px rounded-l-none"
-                aria-label="More sync actions"
-              />
-            }
-          >
-            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-40">
-            <DropdownMenuItem onClick={() => void sync("fetch")}>
-              Fetch
-            </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Fetch From</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {remotes.map((remote) => (
-                  <DropdownMenuItem
-                    key={remote}
-                    onClick={() => void sync("fetch", remote)}
-                  >
-                    {remote}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem
-              disabled={!canPull}
-              onClick={() => void sync("pull")}
+          <Tooltip disabled={!running || !progress?.rate}>
+            <TooltipTrigger
+              render={
+                <SplitButtonMain
+                  className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  disabled={disabled}
+                  // A disabled button hears no pointer, and could not say it.
+                  focusableWhenDisabled={running !== null}
+                  onClick={() => void sync(primary)}
+                />
+              }
             >
-              Pull
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!canPull}
-              onClick={() => void sync("pull-rebase")}
+              {running ? (
+                <span>
+                  {RUNNING[running]}
+                  {progress?.percent != null ? (
+                    <span className="ml-1 tabular-nums">
+                      {progress.percent}%
+                    </span>
+                  ) : (
+                    "…"
+                  )}
+                </span>
+              ) : primary === "push" ? (
+                <>
+                  <span className="tabular-nums">↑{ahead}</span>
+                  Push
+                </>
+              ) : (
+                <>
+                  <HugeiconsIcon
+                    icon={CloudDownloadIcon}
+                    strokeWidth={1.8}
+                    data-icon="inline-start"
+                    aria-hidden="true"
+                  />
+                  Fetch
+                </>
+              )}
+            </TooltipTrigger>
+            <TooltipContent className="tabular-nums">
+              {progress?.rate}
+            </TooltipContent>
+          </Tooltip>
+          {running && progress ? (
+            // While it runs the menu half stops it: nothing in the menu could
+            // be used meanwhile anyway.
+            <SplitButtonSide
+              label={`Cancel ${RUNNING[running].toLowerCase()}`}
+              hint="Cancel"
+              icon={Cancel01Icon}
+              onClick={cancelSync}
+            />
+          ) : (
+            <SplitButtonMenu
+              label="More sync actions"
+              disabled={disabled}
+              menuClassName="w-40"
             >
-              Pull (Rebase)
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={!canPush}
-              onClick={() => void sync("push")}
-            >
-              Push
-            </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canPush}>
-                Push To
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {remotes.map((remote) => (
-                  <DropdownMenuItem
-                    key={remote}
-                    onClick={() => void sync("push", remote)}
-                  >
-                    {remote}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={!canPull}
-              onClick={() => setConfirmForce(true)}
-            >
-              Force Push
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+              <DropdownMenuItem onClick={() => void sync("fetch")}>
+                Fetch
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>Fetch From</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {remotes.map((remote) => (
+                    <DropdownMenuItem
+                      key={remote}
+                      onClick={() => void sync("fetch", remote)}
+                    >
+                      {remote}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuItem
+                disabled={!canPull}
+                onClick={() => void sync("pull")}
+              >
+                Pull
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!canPull}
+                onClick={() => void sync("pull-rebase")}
+              >
+                Pull (Rebase)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!canPush}
+                onClick={() => void sync("push")}
+              >
+                Push
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={!canPush}>
+                  Push To
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {remotes.map((remote) => (
+                    <DropdownMenuItem
+                      key={remote}
+                      onClick={() => void sync("push", remote)}
+                    >
+                      {remote}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!canPull}
+                onClick={() => setConfirmForce(true)}
+              >
+                Force Push
+              </DropdownMenuItem>
+            </SplitButtonMenu>
+          )}
+        </TooltipTrigger>
+        <TooltipContent>This repository has no remote.</TooltipContent>
+      </Tooltip>
 
       <AlertDialog open={confirmForce} onOpenChange={setConfirmForce}>
         <AlertDialogContent
@@ -238,7 +250,7 @@ function SyncButton({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }
 

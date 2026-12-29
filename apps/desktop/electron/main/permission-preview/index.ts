@@ -1,7 +1,8 @@
 // FE-235: the preview behind a Bash permission card's Files block. A file
 // tool's own is in `edit.ts` (FE-293).
 //
-// Read-only. For each plain `git add` step of the card's command it runs, with
+// Read-only. For each plain `git add` step of the card's command, and each
+// `git commit` that names paths (FE-311, as `git add -u` does), it runs, with
 // a fixed argv through `git/runner.ts` (no shell, `--literal-pathspecs`, no
 // hooks, no optional locks, 1.5 s each):
 //   git diff --no-ext-diff --no-textconv --relative --numstat -z HEAD [-- <paths>]
@@ -21,6 +22,7 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   type AddTarget,
+  countsNow,
   displayCommand,
 } from "../../../shared/command-display";
 import {
@@ -182,9 +184,13 @@ async function previewOf(
  *
  * NOTE: One body for the page's IPC and the mobile gateway, so a phone sees
  * what the Mac shows and neither names a path.
+ *
+ * @param commits Also the paths a `git commit` names (FE-311). Not for the
+ *   phone: its contract says each entry is a `git add`.
  */
 export async function addsOfCard(
   card: PendingPermissionCard | null,
+  commits = false,
 ): Promise<PermissionPreview | null> {
   if (card?.agent !== "claude" || card.request.tool !== "Bash") return null;
   let command: unknown;
@@ -196,8 +202,16 @@ export async function addsOfCard(
   if (typeof command !== "string") return null;
   const shown = displayCommand(command);
   if (!shown.ok) return null;
-  const adds = shown.steps.filter((step) => step.add);
-  if (!adds.length) return null;
+  const { steps } = shown;
+  const targets = steps.flatMap((step, index) => {
+    // The step's own field only: the parser leaves it off a step after any
+    // `cd` but the leading one, whose paths are not this folder's. Never
+    // re-derive it from text.
+    const target =
+      step.add ?? (commits && countsNow(steps, index) ? step.only : undefined);
+    return target ? [{ start: step.start, target }] : [];
+  });
+  if (!targets.length) return null;
   // The card's folder, or the one its command moves to first. The command is
   // the agent's own words: a folder it names is read only inside those the
   // user linked to the project.
@@ -225,15 +239,10 @@ export async function addsOfCard(
   if (trust.state !== "safe" && trust.state !== "allowed") return null;
   const out: PermissionPreview = {};
   await Promise.all(
-    adds.map(async (step) => {
-      // `step.add` only: the parser leaves it off a step after any `cd` but
-      // the leading one, whose paths are not this folder's. Never re-derive
-      // it from text.
-      const target = step.add;
-      if (!target) return;
+    targets.map(async ({ start, target }) => {
       try {
         const preview = await previewOf(folder, target);
-        if (preview) out[step.start] = preview;
+        if (preview) out[start] = preview;
       } catch {
         // No preview for this step: its plain path list shows.
       }
@@ -257,6 +266,7 @@ export function registerPermissionPreview(
       );
       return addsOfCard(
         await deps.pendingPermission(project, conversation, id(requestId)),
+        true,
       );
     },
   );

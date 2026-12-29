@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ConversationAgent } from "#/../shared/conversation";
+import type { ConversationAgent, Turn } from "#/../shared/conversation";
 import type { AgentSession } from "#/../shared/terminal";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { PanelPageHead } from "#/components/shared/common/panel-pages";
@@ -351,6 +351,10 @@ export interface ConductorSelf {
   working: boolean;
   /** As the rail lists it, once listed: its background tasks. */
   session: AgentSession | null;
+  /** The chat's turns, null until read: what says it edited a file. */
+  turns: readonly Turn[] | null;
+  /** It works now, here or in its own CLI. */
+  busy: boolean;
 }
 
 /**

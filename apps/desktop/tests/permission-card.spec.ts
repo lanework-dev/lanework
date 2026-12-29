@@ -287,6 +287,18 @@ test("a card's move names the card and its lane, the answers beside them", async
     // No answer takes the focus by itself.
     await expect(button(front, "Allow")).not.toBeFocused();
     await expect(button(front, "Deny")).not.toBeFocused();
+    // One shape: the arrow starts where Allow ends, as tall as it is.
+    const arrow = await button(front, "More ways to allow").boundingBox();
+    expect(arrow && allow && Math.round(arrow.x)).toBe(
+      allow && Math.round(allow.x + allow.width),
+    );
+    expect(arrow?.height).toBe(allow?.height);
+    await button(front, "More ways to allow").hover();
+    await expect(
+      page.locator('[data-slot="tooltip-content"]').filter({
+        hasText: "More ways to allow",
+      }),
+    ).toBeVisible();
 
     await button(front, "More options").click();
     await expect(page.getByRole("menuitem")).toHaveText([
@@ -729,6 +741,56 @@ test("a git command reads as what it does, in the folder it moves to", async () 
         "Claude wants to use Bash",
       );
       await expect(front).toContainText('git commit -m "x');
+    },
+  );
+});
+
+test("FE-311: a commit to a new branch names it, its files and its whole message", async () => {
+  test.setTimeout(60_000);
+  const commit = (options: string) =>
+    `cd web && git switch -c docs/readme && git commit ${options} -- lines.txt`;
+  await asking(
+    async (folder) => {
+      await repository(join(folder, "web"));
+      return [
+        // An option this app does not know: said, and no file is counted.
+        commit('--fixup=HEAD -m "docs: x"'),
+        commit('--amend --no-verify -m "docs: x"'),
+        commit(
+          '-m "docs: update readme" -m "Co-Authored-By: Claude <noreply@anthropic.com>"',
+        ),
+      ].map((command): Call => ["Bash", { command }]);
+    },
+    async ({ page, front }) => {
+      const title = front.getByRole("heading").first();
+      const next = async () => {
+        await button(front, "Deny").click();
+        await page.waitForTimeout(500);
+      };
+      await expect(title).toHaveText("Commit to new branch docs/readme");
+      await expect(front).toContainText("Commit message");
+      await expect(front).toContainText("docs: update readme");
+      await expect(front).toContainText(
+        "Co-Authored-By: Claude <noreply@anthropic.com>",
+      );
+      // The files it names, as they are on disk: the staged ones are not asked.
+      await expect(front.getByText("lines.txt", { exact: true })).toBeVisible();
+      await expect(front).toContainText("+2 −1");
+      await expect(front).toContainText("Only these, staged or not");
+      await expect(front).not.toContainText("git commit");
+      await expect(front).not.toContainText('-m "');
+      await next();
+
+      await expect(title).toHaveText("Amend on new branch docs/readme");
+      await expect(front).toContainText("amend");
+      await expect(front).toContainText("no-verify");
+      await next();
+
+      await expect(
+        front.getByText("--fixup=HEAD", { exact: true }),
+      ).toBeVisible();
+      await expect(front.getByText("lines.txt", { exact: true })).toBeVisible();
+      await expect(front).not.toContainText("Only these");
     },
   );
 });

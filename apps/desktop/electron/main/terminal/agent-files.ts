@@ -23,6 +23,7 @@ import {
   isTerminalAgent,
   type TerminalAgent,
 } from "../../../shared/terminal";
+import { unprivate } from "../conversation/turn-edits";
 import { locate, repoFacts } from "../git/worktree";
 import {
   CLAUDE_SUBAGENT_FILE,
@@ -771,7 +772,7 @@ export async function readAgentFiles(
       (a, b) =>
         b.lastAt.localeCompare(a.lastAt) || a.path.localeCompare(b.path),
     );
-  return { files, partial };
+  return { top: unprivate(roots.top), files, partial };
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   test,
 } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
+import { unprivate } from "../electron/main/conversation/turn-edits";
 import { writeFolders } from "../electron/main/projects/store";
 import { pullIntoStore } from "../electron/main/sessions";
 import { watchAgentActivity } from "../electron/main/terminal/agent-activity";
@@ -2620,6 +2621,7 @@ test("FE-39: a Claude conversation's files — file history or its tools alone, 
       id: CLAUDE_EDITS_ID,
     }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
@@ -2648,6 +2650,7 @@ test("FE-39: a Claude conversation's files — file history or its tools alone, 
       id: CLAUDE_TOOLS_ID,
     }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
@@ -2682,6 +2685,7 @@ test("FE-39: a Codex conversation's patches — add, update, delete and move —
   expect(
     await readAgentFiles(home, folder, { agent: "codex", id: CODEX_EDITS_ID }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
