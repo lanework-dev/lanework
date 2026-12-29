@@ -57,8 +57,12 @@ import { useUnseenPulls } from "./use-unseen-pulls";
  *
  * The active look is `settings-nav`'s. The hover is `RailHover`'s one sliding
  * background, not the row's.
+ *
+ * 28px over a line of 20px: 4px above and below, not a fraction of one. The
+ * line grows by whole steps of 4px: 24px at font size 16, so a truncated name
+ * keeps its Vietnamese marks.
  */
-const ROW = `${RAIL_ROW} group relative flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]`;
+const ROW = `${RAIL_ROW} group relative flex h-7 items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] leading-[round(up,20px*var(--lw-font-scale,1),4px)] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]`;
 
 /** A row outside the scroll area (Settings), which lights on its own. */
 const LONE_ROW = `${ROW} [&:not([aria-current])]:hover:bg-rail-hover`;
@@ -279,7 +283,7 @@ export function AppSidebar() {
       {/* Codex-style sidebar header: project title dropdown on the left,
           notification bell + search icon on the right (FE-251/D1, D3). */}
       <TooltipProvider delay={300}>
-        <div className="flex h-9 shrink-0 items-center gap-1 pt-0.5">
+        <div className="flex h-9 shrink-0 items-center gap-1">
           <div className="rail-project-switcher min-w-0 flex-1">
             <ProjectSwitcher />
           </div>

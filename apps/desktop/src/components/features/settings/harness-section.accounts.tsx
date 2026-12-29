@@ -186,7 +186,7 @@ export function useHarnessInstancesCard(
       ))}
       {/* A failure sits under the instances, as the page's Problem row does. */}
       {problem && (
-        <div className="flex flex-col gap-1 px-4 py-3.5">
+        <div className="flex flex-col gap-1 px-4 py-3">
           <span className="text-sm font-medium">Problem</span>
           <span
             role="alert"
@@ -355,7 +355,7 @@ function InstanceRow({
   return (
     <div
       data-testid={`harness-instance-${instance.id}`}
-      className="@container px-4 py-3.5"
+      className="@container px-4 py-3"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 gap-y-3 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_auto]">
         <div className="flex min-w-0 flex-col gap-1">

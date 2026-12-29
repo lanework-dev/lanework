@@ -221,7 +221,7 @@ export function AgentUsageStrip({ project }: { project: string }) {
             ? `${short} usage\n${resetText(session, now)}`
             : `${short} usage`)
         }
-        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
       >
         <AgentMark kind={view.agent} className="size-3 shrink-0" />
         {session === null ? (
@@ -774,7 +774,7 @@ function AntigravityUsage() {
         render={<button type="button" />}
         data-testid="antigravity-quota"
         aria-label={`Antigravity usage: ${summary}`}
-        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
       >
         <AgentMark kind="antigravity" className="size-3 shrink-0" />
         {session === null ? (

@@ -96,7 +96,7 @@ function RuleRow({ rule, children }: { rule: Rule; children: ReactNode }) {
               <Badge
                 key={path}
                 variant="outline"
-                className="h-auto max-w-full font-mono whitespace-normal"
+                className="h-auto max-w-full font-mono [line-height:calc(14px*var(--lw-font-scale,1))] whitespace-normal"
               >
                 {path}
               </Badge>

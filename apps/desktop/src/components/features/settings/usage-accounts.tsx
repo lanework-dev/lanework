@@ -87,7 +87,7 @@ function UsageAccounts() {
       <SettingsCard>
         <p
           role={list ? undefined : "alert"}
-          className={`px-4 py-3.5 ${LINE} ${list ? "text-muted-foreground" : "text-destructive"}`}
+          className={`px-4 py-3 ${LINE} ${list ? "text-muted-foreground" : "text-destructive"}`}
         >
           {list
             ? "None of the harnesses you turned on has accounts here."
@@ -186,7 +186,7 @@ function AccountRow({
   return (
     <div
       data-testid={`usage-account-${instance.id}`}
-      className="@container px-4 py-3.5"
+      className="@container px-4 py-3"
     >
       <div className="flex items-start gap-3">
         <AgentMark kind={kind} className="mt-0.5 size-4 shrink-0" />
@@ -250,7 +250,7 @@ function AccountRow({
 /** A row before the accounts are known. */
 function AccountRowSkeleton() {
   return (
-    <div className="@container px-4 py-3.5">
+    <div className="@container px-4 py-3">
       <div className="flex items-start gap-3">
         <Skeleton className="mt-0.5 size-4 shrink-0 rounded" />
         <div className={GRID}>

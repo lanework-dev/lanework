@@ -26,7 +26,7 @@ import { IssueStreams, StreamKey } from "./issue-streams";
 
 /** One box in the checklist's card: the control, then its words. */
 const ROW =
-  "flex items-start gap-3 px-3.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed transition-colors duration-500 motion-reduce:transition-none";
+  "flex items-start gap-3 px-3 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed transition-colors duration-500 motion-reduce:transition-none";
 
 /** How long the rows a move was refused over stay marked (FE-119/D3). */
 const FLASH_MS = 2400;
@@ -387,7 +387,7 @@ export function Checklist({ card }: { card: BoardCard }) {
                       tell everyone that ticking one unticks the rest. */}
                   <span
                     aria-hidden="true"
-                    className="text-muted-foreground px-3.5 pt-1 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium"
+                    className="text-muted-foreground px-3 pt-1 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium"
                   >
                     Pick one
                   </span>

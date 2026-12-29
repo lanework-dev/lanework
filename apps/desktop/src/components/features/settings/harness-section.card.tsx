@@ -279,7 +279,7 @@ export function HarnessAccountsBody({
             <HarnessAccountRow
               kind={kind}
               account={account}
-              className="px-4 py-3.5"
+              className="px-4 py-3"
             />
           )}
           {usage && <UsageRow view={usage} now={now} />}
@@ -329,7 +329,7 @@ function UsageRow({ view, now }: { view: UsageView; now: number }) {
   if (windows.length === 0 && !view.error) return null;
   return (
     <div
-      className="flex flex-col gap-2.5 px-4 py-3.5"
+      className="flex flex-col gap-2.5 px-4 py-3"
       data-testid={`harness-usage-${view.agent}`}
     >
       {windows.length > 0 && (

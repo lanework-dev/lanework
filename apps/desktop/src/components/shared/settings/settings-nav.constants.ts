@@ -2,8 +2,11 @@
 // dialog's (the conductor dialog, FE-221), so the two cannot drift.
 import { RAIL_ROW } from "#/components/shared/navigation/rail-hover";
 
-/** One row: icon and label. `relative` paints it over `RailHover`'s glide. */
-export const SETTINGS_NAV_ROW = `${RAIL_ROW} group relative flex h-[30px] items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]`;
+/**
+ * One row: icon and label. `relative` paints it over `RailHover`'s glide.
+ * 28px over a line of 20px: 4px above and below, as the rail's.
+ */
+export const SETTINGS_NAV_ROW = `${RAIL_ROW} group relative flex h-7 items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] leading-[round(up,20px*var(--lw-font-scale,1),4px)] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]`;
 
 /** The open row. */
 export const SETTINGS_NAV_ACTIVE = "bg-rail-active";

@@ -220,7 +220,7 @@ export function RunningAgentsStrip() {
                 render={<button type="button" />}
                 data-testid="running-agents"
                 aria-label={`Running agents: ${summary}`}
-                className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+                className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
               />
             }
           >

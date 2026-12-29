@@ -298,7 +298,7 @@ function NotificationCenter({
       aria-selected={tab === value}
       onClick={() => setChosen(value)}
       className={cn(
-        "-mb-px flex h-9 items-center gap-1.5 border-b-2 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors duration-150 outline-none focus-visible:text-foreground",
+        "-mb-px flex h-9 items-center gap-1.5 border-b-2 text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 transition-colors duration-150 outline-none focus-visible:text-foreground",
         tab === value
           ? "border-foreground text-foreground font-medium"
           : "text-muted-foreground hover:text-foreground border-transparent",

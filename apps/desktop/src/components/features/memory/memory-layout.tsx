@@ -128,7 +128,7 @@ export function MemoryLayout() {
           aria-label="Memory"
           className="bg-sidebar flex h-full min-h-0 flex-col"
         >
-          <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-3.5 pe-2">
+          <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-3 pe-2">
             <h2 className="text-[length:calc(13px*var(--lw-font-scale,1))] font-medium">
               Memory
             </h2>
@@ -175,7 +175,7 @@ export function MemoryLayout() {
             )}
           </header>
           {revealError && (
-            <p role="alert" className="text-destructive px-3.5 pt-2 text-xs">
+            <p role="alert" className="text-destructive px-3 pt-2 text-xs">
               {revealError}
             </p>
           )}
@@ -191,7 +191,7 @@ export function MemoryLayout() {
                     search: { project: slug },
                   });
               }}
-              className="hover:bg-foreground/[0.04] aria-[current]:bg-foreground/[0.06] focus-visible:ring-accent-brand flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-left outline-none focus-visible:ring-2"
+              className="hover:bg-foreground/[0.04] aria-[current]:bg-foreground/[0.06] focus-visible:ring-accent-brand flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-1.5 py-2 text-left outline-none focus-visible:ring-2"
             >
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-[length:calc(13px*var(--lw-font-scale,1))]">

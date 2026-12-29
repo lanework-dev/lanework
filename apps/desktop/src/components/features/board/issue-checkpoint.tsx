@@ -247,7 +247,7 @@ export function IssueCheckpoint({ card }: { card: BoardCard }) {
             Details
           </button>
           {details && (
-            <dl className="text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 px-4 pt-0.5 pb-3.5 text-xs">
+            <dl className="text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 px-4 pt-0.5 pb-3 text-xs">
               {checkpoint.nextStepFrom && (
                 <Detail term="Next step from">
                   {agentName(checkpoint.nextStepFrom.agent)},{" "}

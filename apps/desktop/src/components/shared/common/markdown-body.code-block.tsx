@@ -179,7 +179,7 @@ export function CodeBlock({
       </div>
       {/* Wide code scrolls inside its own box; the page never scrolls sideways. */}
       {expanded && (
-        <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[length:calc(12px*var(--lw-font-scale,1))] leading-[1.6]">
+        <pre className="overflow-x-auto px-3 py-3 font-mono text-[length:calc(12px*var(--lw-font-scale,1))] leading-[1.6]">
           <code>
             <HighlightedCode text={displayText} lang={meta.shiki} />
           </code>

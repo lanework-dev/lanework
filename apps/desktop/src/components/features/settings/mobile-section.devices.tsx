@@ -472,7 +472,7 @@ export function MobileDevices({
       <ul className="border-border divide-border flex flex-col divide-y overflow-hidden rounded-xl border">
         {devices.map((device) => (
           <li key={device.id} className="flex flex-col">
-            <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-6 px-4 py-3">
               <div className="flex min-w-0 items-start gap-3">
                 <HugeiconsIcon
                   icon={SmartPhone01Icon}

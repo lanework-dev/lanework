@@ -122,7 +122,7 @@ function DictionaryEditor() {
 
   return (
     <SettingsCard>
-      <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+      <div className="flex items-center justify-between gap-6 px-4 py-3">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-sm font-medium">Dictation dictionary</span>
           <span className="text-muted-foreground text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed">

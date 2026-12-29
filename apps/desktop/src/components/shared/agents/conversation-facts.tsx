@@ -138,7 +138,7 @@ export function ContextRow({
   note?: string;
 }) {
   return (
-    <div className="flex h-7 min-w-0 items-center gap-2">
+    <div className="flex h-7 min-w-0 items-center gap-2 leading-6">
       <HugeiconsIcon
         icon={icon}
         className="text-muted-foreground size-3.5 shrink-0"

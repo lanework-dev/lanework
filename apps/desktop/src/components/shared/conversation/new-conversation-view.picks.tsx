@@ -55,7 +55,7 @@ export function ConductorPicks({
               }
               onClick={() => onPick(on ? null : lead)}
               className={cn(
-                "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors",
+                "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 transition-colors",
                 on &&
                   "border-tone-teal/50 bg-tone-teal/[0.06] text-tone-teal hover:text-tone-teal hover:bg-tone-teal/[0.08]",
               )}

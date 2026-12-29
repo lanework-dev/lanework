@@ -215,7 +215,7 @@ export function SourceFolders({
           type="button"
           onClick={() => void add()}
           disabled={picking || disabled}
-          className="hover:bg-foreground/[0.03] focus-visible:ring-ring/30 flex h-11 w-full items-center gap-2.5 rounded-b-lg px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors duration-150 outline-none focus-visible:ring-2 disabled:opacity-50"
+          className="hover:bg-foreground/[0.03] focus-visible:ring-ring/30 flex h-11 w-full items-center gap-2.5 rounded-b-lg px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 transition-colors duration-150 outline-none focus-visible:ring-2 disabled:opacity-50"
         >
           <HugeiconsIcon
             icon={FolderAddIcon}

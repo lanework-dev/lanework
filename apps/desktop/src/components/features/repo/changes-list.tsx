@@ -155,7 +155,7 @@ function FileRow({
         title={file.path}
         onClick={() => focusFile(file.path)}
         style={{ paddingLeft: pad }}
-        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-[5px] rounded text-left text-xs outline-none focus-visible:ring-2"
+        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-1 rounded text-left text-xs leading-5.5 outline-none focus-visible:ring-2"
       >
         <FileTypeIcon path={file.path} className="size-3.5 shrink-0" />
         <span
@@ -235,7 +235,7 @@ function FolderRow({
         aria-label={`${shut ? "Expand" : "Collapse"} ${folder.path}`}
         onClick={onToggle}
         style={{ paddingLeft: pad }}
-        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-[5px] rounded text-left outline-none focus-visible:ring-2"
+        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-1 rounded text-left leading-5.5 outline-none focus-visible:ring-2"
       >
         {/* No chevron: open and closed folders already say it, and the
             folder's icon then lines up with its files' icons, as in
@@ -249,7 +249,7 @@ function FolderRow({
         {/* Truncated from the start, like the diff header: the end of a
             compacted chain is the part that says where you are. */}
         <span
-          className="text-muted-foreground min-w-0 flex-1 truncate text-left text-xs [direction:rtl]"
+          className="text-muted-foreground min-w-0 flex-1 truncate text-left text-xs leading-5.5 [direction:rtl]"
           title={folder.path}
         >
           <bdi>{folder.name}</bdi>
@@ -331,7 +331,7 @@ function SectionRow({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="text-muted-foreground hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded pl-1.5 text-left text-[length:calc(11px*var(--lw-font-scale,1))] font-medium outline-none focus-visible:ring-2"
+        className="text-muted-foreground hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded pl-1.5 text-left text-[length:calc(11px*var(--lw-font-scale,1))] leading-5.5 font-medium outline-none focus-visible:ring-2"
       >
         <HugeiconsIcon
           icon={open ? ArrowDown01Icon : ArrowRight01Icon}

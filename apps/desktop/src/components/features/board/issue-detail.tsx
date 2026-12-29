@@ -588,7 +588,7 @@ function AttachmentRow({
         type="button"
         onClick={onCopy}
         title={file.reference}
-        className="border-border hover:bg-foreground/[0.03] flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors"
+        className="border-border hover:bg-foreground/[0.03] flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors"
       >
         <FileTypeIcon path={file.name} className="size-5 shrink-0" />
         <span className="flex min-w-0 flex-col">
@@ -642,7 +642,7 @@ function SubIssues({ card, slug }: { card: BoardCard; slug: string }) {
             <Link
               to="/w/$slug/issues/$taskId"
               params={{ slug, taskId: child.taskId ?? child.id }}
-              className="hover:bg-foreground/[0.03] focus-visible:outline-ring flex min-h-10 items-center gap-2.5 px-3.5 py-2 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2"
+              className="hover:bg-foreground/[0.03] focus-visible:outline-ring flex min-h-10 items-center gap-2.5 px-3 py-2 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2"
             >
               <StatusIcon
                 column={columnOf(view?.columns ?? [], child.columnKey)}

@@ -67,7 +67,7 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         <aside className="settings-sidebar flex min-h-0 w-60 shrink-0 flex-col px-2.5 pt-11">
           <Link
             to="/"
-            className="hover:bg-rail-hover mt-2 flex h-[30px] shrink-0 items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]"
+            className="hover:bg-rail-hover mt-2 flex h-7 shrink-0 items-center gap-2.5 rounded-md px-2 text-[length:calc(13px*var(--lw-font-scale,1))] leading-[calc(20px*var(--lw-font-scale,1))] transition-[background-color,scale] duration-150 ease-out active:scale-[0.98]"
           >
             <HugeiconsIcon
               icon={ArrowLeft02Icon}
@@ -91,7 +91,7 @@ export function SettingsShell({ children }: { children: ReactNode }) {
               // - `border-0`, not a transparent border: the base Input's
               //   `border-input` wins the colour, and a transparent border
               //   still leaves a 1px gap under `bg-clip-padding`.
-              className="bg-foreground/[0.035] h-[30px] rounded-md border-0 pl-7.5 text-[length:calc(13px*var(--lw-font-scale,1))] md:text-[length:calc(13px*var(--lw-font-scale,1))]"
+              className="bg-foreground/[0.035] h-7 rounded-md border-0 pl-7.5 text-[length:calc(13px*var(--lw-font-scale,1))] md:text-[length:calc(13px*var(--lw-font-scale,1))]"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

@@ -20,7 +20,7 @@ export function MobileHeldSends({
   return (
     <ul className="border-border divide-border flex flex-col divide-y rounded-xl border">
       {held.map((send) => (
-        <li key={send.id} className="flex flex-col gap-3 px-4 py-3.5">
+        <li key={send.id} className="flex flex-col gap-3 px-4 py-3">
           <HeldSendBody
             send={send}
             busy={answering !== null}

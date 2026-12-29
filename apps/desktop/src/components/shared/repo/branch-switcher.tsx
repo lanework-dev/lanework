@@ -91,7 +91,7 @@ export function BranchSwitcher({
             <button
               type="button"
               aria-label={`Switch branch — currently ${branches.current ?? "detached HEAD"}`}
-              className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground focus-visible:ring-ring/30 -mr-[3px] -ml-[5px] flex h-6 max-w-64 min-w-0 items-center gap-1.5 rounded-md pr-[3px] pl-[5px] text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none focus-visible:ring-2"
+              className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground focus-visible:ring-ring/30 -mx-1 flex h-6 max-w-64 min-w-0 items-center gap-1.5 rounded-md px-1 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 transition-colors outline-none focus-visible:ring-2"
             >
               <HugeiconsIcon
                 icon={GitBranchIcon}
@@ -217,7 +217,7 @@ export function BranchMenu({
                 value={branch.name}
                 disabled={disabled}
                 onSelect={() => onPick(branch.name)}
-                className="gap-2.5"
+                className="gap-2.5 [line-height:calc(20px*var(--lw-font-scale,1))]"
               >
                 <HugeiconsIcon
                   icon={isCurrent ? Tick02Icon : GitBranchIcon}

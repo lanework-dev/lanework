@@ -682,7 +682,7 @@ export function CommandPalette() {
                             onClick={() =>
                               active.card && openActions(active.card)
                             }
-                            className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+                            className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 outline-none"
                           >
                             Actions
                             <Kbd className="h-5 rounded-md">→</Kbd>

@@ -262,8 +262,8 @@ export function UserBubble({
     [useMarkdown, body, maskText],
   );
   const bubbleClass = messenger
-    ? `${OWN_BUBBLE} rounded-[18px] px-3.5 py-2`
-    : "bg-muted rounded-2xl px-3.5 py-2.5 dark:bg-foreground/[0.07]";
+    ? `${OWN_BUBBLE} rounded-[18px] px-3 py-2`
+    : "bg-muted rounded-2xl px-3 py-2.5 dark:bg-foreground/[0.07]";
   const hasBubbleChrome = Boolean(
     summary || (!folded && (above.length > 0 || picks.length > 0)),
   );

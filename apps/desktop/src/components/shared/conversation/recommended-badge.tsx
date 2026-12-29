@@ -18,7 +18,7 @@ export function RecommendedBadge({
     <Badge
       id={id}
       className={cn(
-        "bg-accent-brand/10 h-[calc(18px*var(--lw-font-scale,1))] rounded-[6px] px-1.5 py-0 text-[length:calc(11px*var(--lw-font-scale,1))] text-[color-mix(in_oklab,var(--accent-brand)_85%,var(--foreground))]",
+        "bg-accent-brand/10 h-[calc(18px*var(--lw-font-scale,1))] [line-height:calc(14px*var(--lw-font-scale,1))] rounded-[6px] px-1.5 py-0 text-[length:calc(11px*var(--lw-font-scale,1))] text-[color-mix(in_oklab,var(--accent-brand)_85%,var(--foreground))]",
         className,
       )}
     >

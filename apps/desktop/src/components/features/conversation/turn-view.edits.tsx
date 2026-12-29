@@ -11,7 +11,7 @@ import { totalOf } from "./turn-view.edits.utils";
 /** Files listed before "Show N more". */
 const SHOWN = 3;
 
-const SMALL = "text-[length:calc(12px*var(--lw-font-scale,1))]";
+const SMALL = "text-[length:calc(12px*var(--lw-font-scale,1))] leading-5";
 
 /**
  * The files a finished turn edited (FE-284), under its reply: how many, the

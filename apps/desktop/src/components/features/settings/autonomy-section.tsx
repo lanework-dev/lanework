@@ -160,7 +160,7 @@ function LevelList({
         {AUTONOMY_LEVELS.map((entry) => {
           const id = `autonomy-level-${entry}`;
           return (
-            <div key={entry} className="flex items-start gap-3 px-4 py-3.5">
+            <div key={entry} className="flex items-start gap-3 px-4 py-3">
               <RadioGroupItem id={id} value={entry} className="mt-0.5" />
               <label htmlFor={id} className="flex min-w-0 flex-col gap-1">
                 <span className="flex items-center gap-2 text-sm font-medium">

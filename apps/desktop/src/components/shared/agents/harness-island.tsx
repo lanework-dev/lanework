@@ -279,7 +279,7 @@ function Pill({
       onClick={onOpen}
       aria-expanded={false}
       aria-label={`${announce(row)} Show harness updates.`}
-      className="flex h-7 items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+      className="flex h-7 items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] leading-5 font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
     >
       {glyph}
       {text}

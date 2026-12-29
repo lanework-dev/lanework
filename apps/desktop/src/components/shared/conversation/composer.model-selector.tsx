@@ -1074,7 +1074,7 @@ export function CatalogModelPicker({
           disabled={disabled}
           aria-label={ariaLabel}
           className={cn(
-            "border-border bg-background hover:bg-foreground/[0.04] inline-flex h-8 min-w-44 items-center justify-between gap-2 rounded-lg border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none disabled:pointer-events-none disabled:opacity-50",
+            "border-border bg-background hover:bg-foreground/[0.04] inline-flex h-8 min-w-44 items-center justify-between gap-2 rounded-lg border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 transition-colors outline-none disabled:pointer-events-none disabled:opacity-50",
             className,
           )}
         >

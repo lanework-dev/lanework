@@ -200,7 +200,7 @@ export function ProjectSwitcher() {
             role="option"
             aria-selected={project.slug === active?.slug}
             onClick={() => go(project.slug)}
-            className={`${RAIL_ROW} relative aria-selected:bg-foreground/[0.08] focus-visible:bg-foreground/[0.08] flex h-6.5 shrink-0 items-center gap-2 rounded-md px-1.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] focus:outline-none`}
+            className={`${RAIL_ROW} relative aria-selected:bg-foreground/[0.08] focus-visible:bg-foreground/[0.08] flex h-6.5 shrink-0 items-center gap-2 rounded-md px-1.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 focus:outline-none`}
           />
         }
       >

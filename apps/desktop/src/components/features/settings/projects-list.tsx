@@ -101,7 +101,7 @@ export function ProjectsList() {
             params={{ slug: project.slug }}
             // `items-start`: the tile lines up with the name, not the middle
             // of name and folder; the chevron centres itself.
-            className="hover:bg-foreground/[0.03] flex items-start gap-3 px-4 py-3.5 transition-colors duration-150 first:rounded-t-xl last:rounded-b-xl"
+            className="hover:bg-foreground/[0.03] flex items-start gap-3 px-4 py-3 transition-colors duration-150 first:rounded-t-xl last:rounded-b-xl"
           >
             <ProjectTile
               project={project}

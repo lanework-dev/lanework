@@ -64,8 +64,11 @@ const SUBAGENTS_FOLDED = 3;
 /**
  * A sub-agent row: shorter than a conversation's, and indented so its icon
  * sits under its conversation's title (`px-2` + the 12px icon + `gap-2.5`).
+ * 26px over a line of 18px: 4px above and below, as the rail's rows. The line
+ * is 22px at font size 16.
  */
-const SUB_ROW = "h-[26px] w-full ps-[30px] text-left text-xs";
+const SUB_ROW =
+  "h-[26px] w-full ps-[30px] text-left text-xs leading-[calc(round(up,18px*var(--lw-font-scale,1)_-_2px,4px)_+_2px)]";
 
 /**
  * A child row's branch: a curve off the parent's guide into its icon, so a

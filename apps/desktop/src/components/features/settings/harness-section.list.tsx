@@ -53,7 +53,7 @@ export function HarnessList({
               className="size-5 shrink-0"
             />
             {/* The height of two lines, also when the badge says it all. */}
-            <span className="flex min-h-[calc(42px*var(--lw-font-scale,1))] min-w-0 flex-1 flex-col justify-center gap-0.5">
+            <span className="flex min-h-[calc(40px*var(--lw-font-scale,1))] min-w-0 flex-1 flex-col justify-center gap-0.5">
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-sm font-medium">
                   {HARNESS_NAMES[kind]}

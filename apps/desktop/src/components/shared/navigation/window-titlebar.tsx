@@ -103,7 +103,7 @@ export function WindowTitlebarHost({
  * moving between them never makes the title jump.
  */
 export const WINDOW_TITLE =
-  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] font-semibold";
+  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] leading-6 font-semibold";
 
 /**
  * The page's header, at the top of its card (FE-144).

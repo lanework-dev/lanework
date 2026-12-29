@@ -196,7 +196,7 @@ export function PeerBody({ text, bubble }: { text: string; bubble: string }) {
     titled && segments[0]?.kind === "blocks" ? segments[0].blocks : null;
   const trailingSegments = leadingBlocks ? segments.slice(1) : segments;
   const box = cn(
-    "w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md px-3.5 py-2.5 [overflow-wrap:anywhere]",
+    "w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md px-3 py-2.5 [overflow-wrap:anywhere]",
     bubble,
   );
   return (

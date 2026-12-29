@@ -91,7 +91,7 @@ function Row({
       : STATE_MARK[file.state];
   return (
     <div
-      className="flex h-[22px] min-w-0 items-center gap-[5px] text-xs"
+      className="flex h-[22px] min-w-0 items-center gap-1 text-xs leading-5.5"
       style={{ paddingLeft: depth * INDENT + (gutter ? 17 : 4) }}
     >
       <FileTypeIcon path={file.path} className="size-3.5 shrink-0" />
@@ -174,7 +174,7 @@ function FolderRow({
       aria-label={`${shut ? "Expand" : "Collapse"} ${folder.path}`}
       onClick={onToggle}
       style={{ paddingLeft: depth * INDENT }}
-      className="hover:bg-foreground/[0.04] focus-visible:ring-accent-brand flex h-[22px] w-full min-w-0 items-center gap-[5px] rounded pr-1.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      className="hover:bg-foreground/[0.04] focus-visible:ring-accent-brand flex h-[22px] w-full min-w-0 items-center gap-1 rounded pr-1.5 text-left text-xs leading-5.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
     >
       <HugeiconsIcon
         icon={ArrowRight01Icon}

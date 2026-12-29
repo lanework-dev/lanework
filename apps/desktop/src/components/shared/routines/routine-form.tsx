@@ -994,7 +994,10 @@ function RunsAsMenu({
       <DropdownMenuTrigger
         id={id}
         disabled={fixed !== undefined}
-        className={cn(PILL, "self-start border data-disabled:opacity-70")}
+        className={cn(
+          PILL,
+          "self-start border leading-5.5 data-disabled:opacity-70",
+        )}
       >
         {picked ? (
           <ConductorMark lead={picked} className="size-3.5 shrink-0" />
@@ -1268,7 +1271,7 @@ function TimeZoneCombobox({
             aria-invalid={invalid || undefined}
             data-slot="select-trigger"
             data-size="default"
-            className="border-input bg-input/20 focus-visible:border-ring focus-visible:ring-ring/30 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 flex h-7 w-56 items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs/relaxed whitespace-nowrap transition-colors outline-none focus-visible:ring-2 aria-invalid:ring-2 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5"
+            className="border-input bg-input/20 focus-visible:border-ring focus-visible:ring-ring/30 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 flex h-7 w-56 items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-xs/relaxed leading-5.5 whitespace-nowrap transition-colors outline-none focus-visible:ring-2 aria-invalid:ring-2 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5"
           >
             <span className="truncate">{value}</span>
             <HugeiconsIcon

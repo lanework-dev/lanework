@@ -33,7 +33,7 @@ export { CatalogModelPicker, ModelMenu } from "./composer.model-selector";
 
 /** A pill in the composer's bottom row. */
 export const PILL =
-  "text-foreground hover:bg-foreground/[0.08] aria-expanded:bg-foreground/[0.08] flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50";
+  "text-foreground hover:bg-foreground/[0.08] aria-expanded:bg-foreground/[0.08] flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50";
 
 /**
  * Settings default-model picker: reuses {@link CatalogModelPicker} (3-column

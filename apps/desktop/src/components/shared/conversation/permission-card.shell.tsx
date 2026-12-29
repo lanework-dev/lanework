@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 /** The cards' shell: a white card lifted by a soft, wide shadow. */
 export const PERMISSION_CARD =
-  "bg-card border-border/70 flex flex-col gap-3 rounded-2xl border px-4 pt-3.5 pb-3 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-6px_rgb(0_0_0/0.10)]";
+  "bg-card border-border/70 flex flex-col gap-3 rounded-2xl border px-4 pt-3 pb-3 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-6px_rgb(0_0_0/0.10)]";
 
 /** The cards' answers: round pills. */
 export const PERMISSION_PILL =

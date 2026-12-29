@@ -175,7 +175,7 @@ function FileGroup({
                 type="button"
                 onClick={() => onOpen(file.path, line.line)}
                 title={`${file.path}:${line.line}`}
-                className="hover:bg-muted/60 focus-visible:bg-muted/60 flex h-6 w-full items-center gap-2 rounded-md pr-1.5 pl-6 text-left outline-none"
+                className="hover:bg-muted/60 focus-visible:bg-muted/60 flex h-6 w-full items-center gap-2 rounded-md pr-1.5 pl-6 text-left leading-5 outline-none"
               >
                 <span className="text-muted-foreground w-8 shrink-0 text-right text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
                   {line.line}

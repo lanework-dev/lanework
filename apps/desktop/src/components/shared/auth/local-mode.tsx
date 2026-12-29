@@ -365,7 +365,7 @@ export function LocalIndicator({
               type="button"
               onClick={() => setOpen(true)}
               className={cn(
-                "text-muted-foreground hover:bg-rail-hover hover:text-foreground focus-visible:ring-accent-brand h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[length:calc(11.5px*var(--lw-font-scale,1))] font-medium transition-colors duration-150 outline-none focus-visible:ring-2",
+                "text-muted-foreground hover:bg-rail-hover hover:text-foreground focus-visible:ring-accent-brand h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[length:calc(11.5px*var(--lw-font-scale,1))] leading-5 font-medium transition-colors duration-150 outline-none focus-visible:ring-2",
                 local && error && "text-destructive hover:text-destructive",
                 className,
               )}

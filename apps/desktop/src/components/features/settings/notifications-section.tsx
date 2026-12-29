@@ -69,7 +69,7 @@ function PermissionNotice({
   return (
     <div
       role="alert"
-      className="bg-card shadow-card flex items-center justify-between gap-6 rounded-xl px-4 py-3.5"
+      className="bg-card shadow-card flex items-center justify-between gap-6 rounded-xl px-4 py-3"
     >
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-sm font-medium">

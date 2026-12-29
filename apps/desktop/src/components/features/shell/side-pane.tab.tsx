@@ -106,7 +106,7 @@ export function SidePaneTabChip({
                 event.preventDefault();
                 onMove(event.key === "ArrowLeft" ? -1 : 1);
               }}
-              className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+              className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 outline-none"
             />
           }
         >

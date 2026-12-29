@@ -50,7 +50,7 @@ export function Bubble({
     <div
       data-bubble=""
       className={cn(
-        "w-fit max-w-[78%] min-w-0 rounded-[18px] px-3.5 py-2 [overflow-wrap:anywhere]",
+        "w-fit max-w-[78%] min-w-0 rounded-[18px] px-3 py-2 [overflow-wrap:anywhere]",
         // One paragraph to a bubble: its own margins only pad it.
         "[&_ol]:my-0 [&_p]:my-0 [&_pre]:my-0 [&_ul]:my-0",
         side === "right" ? OWN_BUBBLE : "bg-muted dark:bg-foreground/[0.08]",

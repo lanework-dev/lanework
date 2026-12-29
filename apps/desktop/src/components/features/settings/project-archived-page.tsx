@@ -141,7 +141,7 @@ function Archived({ project }: { project: Project }) {
         {found.slice(0, shown).map((entry) => (
           <div
             key={keyOf(entry)}
-            className="flex items-center justify-between gap-8 px-4 py-3.5"
+            className="flex items-center justify-between gap-8 px-4 py-3"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="truncate text-sm font-medium">

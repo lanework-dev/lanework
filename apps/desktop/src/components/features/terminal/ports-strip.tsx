@@ -169,7 +169,7 @@ function ProjectPorts({ project }: { project: string }) {
           data-testid="ports-strip"
           aria-label={`Listening ports: ${ports.map((row) => row.port).join(", ")}`}
           title="Ports this project listens on"
-          className="text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground aria-expanded:bg-foreground/[0.04] aria-expanded:text-foreground flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+          className="text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground aria-expanded:bg-foreground/[0.04] aria-expanded:text-foreground flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
         >
           <HugeiconsIcon
             icon={PlugSocketIcon}

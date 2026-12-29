@@ -145,7 +145,7 @@ export function SettingsScope({
               className={
                 crumb
                   ? "hover:bg-foreground/[0.06] data-popup-open:bg-foreground/[0.06] -mx-1.5 flex min-w-0 max-w-72 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[length:calc(14px*var(--lw-font-scale,1))] leading-5 transition-colors"
-                  : "border-input hover:bg-foreground/[0.04] flex h-8 min-w-0 max-w-64 items-center gap-2 rounded-lg border px-2.5 text-left transition-colors duration-150"
+                  : "border-input hover:bg-foreground/[0.04] flex h-8 min-w-0 max-w-64 items-center gap-2 rounded-lg border px-2.5 text-left leading-5.5 transition-colors duration-150"
               }
             >
               {all ? (

@@ -103,7 +103,7 @@ export function PaletteInput({
         // biome-ignore lint/a11y/noAutofocus: the field is what the palette opens for
         autoFocus
         ref={inputRef}
-        className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[length:calc(14px*var(--lw-font-scale,1))] outline-none"
+        className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[length:calc(14px*var(--lw-font-scale,1))] leading-6 outline-none"
         {...input}
       />
       {trailing}
@@ -331,7 +331,7 @@ export function EnterPill({
         type="button"
         tabIndex={-1}
         onClick={onClick}
-        className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+        className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 outline-none"
       >
         {label}
         <Kbd className="h-5 rounded-md">↵</Kbd>

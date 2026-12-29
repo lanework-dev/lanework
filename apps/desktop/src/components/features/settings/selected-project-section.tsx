@@ -88,7 +88,7 @@ export function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+    <div className="flex items-center justify-between gap-6 px-4 py-3">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {leading}
         {/* Beside an avatar, the name and its slug read as one block. */}
