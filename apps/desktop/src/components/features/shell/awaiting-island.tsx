@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENT_LABELS } from "#/../shared/conversation";
 import { askedText } from "#/../shared/permission-words";
@@ -12,6 +12,7 @@ import { useBoardNames } from "#/components/shared/conversation/permission-card"
 import { ToolName } from "#/components/shared/conversation/tool-name";
 import { Button } from "#/components/ui/button";
 import { useBroadcast } from "#/hooks/use-broadcast";
+import { chatPath, terminalPath, useOnScreen } from "#/hooks/use-on-screen";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
 import { type AwaitingEntry, useAwaiting } from "#/stores/awaiting";
@@ -25,7 +26,6 @@ import {
   useIslandFoldOutside,
   useIslandShowing,
 } from "#/stores/island";
-import { useSidePane } from "#/stores/side-pane";
 
 /** How long the island stays open before it folds into its pill (FE-97/D2a). */
 const OPEN_MS = 5000;
@@ -53,28 +53,17 @@ function headline(entry: Waiting): string {
  * The conversations waiting on the person that are not on screen, oldest
  * first.
  *
- * On screen is its chat open in this window, or the terminal tab resuming
- * it: the question is already in front of the person there, unless an
- * expanded side pane covers it. A conversation whose project the window does
- * not know yet is left out, since there is no page to open for it.
+ * On screen is its chat, or the terminal tab resuming it, as the page or in
+ * the side pane (`useOnScreen`): the question is already in front of the
+ * person there. A conversation whose project the window does not know yet is
+ * left out, since there is no page to open for it.
  */
 export function useAwaitingElsewhere(): Waiting[] {
   const byKey = useAwaiting((state) => state.byKey);
   const projects = useBoard((state) => state.projects);
   const sessions = useAgentSessions((state) => state.byProject);
   const terminals = useAgentTerminals((state) => state.sessions);
-  const covered = useSidePane((state) => state.expanded);
-  const {
-    slug: viewingSlug,
-    conversation: viewing,
-    sub,
-    terminalId,
-  } = useParams({ strict: false }) as {
-    slug?: string;
-    conversation?: string;
-    sub?: string;
-    terminalId?: string;
-  };
+  const { shown } = useOnScreen();
   return useMemo(() => {
     const out: Waiting[] = [];
     for (const entry of Object.values(byKey)) {
@@ -82,13 +71,13 @@ export function useAwaitingElsewhere(): Waiting[] {
         (item) => (item.id ?? item.slug) === entry.project,
       );
       if (!project) continue;
-      if (project.slug === viewingSlug && !covered) {
-        if (viewing === entry.conversation && !sub) continue;
-        const tab = terminalId
-          ? terminals[entry.project]?.find((item) => item.id === terminalId)
-          : undefined;
-        if (tab?.resume === entry.conversation) continue;
-      }
+      if (shown.includes(chatPath(project.slug, entry.conversation))) continue;
+      const resumed = terminals[entry.project]?.some(
+        (item) =>
+          item.resume === entry.conversation &&
+          shown.includes(terminalPath(project.slug, item.id)),
+      );
+      if (resumed) continue;
       const listed = sessions[entry.project]?.find(
         (session) => session.id === entry.conversation,
       );
@@ -108,17 +97,7 @@ export function useAwaitingElsewhere(): Waiting[] {
       });
     }
     return out.sort((a, b) => a.since.localeCompare(b.since));
-  }, [
-    byKey,
-    projects,
-    sessions,
-    terminals,
-    covered,
-    viewingSlug,
-    viewing,
-    sub,
-    terminalId,
-  ]);
+  }, [byKey, projects, sessions, terminals, shown]);
 }
 
 const AWAITING_ISLAND_ID = "awaiting";

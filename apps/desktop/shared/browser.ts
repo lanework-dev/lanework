@@ -27,7 +27,7 @@ export const browserChannels = {
   key: "browser:key",
   pressed: "browser:pressed",
   downloadRefused: "browser:download-refused",
-  cleared: "browser:cleared",
+  clearing: "browser:clearing",
   agent: "browser:agent",
   agentTab: "browser:agent-tab",
   agentCursor: "browser:agent-cursor",
@@ -165,8 +165,11 @@ export interface DesktopBrowserApi {
   /** The mouse went down in the page, which this document never sees. */
   onPressed: (listener: () => void) => () => void;
   onDownloadRefused: (listener: () => void) => () => void;
-  /** The profile was cleared and its pages closed: open them anew. */
-  onCleared: (listener: () => void) => () => void;
+  /**
+   * True as the profile starts to be cleared, its pages closed; false once
+   * that is over, done or failed: open them anew.
+   */
+  onClearing: (listener: (on: boolean) => void) => () => void;
   /** Which chat's agent has a tab, and how; null once none does. */
   onAgent: (
     listener: (tab: string, agent: BrowserAgent | null) => void,

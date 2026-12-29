@@ -40,7 +40,7 @@ import {
   setProjectDisabled,
   unmuteKind,
 } from "./project-prefs";
-import { seenAt, unseenPullCounts } from "./unseen-pulls";
+import { seenAt, unseenPullCounts, windowMoved } from "./unseen-pulls";
 
 /** Settings → Notifications, as saved (BE-10: once `notifications.json`). */
 function readSettings(): NotificationSettings {
@@ -83,10 +83,19 @@ export function allowsBanner(
   );
 }
 
-/** The path the window last said it shows (FE-70/D2a). */
+/** The path the window last said it is at. */
 let location: string | null = null;
 
-/** The path the window last said it shows; the resource log reads it. */
+/**
+ * The paths the window last said its user can see (FE-70/D2a): its own, unless
+ * the side panel covers it, and that of the chat in the panel (FE-306).
+ */
+let onScreen: readonly string[] = [];
+
+const isPath = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 2000;
+
+/** The path the window last said it is at; the resource log reads it. */
 export function windowLocation(): string | null {
   return location;
 }
@@ -170,10 +179,10 @@ export async function notify(options: NotifyOptions): Promise<void> {
   )
     return;
   if (!Notification.isSupported()) return;
-  const shown = [route, ...(options.onScreen ?? [])];
+  const about = [route, ...(options.onScreen ?? [])];
   if (
     BrowserWindow.getFocusedWindow() &&
-    (options.awayOnly || (location !== null && shown.includes(location)))
+    (options.awayOnly || about.some((path) => onScreen.includes(path)))
   )
     return;
   deliver(options.title, options.body, options.target, {
@@ -396,11 +405,15 @@ export function registerNotifications(
   });
 
   handle(notificationChannels.location, devUrl, (args): void => {
-    const [path] = args;
-    if (args.length !== 1 || typeof path !== "string" || path.length > 2000)
-      throw new Error("A path is required.");
+    const [path, shown] = args;
+    if (args.length !== 2 || !isPath(path) || !Array.isArray(shown))
+      throw new Error("A path and what is seen are required.");
+    if (shown.length > 8 || !shown.every(isPath))
+      throw new Error("What is seen must be a few paths.");
+    if (path !== location) windowMoved();
     location = path;
-    seenAt(path);
+    onScreen = shown;
+    seenAt(shown);
   });
 
   registerProjectChannels(devUrl);

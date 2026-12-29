@@ -4,7 +4,14 @@
 import { FileViewIcon, UndoIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "cn";
-import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import { isPageFile } from "#/../shared/browser";
 import { isOpenableUrl } from "#/../shared/conversation";
 import { OpenPageButton } from "#/components/shared/browser/open-page-button";
@@ -33,6 +40,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { PageContext } from "#/hooks/use-covered";
 import { fileSize } from "#/lib/file-size";
 import { resolveRepoLink } from "#/lib/repo-link";
 import { desktopSurface } from "#/server/desktop";
@@ -402,6 +410,7 @@ export function FileView({
     active ? state.buffers[active]?.text : undefined,
   );
 
+  const onPage = useContext(PageContext);
   const link = useFileLinks(active ?? "");
 
   if (!active)
@@ -459,19 +468,13 @@ export function FileView({
     );
   else if (bufferText === undefined)
     body = <DocumentSkeleton label="Reading the file" code />;
-  else if (pinned && pinned === storeActive)
-    // Two editors on one buffer would each save over what the other typed.
-    body = (
-      <RepoMessage
-        title="Open on the Files page"
-        description="Edit it there. It comes back here when that page shows another file."
-      />
-    );
   else {
-    // NOTE: The side panel's editor has a key of its own. Pierre throws when
-    // two editors hold one key, and the panel's and the Files page's can
-    // overlap for a moment while the route changes.
-    const editKey = `${floating ? "pane:" : ""}${slugNow ?? slug}#${folder}:${active}`;
+    // NOTE: The page, the side panel's Files and its file tabs each have a
+    // key of their own: Pierre throws when two editors hold one key, and the
+    // page's file may be in the panel too. They are kept in step by their
+    // one buffer (`file-editor.tsx`).
+    const place = onPage ? "" : floating ? "pane:" : "pane-files:";
+    const editKey = `${place}${slugNow ?? slug}#${folder}:${active}`;
     body = (
       <Suspense fallback={<DocumentSkeleton label="Opening the editor" code />}>
         <FileEditor

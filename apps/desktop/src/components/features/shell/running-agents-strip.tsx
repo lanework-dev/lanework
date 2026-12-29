@@ -6,12 +6,17 @@ import { AGENT_LABELS, type PowerSettings } from "#/../shared/conversation";
 import type { HarnessAgent } from "#/../shared/harness";
 import type { Project } from "#/../shared/projects";
 import { formatBytes } from "#/../shared/storage";
-import type { AgentCard, AgentSubagent } from "#/../shared/terminal";
+import {
+  type AgentCard,
+  type AgentSubagent,
+  isTerminalAgent,
+} from "#/../shared/terminal";
 import {
   ActivityLine,
   AgentStateMark,
   CardCount,
   RunTime,
+  type ShownSubagent,
   ACTIVITY_SMALL as SMALL,
   StepText,
   SubagentRows,
@@ -42,6 +47,7 @@ import { useAgentTerminals } from "#/stores/agent-terminals";
 import { useBoard } from "#/stores/board";
 import { useNewChats } from "#/stores/new-chats";
 import { useRunningAgents } from "#/stores/running-agents";
+import { useSidePane } from "#/stores/side-pane";
 
 /** How often memory is read while the popover is open. */
 const MEMORY_MS = 5000;
@@ -386,6 +392,21 @@ function AgentsList({
       });
   };
 
+  /** A sub-agent of `row`, in the side pane beside the chat (FE-303). */
+  const openSub = (row: AgentRow, project: Project, sub: ShownSubagent) => {
+    open(row, project);
+    // Until the stream names its transcript, its chat shows it.
+    if (!sub.agent || !isTerminalAgent(row.agent)) return;
+    if (!("conversation" in row.target)) return;
+    useSidePane.getState().openSubagent({
+      slug: project.slug,
+      conversation: row.target.conversation,
+      sub: sub.agent,
+      agent: row.agent,
+      title: sub.title,
+    });
+  };
+
   const stop = async (row: AgentRow) => {
     if (!row.stop) return;
     const { project, conversation } = row.stop;
@@ -434,6 +455,7 @@ function AgentsList({
         memory={hasFigure(row) ? figure(row.key) : memory === null ? null : 0}
         stopping={stoppingAll || stopping.has(row.key)}
         onOpen={project ? () => open(row, project) : undefined}
+        onOpenSub={project ? (sub) => openSub(row, project, sub) : undefined}
         onStop={() => void stop(row)}
       />
     );
@@ -518,6 +540,7 @@ function AgentLine({
   memory,
   stopping,
   onOpen,
+  onOpenSub,
   onStop,
 }: {
   row: AgentRow;
@@ -526,8 +549,9 @@ function AgentLine({
   /** Bytes; 0 for no figure, undefined while read, null for no column. */
   memory: number | null | undefined;
   stopping: boolean;
-  /** Absent when this window does not know its project. */
+  /** Absent, as `onOpenSub`, when this window does not know its project. */
   onOpen?: () => void;
+  onOpenSub?: (sub: ShownSubagent) => void;
   onStop: () => void;
 }) {
   const conversation =
@@ -648,7 +672,7 @@ function AgentLine({
           subs={subs}
           kind={row.agent}
           ring="ring-popover"
-          onOpen={onOpen}
+          onOpen={onOpenSub}
         />
       </div>
     </li>

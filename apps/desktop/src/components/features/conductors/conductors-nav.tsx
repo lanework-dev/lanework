@@ -197,6 +197,7 @@ export function ConductorsNav({
   const live = useConductorStatuses(project, conductors);
   const projectSessions = useAgentSessions((state) => state.byProject[project]);
   const unread = useAgentSessions((state) => state.unread);
+  const seenNow = useAgentSessions((state) => state.activeKeys);
   const setUnread = useAgentSessions((state) => state.setUnread);
   const releaseConductor = useAgentSessions((state) => state.releaseConductor);
   const openInTerminal = useOpenInTerminal(slug, project);
@@ -274,9 +275,9 @@ export function ConductorsNav({
     (isAssistantLead(lead) && onAssistantPage) ||
     (status.conversation !== null && viewing === status.conversation);
 
-  // A conductor that stops working while another screen is open keeps a
-  // still green dot until it is opened: otherwise the dot just goes out, and
-  // work left running in the background is easy to forget.
+  // A conductor that stops working while its chat is not on screen keeps a
+  // still green dot until it is: otherwise the dot just goes out, and work
+  // left running in the background is easy to forget.
   const seen = useRef<Record<string, ConductorState>>({});
   const conductorSession = (id: string, status: ConductorStatus) =>
     projectSessions?.find(
@@ -294,7 +295,7 @@ export function ConductorsNav({
       const session = conductorSession(lead.id, status);
       if (!session) continue;
       const isUnread = Boolean(unread[agentKey(session)]);
-      if (isCurrent(lead, status) || status.state !== "idle") {
+      if (seenNow.includes(agentKey(session)) || status.state !== "idle") {
         if (isUnread) setUnread(session, false, project);
       } else if ((was === "working" || was === "running") && !isUnread) {
         setUnread(session, true, project);

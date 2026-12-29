@@ -1,7 +1,7 @@
 import { FileAddIcon, Folder01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useParams } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DocumentSkeleton,
   SplitSkeleton,
@@ -128,13 +128,16 @@ export function FilesLayout({
   const [newFile, setNewFile] = useState(false);
   // FE-215: ⌘-click a name in the editor searches it.
   const findRequest = useFiles((state) => state.findRequest);
+  const covered = useCovered();
+  const view = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Taken once: back on Files, a closed search stays closed.
-    if (pinned || !findRequest || findRequest.seq <= findsOpened) return;
+    if (pinned || covered()) return;
+    if (!findRequest || findRequest.seq <= findsOpened) return;
     findsOpened = findRequest.seq;
     setSearching(true);
     setSearchFocus((was) => was + 1);
-  }, [findRequest, pinned]);
+  }, [findRequest, pinned, covered]);
 
   const { defaultLayout, onLayoutChanged } = usePersistedLayout(
     "lanework:files",
@@ -179,8 +182,9 @@ export function FilesLayout({
     confirmDiscard({
       reason: "switch",
       proceed: () => {
-        setChosen(path);
         saveFolder(slug, path);
+        // Read again by each Files view: the side panel's goes along.
+        useFiles.setState(({ revealSeq }) => ({ revealSeq: revealSeq + 1 }));
       },
     });
   };
@@ -214,14 +218,17 @@ export function FilesLayout({
   // menu leaves ⌘W and ⌘S unbound (`menu.ts`) so they reach the page, and
   // Pierre's editor keymap has neither. On `document`: the side panel's ⌘W
   // waits on `window` for a page that has none (`side-pane.keys.ts`).
-  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || covered()) return;
-      const inPinned =
-        event.target instanceof Element &&
-        event.target.closest("[data-pinned-file]") !== null;
-      if (inPinned !== Boolean(pinned)) return;
+      if (event.defaultPrevented || covered()) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      // The page and the side panel may each have a Files view: a key is the
+      // one's it is pressed in, and pressed in neither, the first one's.
+      const pressed =
+        event.target instanceof Element
+          ? event.target.closest("[data-files-view]")
+          : null;
+      if (pressed ? pressed !== view.current : pinned) return;
       // By `code`: with ⌥ held, macOS reports `key` as "ß".
       if (event.code === "KeyS" && !event.shiftKey) {
         event.preventDefault();
@@ -335,10 +342,7 @@ export function FilesLayout({
     );
 
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col"
-      data-pinned-file={pinned ? "" : undefined}
-    >
+    <div className="flex min-h-0 flex-1 flex-col" ref={view} data-files-view="">
       <div className="flex min-h-0 flex-1 flex-col">
         <ResizablePanelGroup
           id={tree ? "lanework:files" : "lanework:file"}

@@ -89,7 +89,6 @@ export function CommandPalette() {
     slug?: string;
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   };
   const slug = params.slug;
   const navigate = useNavigate();

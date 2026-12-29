@@ -32,6 +32,8 @@ interface BrowserState {
   agents: Record<string, BrowserAgent | undefined>;
   /** By tab key: where that agent's cursor stands, while it works (FE-287). */
   cursors: Record<string, AgentCursor | undefined>;
+  /** The profile is being cleared: no tab has a page meanwhile. */
+  clearing: boolean;
   /** Moves when the profile was cleared: every page is made again. */
   epoch: number;
 }
@@ -43,6 +45,7 @@ export const useBrowser = create<BrowserState>(() => ({
   focusing: null,
   agents: {},
   cursors: {},
+  clearing: false,
   epoch: 0,
 }));
 
@@ -52,7 +55,8 @@ export function pageHost(url: string | null | undefined): string | null {
 }
 
 export function setPage(tab: string, page: BrowserPage): void {
-  // A late report must not bring back a closed tab's page.
+  // A late report must not bring back a closed page, nor a closed tab's.
+  if (useBrowser.getState().clearing) return;
   if (!browserTabs(useSidePane.getState()).some(({ key }) => key === tab))
     return;
   useBrowser.setState(({ pages }) => ({ pages: { ...pages, [tab]: page } }));
@@ -195,14 +199,43 @@ export async function pickInto(tab: string): Promise<void> {
   }
 }
 
-/** The profile was cleared and its pages closed: each tab opens its own again. */
-export function reopenPages(): void {
-  const { pages, epoch } = useBrowser.getState();
+/**
+ * The profile is being cleared, its pages closed, or no longer is: each tab
+ * then opens the page it was at again.
+ */
+export function setClearing(on: boolean): void {
+  const { clearing, pages, epoch } = useBrowser.getState();
+  if (clearing === on) return;
   const pane = useSidePane.getState();
   for (const tab of browserTabs(pane)) {
     const page = pages[tab.key];
     if (page?.file) pane.setBrowserPage(tab.key, page.file);
     else if (isPageUrl(page?.url)) pane.setBrowserPage(tab.key, page.url);
   }
-  useBrowser.setState({ pages: {}, picking: null, epoch: epoch + 1 });
+  useBrowser.setState({
+    clearing: on,
+    pages: {},
+    picking: null,
+    epoch: epoch + 1,
+  });
+}
+
+/** Forget every cookie, sign-in and stored file of the pages, and say how it went. */
+export async function clearBrowsingData(): Promise<void> {
+  const surface = findDesktopSurface("browser");
+  if (!surface || useBrowser.getState().clearing) return;
+  // At once: main's own word of it comes a moment later.
+  setClearing(true);
+  try {
+    await surface.clear();
+    notify("success", "Browsing data cleared", { project: null });
+  } catch (error) {
+    console.error("Unable to clear the browsing data", error);
+    notify("error", "Could not clear the browsing data", {
+      description: "Some of it may still be there. Try again.",
+      project: null,
+    });
+  }
+  // Main says so too, unless it never got to it.
+  setClearing(false);
 }

@@ -1,11 +1,10 @@
 import {
   Alert02Icon,
-  ArrowLeft01Icon,
   CheckmarkCircle02Icon,
   StopCircleIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useEffect } from "react";
 import type { ConversationAgent } from "#/../shared/conversation";
 import { isTerminalAgent, type TerminalAgent } from "#/../shared/terminal";
 import { type Fact, Facts } from "#/components/shared/agents/facts";
@@ -19,13 +18,7 @@ import {
   FOOT_BAR_PANE,
 } from "#/components/shared/conversation/floating-foot";
 import { ReadOnlyBar } from "#/components/shared/conversation/read-only-bar";
-import {
-  WINDOW_TITLE,
-  WindowTitlebar,
-} from "#/components/shared/navigation/window-titlebar";
 import { TerminalKindIcon } from "#/components/shared/terminal/terminal-kind-icon";
-import { TERMINAL_KIND_LABELS } from "#/components/shared/terminal/terminal-kind-icon.constants";
-import { WorkingMark } from "#/components/shared/terminal/working-mark";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import {
   Empty,
@@ -36,12 +29,10 @@ import {
 } from "#/components/ui/empty";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { useSessionListing } from "#/hooks/use-session-listing";
-import { useAgentSessions } from "#/stores/agent-sessions";
-import { useAgentTerminals } from "#/stores/agent-terminals";
+import { subagentKey, useAgentSessions } from "#/stores/agent-sessions";
+import { subagentTabKey, useSidePane } from "#/stores/side-pane";
 import { SubagentTurns } from "./subagent-view.turns";
 import { useSubagentTranscript } from "./use-subagent-transcript";
-
-const ROUTE = "/_app/w/$slug/agents/sub/$conversation/$sub" as const;
 
 /** How long it ran, as a person reads it: `68s`, `4m 12s`, `1h 3m`. */
 function elapsed(from: string | null, to: string | null): string | null {
@@ -50,89 +41,31 @@ function elapsed(from: string | null, to: string | null): string | null {
 }
 
 /**
- * A sub-agent's transcript, read-only, drawn as a session's chat is: what it
- * was asked, its words and its tool calls, and what it reported back. What
- * it ran as stands where a session's composer would.
+ * A sub-agent's transcript, read-only, in a tab of the side pane beside its
+ * chat (FE-35, FE-303). Drawn as a session's chat is: what it was asked, its
+ * words and its tool calls, and what it reported back. How it went and what
+ * it ran as stand where a session's composer would.
  *
  * Nothing here resumes or stops it: a sub-agent has nothing of its own to
- * resume. The way back to the agent is its conversation, which the header's
- * link opens as the rail's row does (FE-35/D9): the tab running it, or else
- * its chat.
+ * resume. The tab has its name.
  */
-export interface SubagentEmbeddedProps {
-  slug: string;
-  conversation: string;
-  sub: string;
-  agent?: ConversationAgent;
-  run?: string | null;
-}
-
 export function SubagentView({
-  embedded,
-}: {
-  embedded?: SubagentEmbeddedProps;
-}) {
-  if (embedded) {
-    const agent = isTerminalAgent(embedded.agent) ? embedded.agent : "claude";
-    const run = embedded.run ?? null;
-    return (
-      <SubagentPage
-        key={`${agent}:${embedded.conversation}/${run ?? ""}/${embedded.sub}`}
-        slug={embedded.slug}
-        agent={agent}
-        conversation={embedded.conversation}
-        sub={embedded.sub}
-        run={run}
-        embedded
-      />
-    );
-  }
-  return <SubagentRouteView />;
-}
-
-function SubagentRouteView() {
-  const { slug, conversation, sub } = useParams({ from: ROUTE });
-  const { agent, run } = useSearch({ from: ROUTE });
-  // NOTE: Keyed by which sub-agent: the route stays mounted from one to the
-  // next, and the last one's folds (its prompt opened, its calls shown) are
-  // not this one's.
-  return (
-    <SubagentPage
-      key={`${agent}:${conversation}/${run ?? ""}/${sub}`}
-      slug={slug}
-      agent={agent}
-      conversation={conversation}
-      sub={sub}
-      run={run ?? null}
-    />
-  );
-}
-
-function SubagentPage({
   slug,
-  agent,
   conversation,
   sub,
+  agent: ranBy,
   run,
-  embedded = false,
 }: {
   slug: string;
-  agent: TerminalAgent;
   conversation: string;
   sub: string;
+  /** Whose conversation it is; Claude's when not said. */
+  agent: ConversationAgent | undefined;
   /** The workflow run it is an agent of (FE-01), or null. */
   run: string | null;
-  embedded?: boolean;
 }) {
+  const agent: TerminalAgent = isTerminalAgent(ranBy) ? ranBy : "claude";
   const project = useProjectKey(slug);
-  const navigate = useNavigate();
-  const { transcript, error } = useSubagentTranscript(
-    project,
-    agent,
-    conversation,
-    sub,
-    run,
-  );
   const parent = useAgentSessions((state) =>
     project
       ? state.byProject[project]?.find(
@@ -140,30 +73,34 @@ function SubagentPage({
         )
       : undefined,
   );
-  const liveTab = useAgentTerminals((state) => state.liveTab);
+  const listed = parent?.subagents.find((entry) => entry.id === sub);
+  // The rail may know first that it ended: a stopped one writes no more.
+  const going = useAgentSessions((state) =>
+    parent && listed
+      ? (state.live[subagentKey(parent, listed)] ?? listed.working)
+      : undefined,
+  );
+  const { transcript, error } = useSubagentTranscript(
+    project,
+    agent,
+    conversation,
+    sub,
+    run,
+    run ? `${parent?.background.running}` : `${going}`,
+  );
   // Its parent conversation, and the sub-agent's title, are the listing's.
   useSessionListing(project, true);
 
-  const listed = parent?.subagents.find((entry) => entry.id === sub);
   const title = transcript?.title ?? listed?.title ?? "Sub-agent";
   const working = transcript?.working ?? false;
-  const label = TERMINAL_KIND_LABELS[agent];
-
-  const openParent = () => {
-    if (!project || !parent) return;
-    void liveTab(project, parent).then((tab) => {
-      if (tab)
-        void navigate({
-          to: "/w/$slug/agents/$terminalId",
-          params: { slug, terminalId: tab.id },
-        });
-      else
-        void navigate({
-          to: "/w/$slug/agents/chat/$conversation",
-          params: { slug, conversation: parent.id },
-        });
-    });
-  };
+  const read = transcript !== null;
+  // Its tab's mark, for one the rail does not list: a workflow's agent.
+  useEffect(() => {
+    if (read)
+      useSidePane
+        .getState()
+        .setSubagentWorking(subagentTabKey(slug, conversation, sub), working);
+  }, [read, working, slug, conversation, sub]);
 
   // How it went, then what ran it, as far as they are known.
   const outcome: Fact[] = [];
@@ -182,7 +119,7 @@ function SubagentPage({
         ? {
             key: "status",
             label: "Status",
-            // The rail's dot for one still going: the spinner is the header's.
+            // The rail's dot for one still going: the spinner is the tab's.
             mark: (
               <span
                 aria-hidden="true"
@@ -190,7 +127,7 @@ function SubagentPage({
               />
             ),
             text: "Working",
-            className: "text-foreground font-medium",
+            className: "text-foreground shrink-0 font-medium",
           }
         : report
           ? {
@@ -198,14 +135,14 @@ function SubagentPage({
               label: "Status",
               icon: CheckmarkCircle02Icon,
               text: "Done",
-              className: "text-tone-emerald font-medium",
+              className: "text-tone-emerald shrink-0 font-medium",
             }
           : {
               key: "status",
               label: "Status",
               icon: StopCircleIcon,
               text: "Ended",
-              className: "text-foreground font-medium",
+              className: "text-foreground shrink-0 font-medium",
             },
     );
     const took = elapsed(startedAt, endedAt);
@@ -229,16 +166,23 @@ function SubagentPage({
         key: "type",
         label: "Agent type",
         text: type,
+        className: "hidden @[26rem]:flex",
       });
     if (model)
       ranAs.push({
         key: "model",
         label: "Model",
-        // As the composer names its model: by its harness's mark.
-        mark: <TerminalKindIcon kind={agent} className="size-3.5 shrink-0" />,
+        // As the composer names its model: by its harness's mark, whose room
+        // the name takes in a narrow pane.
+        mark: (
+          <TerminalKindIcon
+            kind={agent}
+            className="hidden size-3.5 shrink-0 @[20rem]:block"
+          />
+        ),
         text: modelLabel(model),
         title: `Model: ${model}`,
-        className: "text-foreground shrink-0",
+        className: "text-foreground",
       });
   }
 
@@ -251,52 +195,8 @@ function SubagentPage({
     >
       <section
         aria-label={`Sub-agent — ${title}`}
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+        className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        {/* In the window's title bar, as the agent's own view is: the bar
-            drags the window and clears its controls. */}
-        {!embedded && (
-          <WindowTitlebar>
-            {parent && (
-              <>
-                {/* Back, its conversation's title only in the tooltip, as a
-                    worker's (the sub-agent's own name has the bar). */}
-                <button
-                  type="button"
-                  onClick={openParent}
-                  aria-label={`Back to its conversation, “${parent.title}”, in ${label}`}
-                  title={`Back to “${parent.title}”`}
-                  className="text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors"
-                >
-                  <HugeiconsIcon
-                    icon={ArrowLeft01Icon}
-                    className="size-3.5 shrink-0"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                  Back
-                </button>
-                <span
-                  aria-hidden="true"
-                  className="bg-border h-3.5 w-px shrink-0"
-                />
-              </>
-            )}
-            {working ? (
-              <span role="img" aria-label="Working" className="flex shrink-0">
-                <WorkingMark />
-              </span>
-            ) : (
-              <TerminalKindIcon kind={agent} className="size-[13px] shrink-0" />
-            )}
-            <h1
-              className={`${WINDOW_TITLE} ${working ? "text-shimmer" : ""}`}
-              title={title}
-            >
-              {title}
-            </h1>
-          </WindowTitlebar>
-        )}
         {!transcript ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {error && (
@@ -319,7 +219,6 @@ function SubagentPage({
               agent={agent}
               slug={slug}
               conversation={conversation}
-              embedded={embedded}
               before={
                 <>
                   {transcript.truncated && (
@@ -348,15 +247,13 @@ function SubagentPage({
                 )
               }
             />
-            <FloatingFoot
-              cover={FOOT_BAR_PANE.cover}
-              className={embedded ? FOOT_BAR_PANE.className : "px-8 pb-3"}
-            >
+            <FloatingFoot {...FOOT_BAR_PANE}>
               <ReadOnlyBar
                 data-testid="subagent-meta"
-                end={<Facts facts={ranAs} inline />}
+                // In a narrow pane it gives way first: how it went matters more.
+                end={<Facts facts={ranAs} inline className="shrink-[999]" />}
               >
-                <Facts facts={outcome} inline className="shrink-0" />
+                <Facts facts={outcome} inline />
               </ReadOnlyBar>
             </FloatingFoot>
           </div>

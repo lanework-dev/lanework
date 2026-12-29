@@ -72,8 +72,8 @@ const board = {
 /**
  * A stand-in `claude` that answers every turn with "pong": at once, or after
  * `slow <ms>`; `ask` waits for a permission first; `follow the steps` makes the
- * tool calls the test writes to `steps.jsonl`, each until the next is written,
- * and `delegate` starts such a session as a conductor does. Each launch logs
+ * tool calls the test writes to `steps.jsonl`, each until the next is written
+ * (a sub-agent's names its `transcript`), and `delegate` starts such a session as a conductor does. Each launch logs
  * its pid, its conversation and whether it resumed one; each Stop is a line of
  * `interrupts.log`.
  */
@@ -146,9 +146,11 @@ const turn = async (message) => {
       const step = await stepAt(at);
       if (step.done) break;
       const tool = "toolu_" + randomUUID();
-      const say = line({ type: "assistant", message: { id: "msg_" + randomUUID(), role: "assistant", content: [{ type: "tool_use", id: tool, ...step }] } });
+      const { transcript, ...made } = step;
+      const say = line({ type: "assistant", message: { id: "msg_" + randomUUID(), role: "assistant", content: [{ type: "tool_use", id: tool, ...made }] } });
       keep(say);
       out({ ...say, session_id: id });
+      if (transcript) out({ type: "system", subtype: "task_started", task_id: transcript, tool_use_id: tool, session_id: id });
       await stepAt(at + 1);
       const result = line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: "ok" }] } });
       keep(result);
@@ -269,6 +271,7 @@ async function open() {
   });
   return {
     app,
+    profile,
     plane,
     launches,
     /** The conversations whose turn was told to stop, one entry for each Stop. */
@@ -277,8 +280,11 @@ async function open() {
         .split("\n")
         .filter(Boolean),
     /** The next call of the session that follows the steps. */
-    step: (call: { name: string; input: object } | { done: true }) =>
-      appendFile(join(profile, "steps.jsonl"), `${JSON.stringify(call)}\n`),
+    step: (
+      call:
+        | { name: string; input: object; transcript?: string }
+        | { done: true },
+    ) => appendFile(join(profile, "steps.jsonl"), `${JSON.stringify(call)}\n`),
     close: async () => {
       await app.close();
       await plane.close();
@@ -375,6 +381,79 @@ test("the bar counts the agents of every project, opens them and stops the idle 
   }
 });
 
+test("FE-303: a running sub-agent in the list opens its chat, and its own tab beside it, in its own project", async () => {
+  test.setTimeout(60_000);
+  const { app, step, profile, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    const chat = await start(page, "ws-beta", "Please follow the steps");
+    const subagents = join(
+      profile,
+      "agent-home",
+      ".claude",
+      "projects",
+      (await realpath(join(profile, "beta"))).replace(/[^A-Za-z0-9]/g, "-"),
+      chat,
+      "subagents",
+    );
+    await mkdir(subagents, { recursive: true });
+    await writeFile(
+      join(subagents, "agent-abc123.jsonl"),
+      `${JSON.stringify({ type: "user", isSidechain: true, message: { content: "Read the notes" } })}\n`,
+    );
+    await writeFile(
+      join(subagents, "agent-abc123.meta.json"),
+      JSON.stringify({ agentType: "Explore", description: "Read the notes" }),
+    );
+    await step({
+      name: "Agent",
+      input: { description: "Read the notes", subagent_type: "Explore" },
+      transcript: "abc123",
+    });
+
+    const strip = page.getByTestId("running-agents");
+    await expect(strip).toHaveAccessibleName(/^Running agents: 1 working/);
+    await strip.click();
+    const details = page.getByTestId("running-agents-details");
+    const sub = details
+      .getByRole("list", { name: "Sub-agents" })
+      .getByRole("button");
+    await expect(sub).toContainText("Explore: Read the notes");
+    await sub.click();
+    await expect(page).toHaveURL(new RegExp(`/w/beta/agents/chat/${chat}$`));
+    await expect(details).toHaveCount(0);
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await expect(pane.getByRole("tab")).toHaveText(["Read the notes"]);
+    await expect(
+      pane.getByRole("region", { name: /^Sub-agent — / }),
+    ).toContainText("Read the notes");
+    // Its row above the composer shows the same tab, and the chat stays.
+    await pane.getByRole("button", { name: "New tab" }).click();
+    await page
+      .getByRole("main")
+      .getByTestId("chat-foot")
+      .getByRole("button", { name: /Explore: Read the notes/ })
+      .click();
+    await expect(pane.getByRole("tab", { selected: true })).toHaveText(
+      "Read the notes",
+    );
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expect(page).toHaveURL(new RegExp(`/w/beta/agents/chat/${chat}$`));
+    // From the list again, with the pane over that very chat: both are seen.
+    await pane.getByRole("button", { name: "Expand panel" }).click();
+    await strip.click();
+    await sub.click();
+    await expect(
+      pane.getByRole("button", { name: "Expand panel" }),
+    ).toBeVisible();
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await step({ done: true });
+  } finally {
+    await close();
+  }
+});
+
 test("FE-302: a chat under the expanded pane takes no key, and asks on the island", async () => {
   test.setTimeout(60_000);
   const { app, step, stops, close } = await open();
@@ -440,6 +519,103 @@ test("FE-302: a chat under the expanded pane takes no key, and asks on the islan
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.keyboard.press("Escape");
     await expect.poll(stops).toEqual([chat]);
+  } finally {
+    await close();
+  }
+});
+
+test("FE-306: a chat under the expanded pane ends as one not looked at; one in the pane is seen", async () => {
+  test.setTimeout(90_000);
+  const { app, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    // The windows of a test are hidden, and an unsigned app shows no banner.
+    await app.evaluate(({ BrowserWindow, Notification }) => {
+      const titles: string[] = [];
+      (globalThis as { banners?: string[] }).banners = titles;
+      BrowserWindow.getFocusedWindow = () => BrowserWindow.getAllWindows()[0];
+      Notification.isSupported = () => true;
+      Notification.prototype.show = function () {
+        titles.push(this.title);
+      };
+    });
+    const banners = () =>
+      app.evaluate(() => (globalThis as { banners?: string[] }).banners ?? []);
+    await page.evaluate(() =>
+      (window as unknown as { desktop: DesktopApi }).desktop.notifications.set(
+        "sessions",
+        "push",
+      ),
+    );
+    await chooseProject(page, "Alpha");
+    const chat = await start(page, "ws-alpha", "Notes");
+    await page.goto(`app://lanework/w/alpha/agents/chat/${chat}`);
+    const main = page.getByRole("main");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const shrink = pane.getByRole("button", { name: "Shrink panel" });
+    const unread = page.getByRole("button", { name: /^Open “.*unread$/ });
+    const island = page.getByTestId("awaiting-island");
+    const say = async (view: typeof main, text: string) => {
+      const field = view.getByRole("textbox", { name: /^Message/ }).first();
+      await field.fill(text);
+      await field.press("Enter");
+    };
+    /** Its answer is in, and all that its end sets off has had its time. */
+    const ended = async (text: string) => {
+      await expect(
+        page.getByText(`pong to ${text}`, { exact: true }),
+      ).toHaveCount(1);
+      await page.waitForTimeout(1_500);
+    };
+    await ended("Notes");
+    await page.getByRole("button", { name: /^Show sessions/ }).click();
+    await expect(
+      page.getByRole("button", { name: "Open “Notes”" }),
+    ).toBeVisible();
+
+    // On screen: no banner, no mark.
+    await say(main, "slow 1500 seen");
+    await ended("slow 1500 seen");
+    expect(await banners()).toEqual([]);
+    await expect(unread).toHaveCount(0);
+
+    // Covered: both, until the pane shrinks and it is seen again.
+    await page.locator("body").press("ControlOrMeta+t");
+    await say(main, "slow 2500 covered");
+    await expand.click();
+    await expect.poll(banners).toEqual(["Claude finished"]);
+    await expect(unread).toHaveCount(1);
+    await shrink.click();
+    await expect(unread).toHaveCount(0);
+    await say(main, "slow 1500 back");
+    await ended("slow 1500 back");
+    expect(await banners()).toHaveLength(1);
+    await expect(unread).toHaveCount(0);
+
+    // A chat of the pane's own is seen, over the page or beside it.
+    await page.getByTestId("side-pane-tile-side-chat").click();
+    await say(pane, "Aside");
+    await ended("Aside");
+    const seen = (await banners()).length;
+    await expect(unread).toHaveCount(0);
+    for (const button of [expand, shrink]) {
+      await button.click();
+      const text = `slow 1500 ${button === expand ? "over" : "beside"}`;
+      await say(pane, text);
+      await ended(text);
+      expect(await banners()).toHaveLength(seen);
+      await expect(unread).toHaveCount(0);
+    }
+    // Its question is in front of the user; behind another tab it is not.
+    await say(pane, "ask me");
+    await expect(
+      pane.getByRole("button", { name: "Allow", exact: true }),
+    ).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(island).toHaveCount(0);
+    await pane.getByTestId("side-pane-new-tab").click();
+    await expect(island).toContainText("Claude needs permission");
   } finally {
     await close();
   }

@@ -23,7 +23,9 @@ export function useSubagentTranscript(
   conversation: string,
   sub: string,
   /** The workflow run it is an agent of (FE-01), or null. */
-  run: string | null = null,
+  run: string | null,
+  /** Read again when it changes: one may end without a write of its own. */
+  cue: string,
 ): { transcript: SubagentTranscript | null; error: string | null } {
   // What its activity names it: a workflow's agent by its run too.
   const which = run ? workflowAgentKey(run, sub) : sub;
@@ -34,6 +36,7 @@ export function useSubagentTranscript(
     error: string | null;
   }>({ key: "", transcript: null, error: null });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `cue` is the cue to read again
   useEffect(() => {
     const surface = window.desktop?.terminal;
     if (!project || !surface) return;
@@ -82,7 +85,7 @@ export function useSubagentTranscript(
       gone = true;
       off();
     };
-  }, [key, project, agent, conversation, sub, run, which]);
+  }, [key, project, agent, conversation, sub, run, which, cue]);
 
   // Another sub-agent's, still on screen from before: none yet.
   return state.key === key

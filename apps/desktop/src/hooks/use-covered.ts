@@ -11,8 +11,15 @@ export const PageContext = createContext(false);
  * `inert` keeps the focus out of a covered page, not such a listener, and
  * nobody means a page they cannot see. The same component in a tab of the
  * panel is told no. The function never changes, so an effect may hold it.
+ * Whether a chat is being looked at is `useOnScreen`'s to say.
  */
 export function useCovered(): () => boolean {
   const page = useContext(PageContext);
   return useCallback(() => page && useSidePane.getState().expanded, [page]);
+}
+
+/** The same, for what has to act as it is covered and uncovered. */
+export function useIsCovered(): boolean {
+  const page = useContext(PageContext);
+  return useSidePane((state) => page && state.expanded);
 }

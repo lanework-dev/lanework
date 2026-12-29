@@ -180,10 +180,14 @@ export function onNavigate(listener: () => void): void {
   navigated = listener;
 }
 
-/** The window moved to `path`; a project's Pull requests tab clears its count. */
-export function seenAt(path: string): void {
+/** The window moved to another screen. */
+export function windowMoved(): void {
   navigated();
-  onScreen = pullsSlug(path);
+}
+
+/** The user sees `paths`; a project's Pull requests tab clears its count. */
+export function seenAt(paths: readonly string[]): void {
+  onScreen = paths.map(pullsSlug).find((slug) => slug !== null) ?? null;
   if (!onScreen || !store) return;
   if (markSeen(onScreen)) {
     persist(store);

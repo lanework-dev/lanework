@@ -1,6 +1,6 @@
 import { Refresh01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useLocation, useParams, useSearch } from "@tanstack/react-router";
+import { useLocation, useParams } from "@tanstack/react-router";
 import {
   type ReactNode,
   useEffect,
@@ -75,8 +75,8 @@ let focusRefreshed = 0;
 /**
  * Whose usage the strip shows.
  *
- * The agent on screen in the main view: a running agent, a sub-agent's
- * conversation, or a chat. Null for any other page (FE-54/D1b).
+ * The agent on screen in the main view: a running agent or a chat. Null for
+ * any other page (FE-54/D1b).
  *
  * NOTE: The chat pages (`agents/chat/…`) say whose they are through
  * {@link useChatAgent}: a conversation its CLI's, the new page the one its
@@ -86,11 +86,9 @@ function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
   const chat = useLocation({
     select: (location) => location.pathname.includes("/agents/chat/"),
   });
-  const { terminalId, sub } = useParams({ strict: false }) as {
+  const { terminalId } = useParams({ strict: false }) as {
     terminalId?: string;
-    sub?: string;
   };
-  const { agent: subAgent } = useSearch({ strict: false });
   const viewed = useAgentTerminals((state) =>
     terminalId
       ? state.sessions[project]?.find((entry) => entry.id === terminalId)?.kind
@@ -98,7 +96,6 @@ function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
   );
   const chatAgent = useChatAgent();
   if (terminalId) return usageAgent(viewed);
-  if (sub) return usageAgent(subAgent);
   if (chat)
     return chatAgent === "antigravity"
       ? chatAgent

@@ -1,6 +1,11 @@
 import { useEffect } from "react";
-import type { AgentSession } from "#/../shared/terminal";
-import type { SidePaneTab } from "#/stores/side-pane";
+import {
+  type AgentSession,
+  isTerminalAgent,
+  workflowAgentKey,
+} from "#/../shared/terminal";
+import { subagentKey } from "#/stores/agent-sessions";
+import type { SidePaneSubagentTab, SidePaneTab } from "#/stores/side-pane";
 import { useSidePane } from "#/stores/side-pane";
 
 /**
@@ -53,5 +58,91 @@ export function TaskTabsWatch({
       gone = true;
     };
   }, [slug, project, conversation, running, total]);
+  return null;
+}
+
+/** The rail's row of a sub-agent. A workflow's agent has none (FE-01/D5). */
+function listedRow(
+  tab: SidePaneSubagentTab,
+  sessions: AgentSession[] | undefined,
+) {
+  if (tab.run) return null;
+  const session = sessions?.find((entry) => entry.id === tab.conversation);
+  const sub = session?.subagents.find((entry) => entry.id === tab.sub);
+  return session && sub ? { session, sub } : null;
+}
+
+/** Whether a sub-agent's tab spins: as its row does, else as last read. */
+export function isSubagentWorking(
+  tab: SidePaneSubagentTab,
+  sessions: AgentSession[] | undefined,
+  live: Record<string, boolean>,
+): boolean {
+  const row = listedRow(tab, sessions);
+  if (!row) return tab.working ?? false;
+  return live[subagentKey(row.session, row.sub)] ?? row.sub.working;
+}
+
+/**
+ * The tabs of working sub-agents that neither the rail lists nor a view
+ * reads now: the tab on screen reads its own transcript (`SubagentView`).
+ */
+export function unreadSubagents(
+  tabs: SidePaneTab[],
+  active: SidePaneTab,
+  sessions: AgentSession[] | undefined,
+): SidePaneSubagentTab[] {
+  return tabs.filter(
+    (tab) =>
+      tab.kind === "subagent" &&
+      tab.key !== active.key &&
+      tab.working === true &&
+      !listedRow(tab, sessions),
+  ) as SidePaneSubagentTab[];
+}
+
+/**
+ * Keeps the mark of one such tab right: read once it is hidden, and again
+ * when a task of its conversation may have ended; its own writes say the rest.
+ */
+export function SubagentTabWatch({
+  tab,
+  project,
+  session,
+}: {
+  tab: SidePaneSubagentTab;
+  project: string;
+  session: AgentSession | undefined;
+}) {
+  const { key, conversation, sub, agent = "claude", run = null } = tab;
+  const running = session?.background.running;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the count is the cue to read
+  useEffect(() => {
+    const surface = window.desktop?.terminal;
+    if (!surface || !isTerminalAgent(agent)) return;
+    let gone = false;
+    const tell = (working: boolean) => {
+      if (!gone) useSidePane.getState().setSubagentWorking(key, working);
+    };
+    surface
+      .agentSubagent(project, agent, conversation, sub, run)
+      .then((transcript) => tell(transcript.working))
+      // The mark stays as it was: opening the tab says what is wrong.
+      .catch(() => {});
+    const which = run ? workflowAgentKey(run, sub) : sub;
+    const off = surface.onAgentActivity((activity) => {
+      if (
+        activity.project === project &&
+        activity.agent === agent &&
+        activity.id === conversation &&
+        activity.subagent === which
+      )
+        tell(activity.working);
+    });
+    return () => {
+      gone = true;
+      off();
+    };
+  }, [key, project, agent, conversation, sub, run, running]);
   return null;
 }

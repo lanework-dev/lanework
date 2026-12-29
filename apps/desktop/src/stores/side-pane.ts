@@ -18,6 +18,8 @@ export type SidePaneItem =
       sub: string;
       agent?: ConversationAgent;
       run?: string | null;
+      /** As its transcript was last read; the rail's listing is newer. */
+      working?: boolean;
       title?: string;
     }
   | {
@@ -111,6 +113,7 @@ export type SidePaneItem =
     };
 
 export type SidePaneTab = SidePaneItem & { key: string };
+export type SidePaneSubagentTab = Extract<SidePaneTab, { kind: "subagent" }>;
 export type SidePaneTaskTab = Extract<SidePaneTab, { kind: "task" }>;
 export type SidePaneFileTab = Extract<SidePaneTab, { kind: "file" }>;
 export type SidePaneBrowserTab = Extract<SidePaneTab, { kind: "browser" }>;
@@ -296,6 +299,8 @@ interface SidePaneState {
   openSubagent: (
     item: Omit<Extract<SidePaneItem, { kind: "subagent" }>, "kind">,
   ) => void;
+  /** Whether a sub-agent's tab still works, as last read, for its mark. */
+  setSubagentWorking: (key: string, working: boolean) => void;
   /** Shows a background task of `conversation`: one tab per task. */
   openTask: (slug: string, conversation: string, task: BackgroundTask) => void;
   /** Conversation `conversation`'s tasks as now read, for the tabs of them. */
@@ -373,6 +378,15 @@ function openIn(
     tabs: upsertTab(state.tabs, tab, replaceKey),
     activeId: tab.key,
   };
+}
+
+/** The tab `slug`'s panel has in front, or null with none. */
+export function frontTab(
+  { tabs, activeId }: Pick<SidePaneState, "tabs" | "activeId">,
+  slug: string | undefined,
+): SidePaneTab | null {
+  const own = tabs.filter((tab) => tab.slug === slug);
+  return own.find((tab) => tab.key === activeId) ?? own[0] ?? null;
 }
 
 /** Every Browser tab, of every project: their pages stay open (FE-286). */
@@ -457,6 +471,8 @@ export const useSidePane = create<SidePaneState>((set) => ({
   openSubagent: (item) =>
     set((state) => {
       const key = subagentTabKey(item.slug, item.conversation, item.sub);
+      if (state.slug !== item.slug)
+        return openIn(state, item.slug, { kind: "subagent", ...item, key });
       const existing = state.tabs.find((tab) => tab.key === key);
       if (existing) {
         const updated = state.tabs.map((tab) =>
@@ -476,6 +492,14 @@ export const useSidePane = create<SidePaneState>((set) => ({
         tabs: [...state.tabs, { kind: "subagent", ...item, key }],
         activeId: key,
       };
+    }),
+  setSubagentWorking: (key, working) =>
+    set((state) => {
+      const at = state.tabs.findIndex((tab) => tab.key === key);
+      const tab = state.tabs[at];
+      if (tab?.kind !== "subagent" || (tab.working ?? false) === working)
+        return state;
+      return { tabs: state.tabs.with(at, { ...tab, working }) };
     }),
   openTask: (slug, conversation, task) =>
     set((state) => {

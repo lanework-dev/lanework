@@ -292,16 +292,22 @@ function Notice({
   description,
   children,
 }: {
-  icon: IconSvgElement;
+  /** The spinner, for something under way. */
+  icon: IconSvgElement | "busy";
   title: string;
   description: string;
   children?: ReactNode;
 }) {
+  const busy = icon === "busy";
   return (
-    <Empty>
+    <Empty role={busy ? "status" : undefined}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden="true" />
+          {busy ? (
+            <Spinner kind="scanning" />
+          ) : (
+            <HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden="true" />
+          )}
         </EmptyMedia>
         <EmptyTitle className="max-w-full break-words">{title}</EmptyTitle>
         <EmptyDescription className="max-w-full break-words">
@@ -407,7 +413,8 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
   const page = useBrowser((state) => state.pages[tab.key]);
   const picking = useBrowser((state) => state.picking === tab.key);
   const outside = useOutsideName();
-  const [clearing, setClearing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const clearing = useBrowser((state) => state.clearing);
   // A page has no address of its own until it starts to load.
   // An agent's tab is blank until main has it (BE-77).
   const file = (page ? page.file : tab.file) ?? null;
@@ -540,7 +547,10 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
                 Open in {outside}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => setClearing(true)}>
+            <DropdownMenuItem
+              disabled={clearing}
+              onClick={() => setAsking(true)}
+            >
               <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.8} />
               Clear browsing data
             </DropdownMenuItem>
@@ -548,7 +558,13 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
         </DropdownMenu>
       </div>
       <AgentBar tab={tab.key} />
-      {url || file ? (
+      {clearing ? (
+        <Notice
+          icon="busy"
+          title="Clearing browsing data"
+          description="Pages open again once it is done."
+        />
+      ) : url || file ? (
         <PageSlot tab={tab.key} page={page} />
       ) : (
         <Notice
@@ -557,7 +573,7 @@ export function BrowserTab({ tab }: { tab: SidePaneBrowserTab }) {
           description="Type an address, or open one of this project’s ports."
         />
       )}
-      <ClearBrowsingData open={clearing} onOpenChange={setClearing} />
+      <ClearBrowsingData open={asking} onOpenChange={setAsking} />
     </section>
   );
 }

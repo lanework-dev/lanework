@@ -26,12 +26,14 @@ import {
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCovered } from "#/hooks/use-covered";
 import { useDark } from "#/hooks/use-dark";
 import {
   configuredIndent,
   INDENT_CONFIG_FILES,
   type IndentConfigs,
 } from "#/lib/indent-config";
+import { textChange } from "#/lib/text-change";
 import { desktopSurface } from "#/server/desktop";
 import {
   ASSISTANT_HANDOFF,
@@ -278,6 +280,7 @@ export function FileEditor({
 }) {
   const dark = useDark();
   const view = useRef<CodeViewHandle<undefined, undefined>>(null);
+  const pane = useRef<HTMLDivElement>(null);
   const revealAt = useFiles((state) => state.revealAt);
   const clearReveal = useFiles((state) => state.clearReveal);
   const edit = useFiles((state) => state.edit);
@@ -474,8 +477,11 @@ export function FileEditor({
   // A ⌘⇧F result or a Markdown link asked for a line (FE-149, FE-230): scroll
   // there and put the caret on it, once. CodeView needs a few frames to lay out
   // the text it just got, so the request waits for the editor, then clears.
+  // With the file in the side panel too, both go there, and the one whose
+  // tree or search asked takes the caret.
+  const covered = useCovered();
   useEffect(() => {
-    if (!revealAt || revealAt.path !== path) return;
+    if (!revealAt || revealAt.path !== path || covered()) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
@@ -491,26 +497,76 @@ export function FileEditor({
         lineNumber: line,
         align: "center",
       });
-      if (editor) editor.focus({ lineNumber: line, preventScroll: true });
-      else
+      const own = pane.current?.closest(FILES_VIEW);
+      const asked =
+        document.querySelectorAll(FILES_VIEW).length === 1 ||
+        own?.contains(document.activeElement);
+      if (!editor)
         view.current?.setSelectedLines({
           id: path,
           range: { start: line, end: line },
         });
-      clearReveal();
+      else if (asked) editor.focus({ lineNumber: line, preventScroll: true });
+      // A frame later, once the other view has been there.
+      requestAnimationFrame(clearReveal);
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [revealAt, path, clearReveal]);
+  }, [revealAt, path, clearReveal, covered]);
+
+  // The same file may be open in two editors, on the Files page and in the
+  // side panel (FE-306). The buffer is one: what is typed in the other is
+  // made here as an edit of this one, so its caret and its undo stay, and
+  // neither ever saves over what the other typed.
+  /** The text this editor has, as given to it or last typed in it. */
+  const held = useRef(text);
+  const following = useRef(false);
+  useEffect(() => {
+    // A text the store put in anew came with the render of its revision.
+    held.current = text;
+    let frame = 0;
+    const follow = () => {
+      cancelAnimationFrame(frame);
+      const buffer = useFiles.getState().buffers[path];
+      if (!buffer || buffer.revision !== revision) return;
+      if (buffer.text === held.current) return;
+      const editor = view.current?.getEditor(path);
+      const document = editor?.getEditState()?.document;
+      if (!editor || !document) {
+        // Not laid out yet.
+        frame = requestAnimationFrame(follow);
+        return;
+      }
+      held.current = buffer.text;
+      const change = textChange(document.getText(), buffer.text);
+      if (!change) return;
+      following.current = true;
+      try {
+        const [start, end] = document.positionsAt([change.start, change.end]);
+        editor.applyEdits([{ range: { start, end }, newText: change.text }]);
+      } finally {
+        following.current = false;
+      }
+    };
+    follow();
+    const stop = useFiles.subscribe(follow);
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  }, [path, revision, text]);
 
   const getEditStateKey = useCallback(() => editKey, [editKey]);
   const onItemEditChange = useCallback(
-    (event: { file: { contents: string } }) => edit(path, event.file.contents),
+    (event: { file: { contents: string } }) => {
+      // The buffer's own text, on its way in.
+      if (following.current) return;
+      held.current = event.file.contents;
+      edit(path, held.current);
+    },
     [edit, path],
   );
   const onItemEditComplete = useCallback(() => "accept" as const, []);
-
-  const pane = useRef<HTMLDivElement>(null);
 
   // Back on a file, it opens where it was left, down and across: its
   // scroll is kept by key while the app runs. Not when a search result
@@ -610,6 +666,9 @@ export function FileEditor({
     </EditProvider>
   );
 }
+
+/** A whole Files view, tree and all: the page's, or the side panel's. */
+const FILES_VIEW = "[data-files-view]";
 
 /** Each open file's scroll, by edit key, while the app runs. */
 const scrolls = new Map<string, { top: number; left: number }>();

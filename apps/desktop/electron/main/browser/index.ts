@@ -96,12 +96,14 @@ export function registerBrowser(devUrl?: string): void {
   });
   handle(browserChannels.clear, devUrl, async (args) => {
     arity(args, 0);
+    broadcast(browserChannels.clearing, true);
     // Closed first: an open page could write back what it holds.
     for (const { contents } of allGuests()) contents.close();
     try {
+      // NOTE: 20 ms on an idle Mac, over 20 s on a busy one (FE-306).
       await clearProfile();
     } finally {
-      broadcast(browserChannels.cleared, null);
+      broadcast(browserChannels.clearing, false);
     }
   });
   handle(browserChannels.control, devUrl, (args, sender) => {

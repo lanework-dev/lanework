@@ -711,6 +711,123 @@ test("FE-302: under the expanded side panel Files takes no key, and ⌘W is the 
   }
 });
 
+test("FE-306: one file on the Files page and in the side panel is one draft, whichever takes the keys", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "scratch.txt"), "one\ntwo\nthree\n");
+  await writeFile(join(repo, "page.html"), "drei\nvier\n");
+  const { page, cleanup } = await open(repo);
+  const onDisk = () => readFile(join(repo, "scratch.txt"), "utf8");
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    const main = page.getByRole("main");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await page.getByRole("treeitem", { name: "scratch.txt" }).click();
+    await expect(main.getByText("two", { exact: true })).toBeVisible();
+    const revert = (view: Locator) =>
+      view.getByRole("button", { name: "Revert File" });
+    /** The text of each line, as `view`'s editor draws it. */
+    const lines = (view: Locator) =>
+      view.locator("[data-content] [data-line]").allInnerTexts();
+    const both = async (text: string[]) => {
+      for (const view of [main, pane])
+        await expect
+          .poll(async () =>
+            (await lines(view)).map((line) => line.replace(/\n$/, "")),
+          )
+          .toEqual(text);
+    };
+    const click = async (view: Locator, line: string) => {
+      await view.getByText(line, { exact: true }).click();
+      // ⚠️ The editor takes the caret a moment after the press; a key as fast
+      // as a test's goes to where it was, with one editor as with two.
+      await page.waitForTimeout(200);
+    };
+    // ⚠️ Until it is taken: the text is drawn before the editor is ready.
+    const type = (view: Locator, line: string, typed: string) =>
+      expect(async () => {
+        await click(view, line);
+        await page.keyboard.press("End");
+        await page.keyboard.type(typed);
+        await expect(
+          view.getByText(`${line}${typed}`, { exact: true }),
+        ).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+
+    // The panel's Files shows the page's file: both stay.
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    await expect(pane.getByText("two", { exact: true })).toBeVisible();
+    await expect(main.getByText("two", { exact: true })).toBeVisible();
+
+    // Typed in either, seen in both; what the other holds is kept.
+    await type(main, "one", "A");
+    await both(["oneA", "two", "three", ""]);
+    await type(pane, "three", "B");
+    await both(["oneA", "two", "threeB", ""]);
+    await type(main, "two", "C");
+    await both(["oneA", "twoC", "threeB", ""]);
+    // An undo is the same edit to both, the other view's typing included.
+    await page.keyboard.press("ControlOrMeta+z");
+    await both(["oneA", "two", "threeB", ""]);
+    expect(await onDisk()).toBe("one\ntwo\nthree\n");
+
+    // Saved from the panel, it is saved for both.
+    await pane.getByText("two", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(main)).toHaveCount(0);
+    await expect(revert(pane)).toHaveCount(0);
+    expect(await onDisk()).toBe("oneA\ntwo\nthreeB\n");
+    // And from the page, on top of what the panel typed.
+    await type(pane, "two", "D");
+    await main.getByText("oneA", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(pane)).toHaveCount(0);
+    expect(await onDisk()).toBe("oneA\ntwoD\nthreeB\n");
+    // Reverted in one, both are back at the disk's.
+    await type(main, "twoD", "E");
+    await both(["oneA", "twoDE", "threeB", ""]);
+    await revert(pane).click();
+    await both(["oneA", "twoD", "threeB", ""]);
+
+    // A key is one view's: ⌘⇧F searches where it was pressed.
+    await pane.getByText("twoD", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+Shift+f");
+    const back = { name: "Back to files" };
+    await expect(pane.getByRole("button", back)).toBeVisible();
+    await expect(main.getByRole("button", back)).toHaveCount(0);
+
+    // A file's own tab beside the page that shows it: one draft again.
+    await main
+      .getByRole("treeitem", { name: "page.html" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Open in Browser" }).click();
+    const rail = page.getByRole("navigation").first();
+    await rail.getByRole("link", { name: "Issues", exact: true }).click();
+    await pane
+      .getByRole("toolbar", { name: "Page" })
+      .getByRole("button", { name: "More" })
+      .click();
+    await page.getByRole("menuitem", { name: "View code" }).click();
+    await expect(pane.getByRole("tab", { name: "page.html" })).toHaveCount(2);
+    await type(pane, "vier", "H");
+    await rail.getByRole("link", { name: "Files", exact: true }).click();
+    await main.getByRole("treeitem", { name: "page.html" }).click();
+    await both(["drei", "vierH", ""]);
+    await type(main, "drei", "I");
+    await both(["dreiI", "vierH", ""]);
+    await type(pane, "vierH", "J");
+    await both(["dreiI", "vierHJ", ""]);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(main)).toHaveCount(0);
+    expect(await readFile(join(repo, "page.html"), "utf8")).toBe(
+      "dreiI\nvierHJ\n",
+    );
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
 test("FE-283: a rule that cannot be written, or does not win, is said", async () => {
   const repo = await makeRepo();
   await writeFile(join(repo, "src", ".gitignore"), "!keep.log\n");

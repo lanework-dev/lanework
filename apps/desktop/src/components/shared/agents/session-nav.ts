@@ -1,4 +1,4 @@
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { ASSISTANT_DEFAULT_ID } from "#/../shared/assistant";
 import type { HarnessAgent } from "#/../shared/harness";
@@ -9,6 +9,7 @@ import {
   type TerminalSession,
 } from "#/../shared/terminal";
 import { useTeamLeads } from "#/components/shared/conversation/composer";
+import { useOnScreen } from "#/hooks/use-on-screen";
 import { liveRun, useOrchestrationRuns } from "#/hooks/use-orchestration-runs";
 import { agentKey, useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
@@ -137,7 +138,6 @@ export function currentViewedSession(
   params: {
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   },
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
 ): AgentSession | null {
@@ -149,7 +149,7 @@ export function currentViewedSession(
     sessions.find(
       (session) =>
         (onScreen?.resume === session.id && onScreen.kind === session.agent) ||
-        (params.conversation === session.id && !params.sub),
+        params.conversation === session.id,
     ) ?? null
   );
 }
@@ -200,7 +200,6 @@ export function cycleProjectSession(
   params: {
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   },
   navigate: ReturnType<typeof useNavigate>,
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
@@ -233,7 +232,6 @@ export function jumpToNextUnreadSession(
   params: {
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   },
   navigate: ReturnType<typeof useNavigate>,
   options?: { leads?: LeadsList | null; runs?: readonly OrchestrationRun[] },
@@ -282,57 +280,59 @@ export function jumpToNextUnreadSession(
 }
 
 /**
- * Keep `useAgentSessions.activeKey` synced with the active route (terminal,
- * session chat, conductor chat, or Assistant) so both sessions and conductors
- * share one unread state and never mark the viewed conversation unread.
+ * Keep `useAgentSessions.activeKeys` synced with what is seen: the page
+ * (terminal, session chat, conductor chat, or Assistant) unless the expanded
+ * side panel covers it, and the panel's own chat or terminal. Both sessions
+ * and conductors share one unread state, which never marks a conversation
+ * that is being looked at.
  */
 export function useSyncActiveSessionKey(
   project: string | null,
   slug: string | undefined,
 ): void {
-  const { terminalId, conversation, lead, sub } = useParams({
+  const { terminalId, conversation, lead } = useParams({
     strict: false,
   }) as {
     terminalId?: string;
     conversation?: string;
     lead?: string;
-    sub?: string;
   };
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-  const onAssistantPage = Boolean(slug && pathname === `/w/${slug}/assistant`);
+  const { path, pageShown, paneTab } = useOnScreen();
+  const onAssistantPage = Boolean(slug && path === `/w/${slug}/assistant`);
   const all = useAgentSessions((state) =>
     project ? (state.byProject[project] ?? NONE) : NONE,
   );
   const running = useAgentTerminals((state) =>
     project ? (state.sessions[project] ?? NO_TERMINALS) : NO_TERMINALS,
   );
-  const setActiveKey = useAgentSessions((state) => state.setActiveKey);
+  const setActiveKeys = useAgentSessions((state) => state.setActiveKeys);
 
-  let activeSession: AgentSession | undefined;
-  if (terminalId) {
-    const onScreen = running.find((entry) => entry.id === terminalId);
-    if (onScreen?.resume && onScreen.kind !== "shell") {
-      activeSession = all.find(
-        (entry) =>
-          entry.id === onScreen.resume && entry.agent === onScreen.kind,
-      );
-    }
-  } else if (conversation && !sub) {
-    activeSession = all.find((entry) => entry.id === conversation);
-  } else if (lead) {
-    activeSession = all.find((entry) => entry.conductor === lead);
-  } else if (onAssistantPage) {
-    activeSession = all.find(
-      (entry) => entry.conductor === ASSISTANT_DEFAULT_ID,
+  const inTerminal = (id: string) => {
+    const tab = running.find((entry) => entry.id === id);
+    if (!tab?.resume || tab.kind === "shell") return undefined;
+    return all.find(
+      (entry) => entry.id === tab.resume && entry.agent === tab.kind,
     );
-  }
-  const activeKey = activeSession ? agentKey(activeSession) : null;
+  };
+  const inChat = (id: string) => all.find((entry) => entry.id === id);
+
+  let page: AgentSession | undefined;
+  if (!pageShown) page = undefined;
+  else if (terminalId) page = inTerminal(terminalId);
+  else if (conversation) page = inChat(conversation);
+  else if (lead) page = all.find((entry) => entry.conductor === lead);
+  else if (onAssistantPage)
+    page = all.find((entry) => entry.conductor === ASSISTANT_DEFAULT_ID);
+  let pane: AgentSession | undefined;
+  if (paneTab?.kind === "conversation") pane = inChat(paneTab.id);
+  else if (paneTab?.kind === "terminal") pane = inTerminal(paneTab.sessionId);
+
+  const pageKey = page ? agentKey(page) : null;
+  const paneKey = pane ? agentKey(pane) : null;
   useEffect(() => {
-    setActiveKey(activeKey);
-  }, [activeKey, setActiveKey]);
-  useEffect(() => () => setActiveKey(null), [setActiveKey]);
+    setActiveKeys([pageKey, paneKey].filter((key) => key !== null));
+  }, [pageKey, paneKey, setActiveKeys]);
+  useEffect(() => () => setActiveKeys([]), [setActiveKeys]);
 }
 
 /**
@@ -348,17 +348,16 @@ export function useSessionCycleKeys(
   const navigate = useNavigate();
   const leads = useTeamLeads(project);
   const runs = useOrchestrationRuns(project);
-  const { terminalId, conversation, sub } = useParams({
+  const { terminalId, conversation } = useParams({
     strict: false,
   }) as {
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   };
 
   useEffect(() => {
     if (!project || !slug) return;
-    const currentParams = { terminalId, conversation, sub };
+    const currentParams = { terminalId, conversation };
     const options = { leads, runs };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.altKey) return;
@@ -427,5 +426,5 @@ export function useSessionCycleKeys(
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [project, slug, terminalId, conversation, sub, navigate, leads, runs]);
+  }, [project, slug, terminalId, conversation, navigate, leads, runs]);
 }

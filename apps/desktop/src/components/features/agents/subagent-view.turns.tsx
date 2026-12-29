@@ -7,7 +7,6 @@ import {
   WorkingLine,
 } from "#/components/shared/conversation/embedded-conversation";
 import { FOOT_SPACE } from "#/components/shared/conversation/floating-foot";
-import { cn } from "#/lib/utils";
 
 /** How near the end counts as at it, px. */
 const END_SLACK = 40;
@@ -32,7 +31,6 @@ export function SubagentTurns({
   agent,
   slug,
   conversation,
-  embedded,
   before,
   after,
 }: {
@@ -42,8 +40,6 @@ export function SubagentTurns({
   slug: string;
   /** The conversation it is a sub-agent of: its own ones open by it too. */
   conversation: string;
-  /** In the side panel: the chat's narrower padding. */
-  embedded: boolean;
   /** Said above the turns: what is missing of them. */
   before?: ReactNode;
   /** Said under them: how it ended, when no report says it. */
@@ -100,10 +96,7 @@ export function SubagentTurns({
     >
       <div
         ref={content}
-        className={cn(
-          "mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-6",
-          embedded ? "px-5 pt-4 pb-8" : "px-10 pt-6 pb-10",
-        )}
+        className="mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-6 px-5 pt-4 pb-8"
       >
         {before}
         {turns.map((turn) => (

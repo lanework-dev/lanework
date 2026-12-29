@@ -9,8 +9,8 @@ import { findDesktopSurface } from "#/server/desktop";
 import {
   closePage,
   openAgentTab,
-  reopenPages,
   setAgent,
+  setClearing,
   setCursor,
   setPage,
   useBrowser,
@@ -167,6 +167,7 @@ function pressOnPage(): void {
 export function BrowserPages() {
   const tabs = useSidePane(useShallow(browserTabs));
   const epoch = useBrowser((state) => state.epoch);
+  const clearing = useBrowser((state) => state.clearing);
   // Where a link "in Lanework" opens: nowhere in Settings, or at the picker.
   const { slug } = useParams({ strict: false }) as { slug?: string };
   useEffect(() => {
@@ -198,7 +199,7 @@ export function BrowserPages() {
           project: null,
         }),
       ),
-      surface.onCleared(reopenPages),
+      surface.onClearing(setClearing),
       surface.onAgent(setAgent),
       surface.onAgentTab(openAgentTab),
       surface.onAgentCursor(setCursor),
@@ -232,6 +233,8 @@ export function BrowserPages() {
       useBrowser.setState({ pages: Object.fromEntries(kept) });
   }, [tabs]);
 
+  // One opened now could keep something of what is being cleared.
+  if (clearing) return null;
   return tabs.map((tab) =>
     tab.url === null ? null : (
       // What it opens with is part of it: a later address goes through main.

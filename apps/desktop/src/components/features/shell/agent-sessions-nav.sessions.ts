@@ -80,16 +80,11 @@ export function useAgentRail(
   const refreshChats = useChatEngines((state) => state.refresh);
   const watchChats = useChatEngines((state) => state.watch);
   const navigate = useNavigate();
-  const {
-    terminalId,
-    conversation: viewing,
-    sub: viewingSub,
-  } = useParams({
+  const { terminalId, conversation: viewing } = useParams({
     strict: false,
   }) as {
     terminalId?: string;
     conversation?: string;
-    sub?: string;
   };
   const onScreen = running.find((entry) => entry.id === terminalId);
   const live = useAgentSessions((state) => state.live);
@@ -259,7 +254,7 @@ export function useAgentRail(
       agent: chat.agent,
       label: chat.text.trim() || "New session",
       working: true,
-      current: viewing === id && !viewingSub,
+      current: viewing === id,
       open: () =>
         void navigate({
           to: "/w/$slug/agents/chat/$conversation",
@@ -300,7 +295,7 @@ export function useAgentRail(
   /** On screen: its terminal, or its chat. */
   const isCurrent = (session: AgentSession) =>
     (onScreen?.resume === session.id && onScreen.kind === session.agent) ||
-    (viewing === session.id && !viewingSub);
+    viewing === session.id;
 
   return {
     visible,

@@ -4,7 +4,7 @@ import {
   PinIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { AGENT_LABELS } from "#/../shared/conversation";
 import type {
   OrchestrationRun,
@@ -55,7 +55,7 @@ import { useAgentTerminals } from "#/stores/agent-terminals";
 import { awaitingKey, useAwaiting } from "#/stores/awaiting";
 import { useChatEngines } from "#/stores/chat-engines";
 import { useLastConversation } from "#/stores/last-conversation";
-import { useSidePane } from "#/stores/side-pane";
+import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { CodexGoalBadge } from "./codex-goal-badge";
 
 const NO_TASKS: OrchestrationTask[] = [];
@@ -76,6 +76,25 @@ const SUB_ROW = "h-[26px] w-full ps-[30px] text-left text-xs";
  * one, so where it meets the guide the two do not darken each other.
  */
 const BRANCH = "relative";
+
+/** The tab the side pane shows, when it is one of `conversation`'s. */
+function paneTabOf(
+  {
+    open,
+    tabs,
+    activeId,
+  }: { open: boolean; tabs: SidePaneTab[]; activeId: string | null },
+  slug: string,
+  conversation: string,
+) {
+  if (!open) return null;
+  const tab = tabs.find((entry) => entry.key === activeId);
+  return (tab?.kind === "task" || tab?.kind === "subagent") &&
+    tab.slug === slug &&
+    tab.conversation === conversation
+    ? tab
+    : null;
+}
 
 /** The curve of {@link BRANCH}: from above the row's middle into its icon. */
 function Branch() {
@@ -112,7 +131,7 @@ function BackgroundShellRows({
   active: string;
   /** The task on screen beside this conversation, if one is. */
   viewingTask: string | null;
-  /** Puts this conversation in the main view, unless it is there. */
+  /** Puts this conversation in the main view, where it may be already. */
   onShowChat: () => void;
   now: number;
 }) {
@@ -285,14 +304,9 @@ export function SessionRow({
   onConfirmStop: (confirm: StopConfirm) => void;
 }) {
   const navigate = useNavigate();
-  const { conversation: viewing, sub: viewingSub } = useParams({
-    strict: false,
-  }) as {
+  const { conversation: viewing } = useParams({ strict: false }) as {
     conversation?: string;
-    sub?: string;
   };
-  // The sub-agent viewer's: which CLI's conversation `viewing` is.
-  const { agent: viewingAgent } = useSearch({ strict: false });
   const key = agentKey(session);
   const live = useAgentSessions((state) => state.live);
   const unread = useAgentSessions((state) => Boolean(state.unread[key]));
@@ -346,20 +360,25 @@ export function SessionRow({
   const nested = children > 0 || background > 0;
   // Unset follows them: open while one is going (FE-33/D2).
   const open = nested && (openState ?? (childrenGoing > 0 || background > 0));
-  // Its running task beside it in the side pane: that row is the lit one.
+  const shownSubagents = all ? ordered : ordered.slice(0, SUBAGENTS_FOLDED);
+  // Its running task or its sub-agent beside it in the side pane: that row is
+  // the lit one, unless it is folded away.
   const paneTask = useSidePane((state) => {
-    if (!state.open) return null;
-    const tab = state.tabs.find((entry) => entry.key === state.activeId);
-    return tab?.kind === "task" &&
-      tab.slug === slug &&
-      tab.conversation === session.id &&
-      tab.task.status === "running"
+    const tab = paneTabOf(state, slug, session.id);
+    return tab?.kind === "task" && tab.task.status === "running"
       ? tab.task.id
       : null;
   });
+  const paneSub = useSidePane((state) => {
+    const tab = paneTabOf(state, slug, session.id);
+    return tab?.kind === "subagent" ? tab.sub : null;
+  });
   const viewingTask = current && open && background > 0 ? paneTask : null;
-  const lit = current && viewingTask === null;
-  const shownSubagents = all ? ordered : ordered.slice(0, SUBAGENTS_FOLDED);
+  const viewingSub =
+    current && open && shownSubagents.some(({ sub }) => sub.id === paneSub)
+      ? paneSub
+      : null;
+  const lit = current && viewingTask === null && viewingSub === null;
   const isPinned = session.pinnedAt !== null;
   // Exempt from Settings → Power saver's idle limit (FE-126/D5).
   const isKept = useChatEngines(
@@ -423,21 +442,24 @@ export function SessionRow({
                   ),
             })
         : undefined;
-  /** A sub-agent opens read-only, in the main view (FE-35/D9). */
+  /** This conversation in the main view, not under an expanded side pane. */
+  const showChat = () => {
+    if (current) useSidePane.getState().setExpanded(false);
+    else onResume();
+  };
+  /** A sub-agent opens read-only beside its chat (FE-303). */
   const view = (sub: AgentSubagent) => {
     // Only a terminal agent's transcript lists sub-agents.
-    const of = session.agent;
-    if (!isTerminalAgent(of)) return;
-    void navigate({
-      to: "/w/$slug/agents/sub/$conversation/$sub",
-      params: { slug, conversation: session.id, sub: sub.id },
-      search: { agent: of },
+    if (!isTerminalAgent(session.agent)) return;
+    showChat();
+    useSidePane.getState().openSubagent({
+      slug,
+      conversation: session.id,
+      sub: sub.id,
+      agent: session.agent,
+      title: sub.title,
     });
   };
-  const viewed = (sub: AgentSubagent) =>
-    viewing === session.id &&
-    viewingSub === sub.id &&
-    (viewingAgent ?? "claude") === session.agent;
   return (
     <>
       <div className="group/row relative">
@@ -463,7 +485,7 @@ export function SessionRow({
                   render={
                     <button
                       type="button"
-                      onClick={onResume}
+                      onClick={showChat}
                       aria-current={lit ? "page" : undefined}
                       aria-label={`Open “${session.title}”${awaiting ? ", waiting for you" : unread ? ", unread" : ""}`}
                       aria-busy={working || undefined}
@@ -683,27 +705,26 @@ export function SessionRow({
             row={row}
             active={activeClass}
             viewingTask={viewingTask}
-            onShowChat={() => {
-              if (!current) onResume();
-            }}
+            onShowChat={showChat}
             now={now}
           />
         )}
         {open &&
           shownSubagents.map(({ sub, working: busy }) => (
-            // Opens its transcript, read-only (FE-35/D9), not its
-            // conversation: that is usually the one on screen already, so a
-            // click would look like it did nothing. A sub-agent has nothing of
-            // its own to resume; its conversation's row still resumes.
             <button
               key={sub.id}
               type="button"
               onClick={() => view(sub)}
-              aria-current={viewed(sub) ? "page" : undefined}
+              aria-current={viewingSub === sub.id ? "page" : undefined}
               aria-busy={busy || undefined}
               aria-label={`${sub.title}, a sub-agent of “${session.title}”. Open its transcript`}
               title={`${sub.title}\n${sub.type ?? "Sub-agent"}, ${busy ? "working" : relativeTime(sub.updatedAt, now)}`}
-              className={cn(row, SUB_ROW, BRANCH, viewed(sub) && activeClass)}
+              className={cn(
+                row,
+                SUB_ROW,
+                BRANCH,
+                viewingSub === sub.id && activeClass,
+              )}
             >
               <Branch />
               <span className="relative flex shrink-0">
@@ -714,7 +735,7 @@ export function SessionRow({
                 {busy && <StatusPing tone="working" />}
               </span>
               <span
-                className={`min-w-0 flex-1 truncate ${busy ? "text-breathe" : viewed(sub) ? "" : "text-muted-foreground"}`}
+                className={`min-w-0 flex-1 truncate ${busy ? "text-breathe" : viewingSub === sub.id ? "" : "text-muted-foreground"}`}
               >
                 {sub.title}
               </span>
@@ -725,9 +746,7 @@ export function SessionRow({
             const busy =
               task.status === "running" || task.status === "cancelling";
             const seen =
-              task.conversation !== null &&
-              viewing === task.conversation &&
-              !viewingSub;
+              task.conversation !== null && viewing === task.conversation;
             return (
               // A worker opens its own conversation, read-only: the lead is
               // the one that talks to it. Not started yet, it has none.

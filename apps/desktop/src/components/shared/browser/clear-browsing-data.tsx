@@ -1,5 +1,4 @@
 import { Delete02Icon } from "@hugeicons/core-free-icons";
-import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,8 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
-import { findDesktopSurface } from "#/server/desktop";
-import { notify } from "#/stores/notify";
+import { clearBrowsingData } from "#/stores/browser";
 
 /** Asks before it forgets the Browser tabs' cookies and sign-ins (FE-286). */
 export function ClearBrowsingData({
@@ -21,26 +19,13 @@ export function ClearBrowsingData({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [clearing, setClearing] = useState(false);
-  const clear = async () => {
-    setClearing(true);
-    try {
-      await findDesktopSurface("browser")?.clear();
-      notify("success", "Browsing data cleared", { project: null });
-    } catch (error) {
-      console.error("Unable to clear the browsing data", error);
-      notify("error", "Could not clear the browsing data", { project: null });
-    }
-    setClearing(false);
+  const clear = () => {
+    // Not kept open for it: it may take a while, and the tabs say so.
     onOpenChange(false);
+    void clearBrowsingData();
   };
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!clearing) onOpenChange(next);
-      }}
-    >
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Clear browsing data?</AlertDialogTitle>
@@ -50,10 +35,8 @@ export function ClearBrowsingData({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
-          <AlertDialogAction disabled={clearing} onClick={() => void clear()}>
-            Clear
-          </AlertDialogAction>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={clear}>Clear</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

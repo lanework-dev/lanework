@@ -1729,8 +1729,8 @@ test("a conversation's sub-agents sit under its row — folded until one works (
     await expect(subRows("Flaky login test")).toHaveCount(3);
     await page.getByRole("button", { name: "Show 1 more" }).click();
     await expect(subRows("Flaky login test")).toHaveCount(4);
-    // A click opens its transcript now, not its conversation (FE-35/D9):
-    // see the FE-35 case below.
+    // A click opens its transcript beside its conversation: see the FE-35
+    // case below.
   } finally {
     await app.close();
     await plane.close();
@@ -1738,7 +1738,7 @@ test("a conversation's sub-agents sit under its row — folded until one works (
   }
 });
 
-test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat — prompt, tool calls, report — starts no agent, follows it live, and links back to its conversation", async () => {
+test("FE-35, FE-303: a sub-agent's row opens its transcript read-only in the side pane beside its chat — prompt, tool calls, report — starts no agent, and follows it live", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   plane.setBoard("ws-beta", board);
@@ -1771,17 +1771,31 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
     });
     // `going` is going, so Claude's sub-agents show unasked (FE-33/D2).
     const mapped = subRows.filter({ hasText: "Map the rail code" });
+    const chatRow = page.getByRole("button", {
+      name: claudeRowName("Flaky login test"),
+    });
+    const pane = sidePane(page);
+    const paneTab = (name: string) => pane.getByRole("tab", { name });
+    const inChat = new RegExp(`/agents/chat/${CLAUDE_ID}$`);
     await expect(mapped).toHaveAccessibleName(/Open its transcript$/);
     await mapped.click();
 
-    const viewer = page.getByRole("region", {
+    // Its chat on the left, whatever page that was; its tab on the right.
+    await expect(page).toHaveURL(inChat);
+    await expect(pane.getByRole("tab")).toHaveText(["Map the rail code"]);
+    const viewer = pane.getByRole("region", {
       name: "Sub-agent — Map the rail code",
     });
-    await expect(
-      titlebar(page).getByRole("heading", { name: "Map the rail code" }),
-    ).toBeVisible();
-    // The foot: how it went, then what ran it, each read with what it is.
+    // The foot: how it went, then what ran it, each read with what it is. Its
+    // type has room only in a wide pane.
     const facts = viewer.getByTestId("subagent-meta");
+    await expect(facts.getByRole("term")).toHaveText([
+      "Status",
+      "Ran for",
+      "Tool calls",
+      "Model",
+    ]);
+    await pane.getByRole("button", { name: "Expand panel" }).click();
     await expect(facts.getByRole("term")).toHaveText([
       "Status",
       "Ran for",
@@ -1796,6 +1810,12 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
       "Explore",
       "Haiku 4.5",
     ]);
+    // Pressed again, it is the same tab, and its chat is seen again.
+    await mapped.click();
+    await expect(
+      pane.getByRole("button", { name: "Expand panel" }),
+    ).toBeVisible();
+    await expect(pane.getByRole("tab")).toHaveCount(1);
     // A chat's own turns: what it was asked as the bubble, its calls folded
     // into one row, its report as its words.
     await expect(viewer.locator('[data-turn="prompt"]')).toContainText(
@@ -1815,8 +1835,23 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
     );
     await expect(calls.nth(1)).toContainText("File does not exist");
 
-    // The row it opened from is marked; nothing was started (FE-35/V4).
+    // The row it opened from is marked, in its chat's stead, which is marked
+    // while the row is folded away; nothing was started (FE-35/V4).
     await expect(mapped).toHaveAttribute("aria-current", "page");
+    await expect(chatRow).not.toHaveAttribute("aria-current", "page");
+    await chatRow.hover();
+    await page.getByRole("button", { name: "Hide 3 sub-agents" }).click();
+    await expect(chatRow).toHaveAttribute("aria-current", "page");
+    await page.getByRole("button", { name: "Show 3 sub-agents" }).click();
+    await expect(mapped).toHaveAttribute("aria-current", "page");
+    // The chat's own row, not the lit one, brings it back from under the pane.
+    await pane.getByRole("button", { name: "Expand panel" }).click();
+    await chatRow.click();
+    await expect(
+      pane.getByRole("button", { name: "Expand panel" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(inChat);
+    await expect(pane.getByRole("tab")).toHaveText(["Map the rail code"]);
     expect(
       await page.evaluate(() =>
         (
@@ -1832,9 +1867,10 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
     const live = page.getByRole("region", {
       name: "Sub-agent — Count the tests",
     });
-    await expect(
-      titlebar(page).getByRole("img", { name: "Working" }),
-    ).toBeVisible();
+    const spinner = paneTab("Count the tests").locator("[data-spinner]");
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expect(spinner).toBeVisible();
+    await expect(live.getByTestId("subagent-meta")).toContainText("Working");
     await expect(counting).toHaveAttribute("aria-current", "page");
     await expect(mapped).not.toHaveAttribute("aria-current", "page");
     // At work its calls are one line, closed until the reader opens it.
@@ -1888,22 +1924,17 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
       }),
     );
     await expect(live).toContainText("There are 42 tests.");
-    await expect(
-      titlebar(page).getByRole("img", { name: "Working" }),
-    ).toHaveCount(0);
+    await expect(live.getByTestId("subagent-meta")).toContainText("Done");
+    await expect(spinner).toHaveCount(0);
 
-    // Back is the router's: the transcript before it.
-    await page.goBack();
+    // The other is a tab away, and its row is lit again.
+    await paneTab("Map the rail code").click();
     await expect(viewer).toBeVisible();
+    await expect(mapped).toHaveAttribute("aria-current", "page");
 
-    // Its conversation is a link away (D9): its chat, as its row opens it,
-    // since no terminal runs it (FE-62) — and still nothing is started.
-    await titlebar(page)
-      .getByRole("button", {
-        name: "Back to its conversation, “Flaky login test”, in Claude",
-      })
-      .click();
-    await expect(page).toHaveURL(new RegExp(`/agents/chat/${CLAUDE_ID}$`));
+    // With the pane closed its chat's row is, as nothing of it was started.
+    await closePane(page);
+    await expect(page).toHaveURL(inChat);
     expect(
       await page.evaluate(() =>
         (
@@ -1911,9 +1942,7 @@ test("FE-35: a sub-agent's row opens its transcript read-only, drawn as a chat �
         ).desktop.terminal.list("ws-alpha"),
       ),
     ).toEqual([]);
-    await expect(
-      page.getByRole("button", { name: claudeRowName("Flaky login test") }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(chatRow).toHaveAttribute("aria-current", "page");
   } finally {
     await app.close();
     await plane.close();
@@ -2211,15 +2240,25 @@ test("FE-42: an agent's header counts its background tasks; a shell opens its co
     await expect(task.getByTestId("task-meta")).toContainText("Running");
     await expect(shellRow).toHaveAttribute("aria-current", "page");
 
-    // An agent opens its transcript in the sub-agent viewer. By key: beside
-    // the pane the header is narrow, and the island lies over the chip.
-    // Its finished tasks still show, as they were left.
+    // An agent opens its transcript in a tab of its own (FE-303), the
+    // terminal still beside it. By key: beside the pane the header is narrow,
+    // and the island lies over the chip. Its finished tasks still show, as
+    // they were left.
     await chip.press("Enter");
     await page
       .getByRole("button", { name: "Explore the views, agent, completed" })
       .click();
     await expect(
-      page.getByRole("region", { name: "Sub-agent — Explore the views" }),
+      sidePane(page).getByRole("region", {
+        name: "Sub-agent — Explore the views",
+      }),
+    ).toBeVisible();
+    await expect(sidePane(page).getByRole("tab")).toHaveText([
+      "Run the gate",
+      "Explore the views",
+    ]);
+    await expect(
+      page.getByRole("region", { name: "Claude — Run the gate" }),
     ).toBeVisible();
   } finally {
     await app.close();
@@ -2537,6 +2576,147 @@ test("FE-294: a background task opens in the side pane beside its chat, one tab 
     await page.goBack();
     await expect(pane.getByRole("tab")).toHaveCount(2);
     await expect(output).toContainText("one more line");
+
+    // Its sub-agent (FE-303), from the call that started it: the chat stays.
+    const chat = page.getByRole("main");
+    await chat.getByRole("button", { name: /ran a sub-agent/ }).click();
+    await chat.getByRole("button", { name: "Open sub-agent" }).click();
+    const sub = pane.getByRole("region", {
+      name: "Sub-agent — Explore the views",
+    });
+    await expect(sub).toBeVisible();
+    await expect(pane.getByRole("tab")).toHaveText([
+      "Watch the log",
+      "Run the gate",
+      "Explore the views",
+    ]);
+    await expect(page).toHaveURL(inChat);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("FE-303: a workflow's agent opens in the side pane, and its tab stops spinning when it ends, shown or not", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home, repo } = await seedProfile(plane.origin);
+  const agentHome = join(profile, "agent-home");
+  await seedAgentHome(agentHome, repo);
+  const tmp = await realpath(await mkdtemp(join(tmpdir(), "claude-lanew-")));
+  await seedBackgroundTasks(agentHome, repo, tmp);
+  await endBackgroundTurn(agentHome, repo);
+  const run = join(
+    agentHome,
+    ".claude",
+    "projects",
+    claudeProjectDir(repo),
+    CLAUDE_BG_ID,
+    "subagents",
+    "workflows",
+    "wf_audit01",
+  );
+  await mkdir(run, { recursive: true });
+  const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+  const agents = ["wfa", "wfb"].map((id, index) => ({
+    id,
+    label: index === 0 ? "Audit the keys" : "Audit the forms",
+    working: true,
+    updatedAt: new Date().toISOString(),
+    file: join(run, `agent-${id}.jsonl`),
+  }));
+  for (const { file } of agents)
+    await writeFile(
+      file,
+      line({ type: "user", isSidechain: true, message: { content: "Audit" } }),
+    );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+    LANEWORK_TERMINAL_AGENTS: "claude,codex",
+    LANEWORK_CLAUDE_BIN: await standIn(profile, "claude", "ran-%s-%s-%s"),
+  });
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    // The run itself is a stand-in; its agents' transcripts are read for real.
+    await app.evaluate(
+      ({ ipcMain }, agents) => {
+        ipcMain.removeHandler("terminal:agent-background-tasks");
+        ipcMain.handle("terminal:agent-background-tasks", () => [
+          {
+            id: "wftask1",
+            kind: "workflow",
+            status: "running",
+            description: "Audit the app",
+            command: null,
+            startedAt: new Date().toISOString(),
+            endedAt: null,
+            exitCode: null,
+            summary: null,
+            subagentId: null,
+            pid: null,
+            workflow: {
+              runId: "wf_audit01",
+              name: "Audit the app",
+              phases: [{ name: "Audit", agents }],
+            },
+          },
+        ]);
+      },
+      agents.map(({ file: _, ...agent }) => agent),
+    );
+    await pullAndOpenSessions(page);
+    const pane = sidePane(page);
+    const spinner = (name: string) =>
+      pane.getByRole("tab", { name }).locator("[data-spinner]");
+    const end = (file: string) =>
+      appendFile(
+        file,
+        line({
+          type: "assistant",
+          isSidechain: true,
+          message: {
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "Nothing found." }],
+          },
+        }),
+      );
+
+    await page
+      .getByRole("button", { name: /^Audit the app, a background workflow/ })
+      .click();
+    for (const { label } of agents) {
+      await pane.getByRole("tab", { name: "Audit the app" }).click();
+      await pane.getByRole("button", { name: `${label}, working` }).click();
+      await expect(
+        pane.getByRole("region", { name: /^Sub-agent — / }),
+      ).toBeVisible();
+      await expect(spinner(label)).toBeVisible();
+    }
+    // From the chat's details, which a conductor's panel shows too: the same
+    // tabs, and the chat stays.
+    await page.getByRole("button", { name: "This session's details" }).click();
+    const details = page.getByRole("complementary", {
+      name: "The conductor's work and its sessions",
+    });
+    for (const { label } of agents) {
+      await details.getByRole("button", { name: `${label}, working` }).click();
+      await expect(pane.getByRole("tab", { selected: true })).toHaveText(label);
+    }
+    await expect(pane.getByRole("tab")).toHaveCount(3);
+    await expect(page).toHaveURL(new RegExp(`/agents/chat/${CLAUDE_BG_ID}$`));
+
+    // The hidden one ends, then the one on screen.
+    await expect(spinner("Audit the keys")).toBeVisible();
+    await end(agents[0]?.file ?? "");
+    await expect(spinner("Audit the keys")).toHaveCount(0);
+    await expect(spinner("Audit the forms")).toBeVisible();
+    await end(agents[1]?.file ?? "");
+    await expect(spinner("Audit the forms")).toHaveCount(0);
+    await expect(pane.getByTestId("subagent-meta")).toContainText("Done");
   } finally {
     await app.close();
     await plane.close();

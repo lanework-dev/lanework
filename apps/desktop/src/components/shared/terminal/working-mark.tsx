@@ -7,8 +7,8 @@ import { Spinner } from "#/components/shared/common/spinner";
  * monitor), so which of several running tasks is which still reads at a
  * glance.
  *
- * Shared by the rail's rows and the sub-agent viewer's header (FE-35/D11), so
- * "working" looks the same wherever an agent is.
+ * Shared by the task lists and the agent pages, so "working" looks the same
+ * wherever an agent is.
  */
 export function WorkingMark() {
   return (

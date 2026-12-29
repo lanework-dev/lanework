@@ -30,6 +30,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamLead } from "#/../shared/orchestration";
 import type { AgentSession, TerminalSession } from "#/../shared/terminal";
 import { ShellTaskView } from "#/components/features/agents/shell-task-view";
+import { SubagentView } from "#/components/features/agents/subagent-view";
 import { BrowserTab } from "#/components/features/browser/browser-tab";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
 import { TerminalView } from "#/components/features/terminal/terminal-view";
@@ -37,7 +38,6 @@ import {
   TASK_KIND_ICONS,
   taskLabel,
 } from "#/components/shared/agents/background-tasks.utils";
-import { SubagentView } from "#/components/shared/agents/embedded-subagent";
 import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
 import { useTeamLeads } from "#/components/shared/conversation/composer";
@@ -56,16 +56,22 @@ import {
 } from "#/components/ui/tooltip";
 import { useProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
-import { useAgentSessions } from "#/stores/agent-sessions";
+import { agentKey, useAgentSessions } from "#/stores/agent-sessions";
 import { pageHost, useBrowser } from "#/stores/browser";
-import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
+import { frontTab, type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { useTerminal } from "#/stores/terminal";
 import { shiftFor } from "./project-reorder-list.order";
 import { SideChatView } from "./side-chat";
 import { SidePaneFile, useFileTabs } from "./side-pane.files";
 import { closeSidePaneTab } from "./side-pane.keys";
 import { SidePaneTabChip } from "./side-pane.tab";
-import { TaskTabsWatch, unreadTaskChats } from "./side-pane.tasks";
+import {
+  isSubagentWorking,
+  SubagentTabWatch,
+  TaskTabsWatch,
+  unreadSubagents,
+  unreadTaskChats,
+} from "./side-pane.tasks";
 import { saveTerminalOrder } from "./side-pane.terminal";
 
 function tabIcon(tab: SidePaneTab) {
@@ -147,20 +153,13 @@ interface TabName {
 function isTabWorking(
   tab: SidePaneTab,
   sessions: AgentSession[] | undefined,
+  live: Record<string, boolean>,
 ): boolean {
   if (tab.kind === "task") return tab.task.status === "running";
-  if (!sessions) return false;
-  if (tab.kind === "conversation") {
-    return sessions.find((entry) => entry.id === tab.id)?.working ?? false;
-  }
-  if (tab.kind === "subagent") {
-    return (
-      sessions
-        .find((entry) => entry.id === tab.conversation)
-        ?.subagents.find((entry) => entry.id === tab.sub)?.working ?? false
-    );
-  }
-  return false;
+  if (tab.kind === "subagent") return isSubagentWorking(tab, sessions, live);
+  if (tab.kind !== "conversation") return false;
+  const session = sessions?.find((entry) => entry.id === tab.id);
+  return session ? (live[agentKey(session)] ?? session.working) : false;
 }
 
 /**
@@ -221,6 +220,7 @@ function SidePaneTabs({
   const sessions = useAgentSessions((state) =>
     project ? state.byProject[project] : undefined,
   );
+  const live = useAgentSessions((state) => state.live);
 
   const pages = useBrowser((state) => state.pages);
   const agents = useBrowser((state) => state.agents);
@@ -326,7 +326,7 @@ function SidePaneTabs({
                         : (shell?.cwd ?? title)
                 }
                 icon={
-                  isTabWorking(tab, sessions) ||
+                  isTabWorking(tab, sessions, live) ||
                   page?.loading ||
                   agent?.state === "working" ? (
                     <Spinner
@@ -526,6 +526,15 @@ function SidePaneContent({
             )}
           />
         ))}
+      {project &&
+        unreadSubagents(tabs, activeTab, sessions).map((tab) => (
+          <SubagentTabWatch
+            key={tab.key}
+            tab={tab}
+            project={project}
+            session={sessions?.find((entry) => entry.id === tab.conversation)}
+          />
+        ))}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {activeTab.kind === "task" && (
@@ -539,13 +548,11 @@ function SidePaneContent({
         {activeTab.kind === "subagent" && (
           <SubagentView
             key={activeTab.key}
-            embedded={{
-              slug: activeTab.slug,
-              conversation: activeTab.conversation,
-              sub: activeTab.sub,
-              agent: activeTab.agent,
-              run: activeTab.run ?? null,
-            }}
+            slug={activeTab.slug}
+            conversation={activeTab.conversation}
+            sub={activeTab.sub}
+            agent={activeTab.agent}
+            run={activeTab.run ?? null}
           />
         )}
         {activeTab.kind === "conversation" && (
@@ -755,8 +762,7 @@ export function SidePane() {
   // Filtered here, not in what is kept: a new array there would never equal
   // the store's, and the check above would set state on every render.
   const own = shown.tabs.filter((tab) => tab.slug === slug);
-  const activeTab =
-    own.find((tab) => tab.key === shown.activeId) ?? own[0] ?? null;
+  const activeTab = frontTab(shown, slug);
   if (!activeTab) {
     return slug ? <SidePaneLauncher slug={slug} /> : null;
   }

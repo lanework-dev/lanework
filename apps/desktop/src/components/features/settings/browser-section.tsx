@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { IN_APP, type LinkSettings, SYSTEM_BROWSER } from "#/../shared/links";
 import { ClearBrowsingData } from "#/components/shared/browser/clear-browsing-data";
+import { Spinner } from "#/components/shared/common/spinner";
 import { SettingsPage } from "#/components/shared/settings/settings-page";
 import { Button } from "#/components/ui/button";
 import {
@@ -14,6 +15,7 @@ import {
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { findDesktopSurface } from "#/server/desktop";
+import { useBrowser } from "#/stores/browser";
 
 /** One choice, in the list and on the closed control: its icon and name. */
 function Target({ id, settings }: { id: string; settings: LinkSettings }) {
@@ -42,7 +44,8 @@ function Target({ id, settings }: { id: string; settings: LinkSettings }) {
  */
 export function BrowserSection() {
   const [settings, setSettings] = useState<LinkSettings | null>(null);
-  const [clearing, setClearing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const clearing = useBrowser((state) => state.clearing);
   // Null until main has said: the switch then shows neither.
   const [agents, setAgents] = useState<boolean | null>(null);
 
@@ -169,8 +172,12 @@ export function BrowserSection() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setClearing(true)}
+                    disabled={clearing}
+                    onClick={() => setAsking(true)}
                   >
+                    {clearing && (
+                      <Spinner kind="scanning" className="size-3.5" />
+                    )}
                     Clear browsing data
                   </Button>
                 ),
@@ -179,7 +186,7 @@ export function BrowserSection() {
           },
         ]}
       />
-      <ClearBrowsingData open={clearing} onOpenChange={setClearing} />
+      <ClearBrowsingData open={asking} onOpenChange={setAsking} />
     </>
   );
 }

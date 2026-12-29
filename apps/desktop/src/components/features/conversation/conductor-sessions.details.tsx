@@ -52,7 +52,7 @@ import {
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import {
   BackgroundTaskRow,
-  useOpenBackgroundTask,
+  taskOpener,
   useStopBackgroundTask,
 } from "#/components/shared/agents/background-tasks";
 import { backgroundCue } from "#/components/shared/agents/background-tasks.utils";
@@ -1677,7 +1677,7 @@ function TaskRows({
   session: AgentSession;
 }) {
   const stopping = useStopBackgroundTask(project, session.id);
-  const opener = useOpenBackgroundTask(slug, session.id);
+  const opener = taskOpener(slug, session.id);
   const { tasks, error } = useBackgroundTasks(
     project,
     session.id,

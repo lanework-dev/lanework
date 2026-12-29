@@ -2553,7 +2553,12 @@ function ConversationPage({
                 />
               </div>
 
-              <TocRail entries={entries} current={current} onJump={jump} />
+              <TocRail
+                entries={entries}
+                current={current}
+                onJump={jump}
+                embedded={embedded}
+              />
 
               <ConversationFind
                 ref={findRef}

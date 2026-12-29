@@ -1,5 +1,6 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useOnScreen } from "./use-on-screen";
 
 /** Where the menu bar's "N more" goes (FE-194). */
 const SCREENS = {
@@ -11,8 +12,8 @@ const SCREENS = {
 /**
  * The window's half of OS notifications.
  *
- * - Tells main which path is on screen, so a focused window is not told what
- *   it already shows (FE-70/D2a).
+ * - Tells main what is on screen, so a focused window is not told what it
+ *   already shows (FE-70/D2a).
  * - Goes where a clicked notification points (FE-70/D5).
  *
  * NOTE: Call it at the root, not in {@link AppShell}. Settings is outside that
@@ -21,11 +22,11 @@ const SCREENS = {
  */
 export function useNotificationRouting(): void {
   const navigate = useNavigate();
-  const path = useRouterState({ select: (state) => state.location.pathname });
+  const { path, shown } = useOnScreen();
 
   useEffect(() => {
-    window.desktop?.notifications.reportLocation(path);
-  }, [path]);
+    window.desktop?.notifications.reportLocation(path, shown);
+  }, [path, shown]);
 
   useEffect(
     () =>

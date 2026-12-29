@@ -314,9 +314,9 @@ const notifications: DesktopNotificationsApi = {
   set: (kind, delivery) =>
     ipcRenderer.invoke(notificationChannels.set, kind, delivery),
   test: () => ipcRenderer.invoke(notificationChannels.test),
-  reportLocation: (path) => {
+  reportLocation: (path, shown) => {
     void ipcRenderer
-      .invoke(notificationChannels.location, path)
+      .invoke(notificationChannels.location, path, shown)
       .catch(() => {});
   },
   onOpen: (listener) =>
@@ -1742,7 +1742,7 @@ const browser: DesktopBrowserApi = {
   onPressed: (listener) => subscribe(browserChannels.pressed, () => listener()),
   onDownloadRefused: (listener) =>
     subscribe(browserChannels.downloadRefused, () => listener()),
-  onCleared: (listener) => subscribe(browserChannels.cleared, () => listener()),
+  onClearing: (listener) => subscribe(browserChannels.clearing, listener),
   onAgent: (listener) =>
     subscribe<Parameters<typeof listener>>(browserChannels.agent, (args) =>
       listener(...args),

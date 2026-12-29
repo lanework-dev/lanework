@@ -118,6 +118,18 @@ const pressInPage = (application: ElectronApplication, keyCode: string) =>
       });
   }, keyCode);
 
+async function clearData(page: Page): Promise<void> {
+  await page
+    .getByRole("toolbar", { name: "Page" })
+    .getByRole("button", { name: "More" })
+    .click();
+  await page.getByRole("menuitem", { name: "Clear browsing data" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Clear" })
+    .click();
+}
+
 async function openTab(page: Page, address: string): Promise<void> {
   await newTab(page);
   await page.getByTestId("side-pane-tile-browser").click();
@@ -422,6 +434,8 @@ test("a crashed page says so, and Reload brings it back", async () => {
 });
 
 test("a sign-in outlives a restart, until the browsing data is cleared", async () => {
+  // Only against a hang: on a busy Mac the clearing alone takes over 20 s.
+  test.setTimeout(180_000);
   await withApp(async ({ application, page, relaunch }) => {
     await openTab(page, `${base}/login`);
     await expect.poll(() => pages(application)).toEqual([`${base}/login`]);
@@ -432,15 +446,66 @@ test("a sign-in outlives a restart, until the browsing data is cleared", async (
       inPage<string>(next.application, next.page, "document.body.innerText");
     await expect.poll(says).toBe("signed in");
 
-    await next.page.getByRole("button", { name: "More" }).last().click();
+    await clearData(next.page);
+    // Chromium takes its time to clear on a busy Mac, so not a time of our
+    // own: the tab says when it is over. It has said so once the press is.
     await next.page
-      .getByRole("menuitem", { name: "Clear browsing data" })
-      .click();
-    await next.page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Clear" })
-      .click();
+      .getByText("Clearing browsing data")
+      .waitFor({ state: "detached", timeout: 0 });
     await expect.poll(says).toBe("signed out");
+  });
+});
+
+test("FE-306: while the browsing data is cleared its tab says so, and its pages come back, also from a failure", async () => {
+  await withApp(async ({ application, page }) => {
+    await openTab(page, `${base}/me`);
+    await expect.poll(() => pages(application)).toEqual([`${base}/me`]);
+    // Elsewhere since it was opened: where it is now comes back.
+    await go(page, `${base}/two`);
+    await expect.poll(() => pages(application)).toEqual([`${base}/two`]);
+
+    // Held until the test says how it ends, as on a busy Mac.
+    await application.evaluate(({ session }, partition) => {
+      const held = globalThis as unknown as { end?: (error?: string) => void };
+      session.fromPartition(partition).clearStorageData = () =>
+        new Promise((done, fail) => {
+          held.end = (error) => (error ? fail(new Error(error)) : done());
+        });
+    }, PARTITION);
+    const end = (error?: string) =>
+      application.evaluate((_electron, said) => {
+        (globalThis as unknown as { end: (error?: string) => void }).end(said);
+      }, error);
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const clearing = pane.getByText("Clearing browsing data");
+
+    for (const error of [undefined, "disk is full"]) {
+      await clearData(page);
+      await expect(clearing).toBeVisible();
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(page.locator("webview")).toHaveCount(0);
+      expect(await pages(application)).toEqual([]);
+      // So does a tab opened meanwhile; its page waits too.
+      if (!error) {
+        await openTab(page, base);
+        await expect(clearing).toBeVisible();
+        expect(await pages(application)).toEqual([]);
+      }
+      await end(error);
+      await expect(clearing).toHaveCount(0);
+      await expect
+        .poll(async () => (await pages(application)).sort())
+        .toEqual([`${base}/`, `${base}/two`]);
+      await expect(
+        error
+          ? page
+              .getByRole("alert")
+              .filter({ hasText: "Could not clear the browsing data" })
+          : page
+              .getByRole("status")
+              .filter({ hasText: "Browsing data cleared" }),
+      ).toHaveCount(1);
+    }
   });
 });
 
