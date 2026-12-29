@@ -15,6 +15,7 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  type ReactElement,
   type ReactNode,
   useCallback,
   useContext,
@@ -1244,10 +1245,13 @@ export function Group({
   aside,
   defaultOpen = false,
   live = false,
+  hint,
   children,
 }: {
   icon: IconSvgElement;
   label: string;
+  /** What the group's rows are, in a tooltip on its title. */
+  hint?: string;
   /** How many, or how many are busy ("2 running"). */
   count: ReactNode;
   aside?: ReactNode;
@@ -1301,6 +1305,15 @@ export function Group({
       {badge}
     </>
   );
+  const hinted = (title: ReactElement) =>
+    hint ? (
+      <Tooltip>
+        <TooltipTrigger render={title} />
+        <TooltipContent>{hint}</TooltipContent>
+      </Tooltip>
+    ) : (
+      title
+    );
   // Its title as the sidebar's section labels are: no icon, small caps
   // muted, its count and aside at the end. Clickable to fold/unfold.
   if (inline)
@@ -1308,24 +1321,27 @@ export function Group({
       // A gap under each group, so the next one's title stands apart.
       <section aria-label={label} className="flex flex-col pb-3">
         <div className="text-muted-foreground flex h-7 min-w-0 items-center gap-1 px-3 pt-2 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium tracking-wide uppercase">
-          <button
-            type="button"
-            onClick={() => setInlineOpen((value) => !value)}
-            aria-expanded={inlineOpen}
-            aria-controls={id}
-            className="hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left transition-colors outline-none focus-visible:ring-2"
-          >
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                !inlineOpen && "-rotate-90",
-              )}
-              strokeWidth={2}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 truncate">{label}</span>
-          </button>
+          {hinted(
+            <button
+              type="button"
+              onClick={() => setInlineOpen((value) => !value)}
+              aria-expanded={inlineOpen}
+              aria-controls={id}
+              aria-description={hint}
+              className="hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left transition-colors outline-none focus-visible:ring-2"
+            >
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  !inlineOpen && "-rotate-90",
+                )}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 truncate">{label}</span>
+            </button>,
+          )}
           <span className="flex items-center normal-case tracking-normal">
             {aside}
           </span>
@@ -1344,27 +1360,30 @@ export function Group({
     );
   return (
     <section aria-label={label} className="flex flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls={id}
-        className={cn(
-          ROW,
-          "hover:bg-foreground/[0.03] focus-visible:ring-accent-brand text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
-        )}
-      >
-        {head}
-        <HugeiconsIcon
-          icon={ArrowDown01Icon}
+      {hinted(
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls={id}
+          aria-description={hint}
           className={cn(
-            "text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-            open && "rotate-180",
+            ROW,
+            "hover:bg-foreground/[0.03] focus-visible:ring-accent-brand text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
           )}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      </button>
+        >
+          {head}
+          <HugeiconsIcon
+            icon={ArrowDown01Icon}
+            className={cn(
+              "text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+        </button>,
+      )}
       <ul id={id} hidden={!open} className="flex flex-col">
         {children}
       </ul>

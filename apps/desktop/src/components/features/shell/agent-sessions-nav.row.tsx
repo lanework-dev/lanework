@@ -25,6 +25,7 @@ import {
   TASK_KIND_ICONS,
   taskLabel,
 } from "#/components/shared/agents/background-tasks.utils";
+import { BRANCH, Branch, BranchGuide } from "#/components/shared/agents/branch";
 import {
   SessionPreviewCard,
   SessionPreviewTrigger,
@@ -70,16 +71,6 @@ const SUBAGENTS_FOLDED = 3;
 const SUB_ROW =
   "h-[26px] w-full ps-[30px] text-left text-xs leading-[calc(round(up,18px*var(--lw-font-scale,1)_-_2px,4px)_+_2px)]";
 
-/**
- * A child row's branch: a curve off the parent's guide into its icon, so a
- * sub-agent, worker or shell reads as the row above's, not a sibling.
- *
- * NOTE: Drawn as an element, not a `::before`: the rail row's own hover
- * styles use the pseudo-elements. Solid `border` colour, not a translucent
- * one, so where it meets the guide the two do not darken each other.
- */
-const BRANCH = "relative";
-
 /** The tab the side pane shows, when it is one of `conversation`'s. */
 function paneTabOf(
   {
@@ -97,16 +88,6 @@ function paneTabOf(
     tab.conversation === conversation
     ? tab
     : null;
-}
-
-/** The curve of {@link BRANCH}: from above the row's middle into its icon. */
-function Branch() {
-  return (
-    <span
-      aria-hidden="true"
-      className="border-border pointer-events-none absolute start-[14px] top-[calc(50%-6px)] h-[6px] w-[10px] rounded-es-[6px] border-s border-b"
-    />
-  );
 }
 
 /**
@@ -692,14 +673,7 @@ export function SessionRow({
         {open &&
           (background > 0 ||
             shownSubagents.length > 0 ||
-            workers.length > 0) && (
-            // Down to where the last child's curve begins: half a row and
-            // the curve's height short of the bottom.
-            <span
-              aria-hidden="true"
-              className="bg-border pointer-events-none absolute start-[14px] top-0 bottom-[19px] w-px"
-            />
-          )}
+            workers.length > 0) && <BranchGuide />}
         {open && background > 0 && (
           <BackgroundShellRows
             project={project}

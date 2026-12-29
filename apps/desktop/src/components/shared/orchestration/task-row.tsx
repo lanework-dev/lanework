@@ -16,6 +16,9 @@ import { cn } from "#/lib/utils";
  * on hover and stays lifted while open; its body opens under it, lined up
  * with the title. A thread runs from the mark down to the next row's mark:
  * solid green once this task is done, a grey dash while it is still to come.
+ *
+ * In a side pane's tab (`data-run-pane` above it) the title takes more lines
+ * rather than being cut: the pane may be narrow, and has the height.
  */
 export function TaskRow({
   id,
@@ -99,7 +102,7 @@ export function TaskRow({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span className="text-foreground min-w-0 max-w-max grow basis-40 truncate text-[length:calc(13px*var(--lw-font-scale,1))] leading-5 font-normal" />
+                  <span className="text-foreground min-w-0 max-w-max grow basis-40 truncate in-data-run-pane:wrap-anywhere in-data-run-pane:whitespace-normal text-[length:calc(13px*var(--lw-font-scale,1))] leading-5 font-normal" />
                 }
               >
                 {title}

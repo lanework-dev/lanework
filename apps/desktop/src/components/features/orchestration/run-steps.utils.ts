@@ -1,3 +1,32 @@
+import type {
+  OrchestrationRun,
+  OrchestrationTask,
+} from "#/../shared/orchestration";
+import { durationText } from "#/components/shared/agents/facts.utils";
+
+/**
+ * How long the run has gone (FE-137): to now while it runs, else to when it
+ * last changed (a paused run holds its clock, a settled one keeps its total).
+ */
+export function runTime(run: OrchestrationRun, now: number): string | null {
+  const end =
+    run.status === "active"
+      ? now
+      : (run.report?.finishedAt ?? 0) || run.updatedAt;
+  return durationText(end - run.createdAt);
+}
+
+/** How long a worker ran (FE-137); null before it started. */
+export function taskTime(
+  task: OrchestrationTask,
+  run: OrchestrationRun,
+  now: number,
+): string | null {
+  if (!task.startedAt) return null;
+  const end = task.endedAt ?? (run.status === "active" ? now : run.updatedAt);
+  return durationText(end - task.startedAt);
+}
+
 /**
  * The run's tasks split into dependency waves, each in the run's order. The
  * first wave holds every task with no dependency; a later one, the tasks

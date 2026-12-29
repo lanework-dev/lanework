@@ -2915,6 +2915,7 @@ function ConversationPage({
                         <PanelGroup
                           icon={Flowchart01Icon}
                           label="Runs"
+                          hint="Work this conductor split between several workers"
                           count={count}
                           // LeadRuns counts "N running" while one runs, else
                           // a number.

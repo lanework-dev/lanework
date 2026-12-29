@@ -16,6 +16,7 @@ import {
   Cancel01Icon,
   ComputerTerminal01Icon,
   CursorPointer01Icon,
+  Flowchart01Icon,
   Folder01Icon,
   Folder02Icon,
   GitCommitIcon,
@@ -32,6 +33,7 @@ import type { AgentSession, TerminalSession } from "#/../shared/terminal";
 import { ShellTaskView } from "#/components/features/agents/shell-task-view";
 import { SubagentView } from "#/components/features/agents/subagent-view";
 import { BrowserTab } from "#/components/features/browser/browser-tab";
+import { RunView } from "#/components/features/orchestration/run-view";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
 import { TerminalView } from "#/components/features/terminal/terminal-view";
 import {
@@ -67,6 +69,7 @@ import { closeSidePaneTab } from "./side-pane.keys";
 import { SidePaneTabChip } from "./side-pane.tab";
 import {
   isSubagentWorking,
+  RunTabWatch,
   SubagentTabWatch,
   TaskTabsWatch,
   unreadSubagents,
@@ -80,6 +83,8 @@ function tabIcon(tab: SidePaneTab) {
       return Robot02Icon;
     case "task":
       return TASK_KIND_ICONS[tab.task.kind];
+    case "run":
+      return Flowchart01Icon;
     case "conversation":
     case "side-chat":
     case "reports":
@@ -118,6 +123,7 @@ function resolveTabTitle(
   if (tab.kind === "reports") return tab.conductor;
   if (tab.kind === "changes") return tab.title || "Changes";
   if (tab.kind === "task") return taskLabel(tab.task);
+  if (tab.kind === "run") return tab.title || "Run";
   if (tab.kind === "browser") return "New page";
   if (tab.kind === "terminal") {
     const found = terminals?.find((entry) => entry.id === tab.sessionId)?.shell;
@@ -157,6 +163,7 @@ function isTabWorking(
 ): boolean {
   if (tab.kind === "task") return tab.task.status === "running";
   if (tab.kind === "subagent") return isSubagentWorking(tab, sessions, live);
+  if (tab.kind === "run") return tab.working ?? false;
   if (tab.kind !== "conversation") return false;
   const session = sessions?.find((entry) => entry.id === tab.id);
   return session ? (live[agentKey(session)] ?? session.working) : false;
@@ -535,6 +542,14 @@ function SidePaneContent({
             session={sessions?.find((entry) => entry.id === tab.conversation)}
           />
         ))}
+      {project &&
+        tabs.map(
+          (tab) =>
+            tab.kind === "run" &&
+            tab.key !== activeTab.key && (
+              <RunTabWatch key={tab.key} tab={tab} project={project} />
+            ),
+        )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {activeTab.kind === "task" && (
@@ -553,6 +568,14 @@ function SidePaneContent({
             sub={activeTab.sub}
             agent={activeTab.agent}
             run={activeTab.run ?? null}
+          />
+        )}
+        {activeTab.kind === "run" && (
+          <RunView
+            key={activeTab.key}
+            slug={activeTab.slug}
+            id={activeTab.id}
+            title={activeTab.title ?? null}
           />
         )}
         {activeTab.kind === "conversation" && (

@@ -4,8 +4,13 @@ import {
   isTerminalAgent,
   workflowAgentKey,
 } from "#/../shared/terminal";
+import { useRun } from "#/components/features/orchestration/run-view.data";
 import { subagentKey } from "#/stores/agent-sessions";
-import type { SidePaneSubagentTab, SidePaneTab } from "#/stores/side-pane";
+import type {
+  SidePaneRunTab,
+  SidePaneSubagentTab,
+  SidePaneTab,
+} from "#/stores/side-pane";
 import { useSidePane } from "#/stores/side-pane";
 
 /**
@@ -58,6 +63,27 @@ export function TaskTabsWatch({
       gone = true;
     };
   }, [slug, project, conversation, running, total]);
+  return null;
+}
+
+/**
+ * Keeps the mark of one hidden run's tab right (FE-310): the tab on screen
+ * reads its own run (`RunView`). A paused one too, as it may go on.
+ */
+export function RunTabWatch({
+  tab,
+  project,
+}: {
+  tab: SidePaneRunTab;
+  project: string;
+}) {
+  const { run } = useRun(project, tab.id);
+  // Not read yet, or not readable: the mark stays as it was.
+  const working = run === undefined ? undefined : run?.status === "active";
+  useEffect(() => {
+    if (working !== undefined)
+      useSidePane.getState().setRunWorking(tab.key, working);
+  }, [tab.key, working]);
   return null;
 }
 

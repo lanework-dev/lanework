@@ -11,6 +11,11 @@ import type {
   OrchestrationTask,
   RunReport,
 } from "#/../shared/orchestration";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import { TONE_TEXT } from "#/lib/orchestration-status";
 import { cn } from "#/lib/utils";
 
@@ -33,6 +38,7 @@ export function RunReportSummary({
   report,
   leadGuard,
   tasks,
+  className,
   onJump,
 }: {
   project: string;
@@ -40,6 +46,7 @@ export function RunReportSummary({
   report: RunReport;
   leadGuard: LeadGuardEvent | null | undefined;
   tasks: OrchestrationTask[];
+  className?: string;
   /** Scroll to, and focus, the task's row. */
   onJump: (task: OrchestrationTask) => void;
 }) {
@@ -99,7 +106,10 @@ export function RunReportSummary({
   return (
     <section
       aria-label="Run summary"
-      className="border-border flex min-w-0 flex-col gap-2 border-t px-3 py-2.5"
+      className={cn(
+        "border-border flex min-w-0 flex-col gap-2 border-t px-3 py-2.5",
+        className,
+      )}
     >
       {leadGuard && (
         <p className="text-tone-amber min-w-0 text-[length:calc(12px*var(--lw-font-scale,1))] break-words">
@@ -131,14 +141,20 @@ export function RunReportSummary({
           <ul className="flex min-w-0 flex-col gap-0.5 pl-5">
             {group.tasks.map((task) => (
               <li key={task.id} className="min-w-0">
-                <button
-                  type="button"
-                  onClick={() => onJump(task)}
-                  title={`Go to ${task.title}`}
-                  className="hover:text-foreground text-muted-foreground max-w-full truncate text-left text-[length:calc(12px*var(--lw-font-scale,1))] underline-offset-2 hover:underline"
-                >
-                  {task.title}
-                </button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => onJump(task)}
+                        className="hover:text-foreground text-muted-foreground max-w-full truncate text-left text-[length:calc(12px*var(--lw-font-scale,1))] underline-offset-2 hover:underline in-data-run-pane:wrap-anywhere in-data-run-pane:whitespace-normal"
+                      />
+                    }
+                  >
+                    {task.title}
+                  </TooltipTrigger>
+                  <TooltipContent>{`Go to ${task.title}`}</TooltipContent>
+                </Tooltip>
               </li>
             ))}
           </ul>

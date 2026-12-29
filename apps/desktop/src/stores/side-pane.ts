@@ -32,6 +32,16 @@ export type SidePaneItem =
       title?: string;
     }
   | {
+      /** A run a conductor's chat started, by id (FE-310). */
+      kind: "run";
+      slug: string;
+      id: string;
+      /** As it was last read: it is active, for the tab's mark. */
+      working?: boolean;
+      /** Its proposal's; a run no proposal points to has none. */
+      title?: string;
+    }
+  | {
       kind: "conversation";
       slug: string;
       id: string;
@@ -115,6 +125,7 @@ export type SidePaneItem =
 export type SidePaneTab = SidePaneItem & { key: string };
 export type SidePaneSubagentTab = Extract<SidePaneTab, { kind: "subagent" }>;
 export type SidePaneTaskTab = Extract<SidePaneTab, { kind: "task" }>;
+export type SidePaneRunTab = Extract<SidePaneTab, { kind: "run" }>;
 export type SidePaneFileTab = Extract<SidePaneTab, { kind: "file" }>;
 export type SidePaneBrowserTab = Extract<SidePaneTab, { kind: "browser" }>;
 
@@ -132,6 +143,10 @@ export function taskTabKey(
   task: string,
 ): string {
   return `task:${slug}:${conversation}:${task}`;
+}
+
+export function runTabKey(slug: string, id: string): string {
+  return `run:${slug}:${id}`;
 }
 
 export function conversationTabKey(slug: string, id: string): string {
@@ -309,6 +324,12 @@ interface SidePaneState {
     conversation: string,
     tasks: BackgroundTask[],
   ) => void;
+  /** Shows a run of `slug`: one tab per run. */
+  openRun: (item: Omit<Extract<SidePaneItem, { kind: "run" }>, "kind">) => void;
+  /** Whether a run's tab is of an active one, as last read, for its mark. */
+  setRunWorking: (key: string, working: boolean) => void;
+  /** A run's title, for a tab opened before its proposal was read. */
+  nameRun: (key: string, title: string) => void;
   openConversation: (
     item: Omit<Extract<SidePaneItem, { kind: "conversation" }>, "kind">,
   ) => void;
@@ -529,6 +550,36 @@ export const useSidePane = create<SidePaneState>((set) => ({
         return { ...tab, task };
       });
       return changed ? { tabs } : state;
+    }),
+  openRun: (item) =>
+    set((state) => {
+      const key = runTabKey(item.slug, item.id);
+      const opened = openIn(state, item.slug, { kind: "run", ...item, key });
+      if (!opened.tabs) return opened;
+      // Open already: it goes by the name its row has now.
+      return {
+        ...opened,
+        tabs: opened.tabs.map((tab) =>
+          tab.key === key && tab.kind === "run"
+            ? { ...tab, title: item.title ?? tab.title }
+            : tab,
+        ),
+      };
+    }),
+  setRunWorking: (key, working) =>
+    set((state) => {
+      const at = state.tabs.findIndex((tab) => tab.key === key);
+      const tab = state.tabs[at];
+      if (tab?.kind !== "run" || (tab.working ?? false) === working)
+        return state;
+      return { tabs: state.tabs.with(at, { ...tab, working }) };
+    }),
+  nameRun: (key, title) =>
+    set((state) => {
+      const at = state.tabs.findIndex((tab) => tab.key === key);
+      const tab = state.tabs[at];
+      if (tab?.kind !== "run" || tab.title === title) return state;
+      return { tabs: state.tabs.with(at, { ...tab, title }) };
     }),
   openConversation: (item) =>
     set((state) => {
