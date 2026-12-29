@@ -9,6 +9,7 @@
 // app already holds (`BoardNames`): text from a card, shown beside the id and
 // never in its place.
 import { type StepWords, stepsIn, visibly } from "#/../shared/browser-steps";
+import { splitRecommended } from "#/lib/recommended";
 import {
   boardRow,
   controlRow,
@@ -300,8 +301,6 @@ const TARGET: Record<string, string> = {
   chain_stop: "chainId",
 };
 
-const RECOMMENDED = /\s*\*\(recommended\)\*\s*$/i;
-
 /** A key as a label: `next_step` → `Next step`. */
 function label(key: string): string {
   const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
@@ -319,9 +318,8 @@ function checklistOf(value: unknown): PromptChecklist | null {
     const group = str(item.group);
     const stream = str(item.stream);
     (item.section === "decisions" ? out.decisions : out.verify).push({
-      text: raw.replace(RECOMMENDED, ""),
+      ...splitRecommended(raw),
       group: group || null,
-      recommended: RECOMMENDED.test(raw),
       stream: stream || null,
       checked: item.checked === true,
       note: str(item.note) || null,

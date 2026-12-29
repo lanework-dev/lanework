@@ -1,20 +1,7 @@
 // Whether a card may be worked yet, and what "approve the recommended options"
 // would tick on it. No React, so a spec can hold it still.
 import type { BoardChecklistItem } from "../../shared/projects";
-
-/**
- * The mark an agent writes on the option it recommends: `(Recommended)` at
- * the start of a box (the MCP's own review flow), or `*(Recommended)*` at the
- * end (the old markdown cards).
- *
- * NOTE: Matched anywhere in the text and in any case, never as a field: the
- * board has no column for it, and the two spellings above are both live.
- */
-const RECOMMENDED = /\(recommended\)/i;
-
-function isRecommended(item: Pick<BoardChecklistItem, "text">): boolean {
-  return RECOMMENDED.test(item.text);
-}
+import { isRecommended } from "./recommended";
 
 /** One box "approve the recommended" would tick, and why. */
 export interface GatePick {
@@ -73,7 +60,7 @@ export function checklistGate(
     if (options.some((option) => option.checked)) continue;
     // NOTE: Exactly one. Two options both marked recommended is a card that
     // contradicts itself, and picking the first would be a guess.
-    const recommended = options.filter(isRecommended);
+    const recommended = options.filter((option) => isRecommended(option.text));
     if (recommended.length === 1)
       picks.push({
         key: recommended[0].key,

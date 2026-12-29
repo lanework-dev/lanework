@@ -3,6 +3,20 @@
 import { expect, test } from "@playwright/test";
 import type { BoardChecklistItem } from "../shared/projects";
 import { checklistGate } from "../src/lib/checklist-gate";
+import { splitRecommended } from "../src/lib/recommended";
+
+test("FE-304: a label is shown without its (Recommended), at either end", () => {
+  for (const [label, text, recommended] of [
+    ["Postal service (Recommended)", "Postal service", true],
+    ["(RECOMMENDED) Postal service", "Postal service", true],
+    ["The agent ticks *(recommended)*", "The agent ticks", true],
+    ["Postal service", "Postal service", false],
+    // Nothing else to call it by, and a mark inside a sentence.
+    ["(Recommended)", "(Recommended)", false],
+    ["Use the (recommended) one", "Use the (recommended) one", false],
+  ] as const)
+    expect(splitRecommended(label)).toEqual({ text, recommended });
+});
 
 function box(
   key: string,

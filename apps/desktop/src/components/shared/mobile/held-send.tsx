@@ -2,7 +2,7 @@ import { Clock01Icon, SmartPhone01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import type { MobileHeldSend } from "#/../shared/mobile-settings";
-import { PERMISSION_PILL } from "#/components/shared/conversation/permission-card";
+import { PERMISSION_PILL } from "#/components/shared/conversation/permission-card.shell";
 import { Button } from "#/components/ui/button";
 
 /** m:ss, rounded up so the last second reads 0:01, never 0:00 while it waits. */

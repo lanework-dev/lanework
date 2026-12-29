@@ -3,6 +3,7 @@
 // and the raw input stays under the card's ⋯ menu.
 import { useEffect, useState } from "react";
 import { unnamed } from "#/../shared/browser-steps";
+import { RecommendedBadge } from "#/components/shared/conversation/recommended-badge";
 import { Badge } from "#/components/ui/badge";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
@@ -36,11 +37,7 @@ function Item({ item }: { item: PromptItem }) {
           <span className="text-muted-foreground block">{item.note}</span>
         )}
       </span>
-      {item.recommended && (
-        <Badge variant="secondary" className="shrink-0">
-          Recommended
-        </Badge>
-      )}
+      {item.recommended && <RecommendedBadge />}
     </li>
   );
 }

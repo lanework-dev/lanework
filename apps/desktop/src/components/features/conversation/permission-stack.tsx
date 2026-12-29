@@ -158,6 +158,7 @@ export function PermissionStack({
               project={project}
               conductor={conductor}
               conversation={conversation}
+              keys={index === count - 1}
               pending={index === count - 1 ? header : undefined}
             />
           </div>

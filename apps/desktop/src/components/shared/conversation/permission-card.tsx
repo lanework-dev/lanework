@@ -1,7 +1,5 @@
 import {
   ArrowDown01Icon,
-  ArrowUp01Icon,
-  Cancel01Icon,
   CodeIcon,
   Copy01Icon,
   Delete02Icon,
@@ -20,8 +18,6 @@ import {
   shownFolder,
 } from "#/../shared/command-display";
 import {
-  ANSWER_MAX,
-  type AskQuestion,
   PERMISSION_COPY,
   type Permission,
   type PermissionAnswer,
@@ -51,6 +47,12 @@ import {
   LanePromptBody,
   PageControl,
 } from "#/components/shared/conversation/permission-card.lanework";
+import { QuestionCard } from "#/components/shared/conversation/permission-card.questions";
+import {
+  PERMISSION_CARD,
+  PERMISSION_PILL,
+  Pending,
+} from "#/components/shared/conversation/permission-card.shell";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { Button } from "#/components/ui/button";
@@ -75,27 +77,6 @@ import { useBoard } from "#/stores/board";
 import { useBroadcastStore } from "#/stores/broadcast";
 import { ToolName } from "./tool-name";
 
-/** Both cards' shell: a white card lifted by a soft, wide shadow. */
-export const PERMISSION_CARD =
-  "bg-card border-border/70 flex flex-col gap-3 rounded-2xl border px-4 pt-3.5 pb-3 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-6px_rgb(0_0_0/0.10)]";
-
-/** Both cards' answers: round pills. */
-export const PERMISSION_PILL =
-  "h-8 min-w-20 rounded-full px-5 text-[length:calc(13px*var(--lw-font-scale,1))]";
-
-/**
- * What the stack says beside the title (its first line): how many wait, and
- * its Show all. Nothing for a lone request.
- */
-function Pending({ children }: { children: ReactNode }) {
-  if (!children) return null;
-  return (
-    <span className="text-muted-foreground flex shrink-0 items-center gap-2 text-xs leading-[19.25px] font-normal whitespace-nowrap tabular-nums">
-      {children}
-    </span>
-  );
-}
-
 /**
  * The CLI asked to use a tool and is waiting for an answer.
  *
@@ -108,6 +89,7 @@ export function PermissionCard({
   agent = "Claude",
   onAnswer,
   front = true,
+  keys = front,
   pending,
   project = null,
   conductor = null,
@@ -119,6 +101,8 @@ export function PermissionCard({
   onAnswer: (id: string, answer: PermissionAnswer) => Promise<void>;
   /** False behind another card in a stack: out of reach, its menu closed. */
   front?: boolean;
+  /** Whether a question here takes its keys: one card of a chat does. */
+  keys?: boolean;
   /** The stack's count and Show all, by the title; none for one request. */
   pending?: ReactNode;
   /** The project's key: "Always allow…" saves its rule there (FE-165). */
@@ -135,6 +119,7 @@ export function PermissionCard({
         agent={agent}
         questions={request.questions}
         onAnswer={onAnswer}
+        front={keys}
         pending={pending}
       />
     );
@@ -664,255 +649,6 @@ function ToolPermissionCard({
             }
           />
         </div>
-      </div>
-    </section>
-  );
-}
-
-interface Picked {
-  options: string[];
-  other: string;
-}
-
-const NOTHING: Picked = { options: [], other: "" };
-
-/** What a question's pick says back to Claude, or "" for none. */
-function said(picked: Picked): string {
-  const other = picked.other.trim();
-  return [...picked.options, ...(other ? [other] : [])].join(", ");
-}
-
-/**
- * `AskUserQuestion`: Claude asks before acting.
- *
- * One question at a time: its options, "Something else…", and Skip or
- * Continue. The last Continue sends every answer at once; × (or skipping them
- * all) says no.
- */
-function QuestionCard({
-  id,
-  agent,
-  questions,
-  onAnswer,
-  pending,
-}: {
-  id: string;
-  agent: string;
-  questions: AskQuestion[];
-  onAnswer: (id: string, answer: PermissionAnswer) => Promise<void>;
-  pending: ReactNode;
-}) {
-  const [index, setIndex] = useState(0);
-  const [picks, setPicks] = useState<Picked[]>(() =>
-    questions.map(() => NOTHING),
-  );
-  const [busy, setBusy] = useState(false);
-  const question = questions[index] ?? questions[0];
-  const picked = picks[index] ?? NOTHING;
-  const last = index === questions.length - 1;
-
-  const set = (next: Picked) =>
-    setPicks((previous) =>
-      previous.map((entry, at) => (at === index ? next : entry)),
-    );
-  const toggle = (label: string) => {
-    if (!question.multiSelect) {
-      set({ options: [label], other: "" });
-      return;
-    }
-    set({
-      ...picked,
-      options: picked.options.includes(label)
-        ? picked.options.filter((entry) => entry !== label)
-        : [...picked.options, label],
-    });
-  };
-
-  const submit = (final: Picked[]) => {
-    const answers: Record<string, string> = {};
-    questions.forEach((entry, at) => {
-      const text = said(final[at] ?? NOTHING);
-      if (text) answers[entry.question] = text;
-    });
-    setBusy(true);
-    void onAnswer(
-      id,
-      Object.keys(answers).length
-        ? { behavior: "allow", answers }
-        : { behavior: "deny", message: "The user skipped the questions." },
-    ).finally(() => setBusy(false));
-  };
-  const next = (final: Picked[]) => {
-    if (last) submit(final);
-    else setIndex(index + 1);
-  };
-
-  return (
-    <section
-      aria-label={`${agent} asks: ${question.question}`}
-      className={PERMISSION_CARD}
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <h3 className="min-w-0 flex-1 text-[length:calc(14px*var(--lw-font-scale,1))] leading-snug font-medium text-pretty">
-          {question.question}
-        </h3>
-        <Pending>{pending}</Pending>
-        <button
-          type="button"
-          aria-label="Dismiss the questions"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onAnswer(id, {
-              behavior: "deny",
-              message: "The user dismissed the questions.",
-            }).finally(() => setBusy(false));
-          }}
-          className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] -mt-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors"
-        >
-          <HugeiconsIcon
-            icon={Cancel01Icon}
-            className="size-3.5"
-            strokeWidth={2}
-          />
-        </button>
-      </div>
-
-      {/* Toggle buttons in a fieldset: a pick is one press, and a question
-          that takes several takes several presses. */}
-      <fieldset
-        aria-label={question.header || question.question}
-        className="-mx-1.5 flex min-w-0 flex-col gap-0.5"
-      >
-        {question.options.map((option) => {
-          const on = picked.options.includes(option.label);
-          return (
-            <button
-              key={option.label}
-              type="button"
-              aria-pressed={on}
-              disabled={busy}
-              onClick={() => toggle(option.label)}
-              className="hover:bg-foreground/[0.05] flex min-w-0 items-start gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-colors",
-                  question.multiSelect ? "rounded-[5px]" : "rounded-full",
-                  // `primary`, like the app's own radio and checkbox fill
-                  // (components/ui): a board tone reads as a second accent
-                  // beside the neutral Continue.
-                  on
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-foreground/25",
-                )}
-              >
-                {on &&
-                  (question.multiSelect ? (
-                    <HugeiconsIcon
-                      icon={Tick02Icon}
-                      className="size-3"
-                      strokeWidth={2.5}
-                    />
-                  ) : (
-                    <span className="bg-primary-foreground size-1.5 rounded-full" />
-                  ))}
-              </span>
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[length:calc(13px*var(--lw-font-scale,1))]">
-                  {option.label}
-                </span>
-                {option.description && (
-                  <span className="text-muted-foreground text-xs leading-snug">
-                    {option.description}
-                  </span>
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </fieldset>
-
-      <input
-        value={picked.other}
-        disabled={busy}
-        onChange={(event) =>
-          set({
-            options: question.multiSelect ? picked.options : [],
-            other: event.target.value,
-          })
-        }
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            if (said(picked)) next(picks);
-          }
-        }}
-        maxLength={ANSWER_MAX}
-        placeholder="Something else…"
-        aria-label="Something else"
-        className="placeholder:text-muted-foreground bg-transparent px-0 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
-      />
-
-      <div className="flex items-center gap-1.5">
-        {questions.length > 1 && (
-          <div className="text-muted-foreground flex items-center gap-0.5 text-xs tabular-nums">
-            <button
-              type="button"
-              aria-label="Previous question"
-              disabled={index === 0}
-              onClick={() => setIndex(index - 1)}
-              className="hover:text-foreground flex size-5 items-center justify-center rounded transition-colors disabled:opacity-40"
-            >
-              <HugeiconsIcon
-                icon={ArrowUp01Icon}
-                className="size-3.5"
-                strokeWidth={2}
-              />
-            </button>
-            <span>
-              {index + 1}/{questions.length}
-            </span>
-            <button
-              type="button"
-              aria-label="Next question"
-              disabled={last}
-              onClick={() => setIndex(index + 1)}
-              className="hover:text-foreground flex size-5 items-center justify-center rounded transition-colors disabled:opacity-40"
-            >
-              <HugeiconsIcon
-                icon={ArrowDown01Icon}
-                className="size-3.5"
-                strokeWidth={2}
-              />
-            </button>
-          </div>
-        )}
-        <span className="ml-auto" />
-        <Button
-          size="sm"
-          variant="secondary"
-          className={PERMISSION_PILL}
-          disabled={busy}
-          onClick={() => {
-            const final = picks.map((entry, at) =>
-              at === index ? NOTHING : entry,
-            );
-            setPicks(final);
-            next(final);
-          }}
-        >
-          Skip
-        </Button>
-        <Button
-          size="sm"
-          className={PERMISSION_PILL}
-          disabled={busy || !said(picked)}
-          onClick={() => next(picks)}
-        >
-          Continue
-        </Button>
       </div>
     </section>
   );

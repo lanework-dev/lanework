@@ -58,6 +58,9 @@ const card = (taskId: string, title: string): StubCard => ({
 
 type Call = [tool: string, input: Record<string, unknown>];
 
+/** A card of either kind, by its region's name. */
+const CARD = /^Permission for | asks: /;
+
 /** Asks for every call of `ASK [...]` at once; each answer goes to `log`. */
 const standIn = (log: string, agentHome: string) => `#!${process.execPath}
 const fs = require("node:fs");
@@ -85,10 +88,11 @@ const turn = async (message) => {
   keep(user);
   out({ ...user, session_id: id, isReplay: true });
   const calls = JSON.parse(/ASK (\\[.*\\])/s.exec(text)[1]);
+  if (text.startsWith("LATER")) await new Promise((resolve) => setTimeout(resolve, 6000));
   await Promise.all(calls.map(([tool, input], index) => new Promise((resolve) => {
     const request = "ask-" + index + "-" + randomUUID();
     waiting.set(request, (answer) => {
-      fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ index, behavior: answer.behavior, message: answer.message }) + "\\n");
+      fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ index, behavior: answer.behavior, message: answer.message, answers: answer.updatedInput?.answers }) + "\\n");
       resolve();
     });
     out({ type: "control_request", request_id: request, request: {
@@ -132,7 +136,13 @@ interface Setup {
   folder: string;
   /** What was answered so far, in order. */
   answers: () => Promise<
-    { index: number; behavior: string; message?: string }[]
+    {
+      index: number;
+      behavior: string;
+      message?: string;
+      /** What a question was answered with, by its text. */
+      answers?: Record<string, string>;
+    }[]
   >;
 }
 
@@ -142,6 +152,8 @@ async function asking(
   run: (setup: Setup) => Promise<void>,
   /** The project's files, by name. */
   files: Record<string, string> = {},
+  /** Asks some seconds later, and does not wait for the card. */
+  later = false,
 ) {
   const plane = await startStubPlane({ projects: [project] });
   plane.setBoard(project.id as string, {
@@ -216,13 +228,18 @@ async function asking(
         } as never);
         return started.conversation;
       },
-      { project: project.id as string, text: `ASK ${JSON.stringify(calls)}` },
+      {
+        project: project.id as string,
+        text: `${later ? "LATER " : ""}ASK ${JSON.stringify(calls)}`,
+      },
     );
     await page.goto(`app://lanework/w/alpha/agents/chat/${conversation}`);
-    const front = page.getByRole("region", { name: /^Permission for / }).last();
-    await expect(front).toBeVisible();
-    // A card just come forward ignores presses for a moment.
-    await page.waitForTimeout(500);
+    const front = page.getByRole("region", { name: CARD }).last();
+    if (!later) {
+      await expect(front).toBeVisible();
+      // A card just come forward ignores presses for a moment.
+      await page.waitForTimeout(500);
+    }
     await run({
       app,
       page,
@@ -751,4 +768,368 @@ test("a command that changes a file says so, and every step stands in its body",
       );
     },
   );
+});
+
+const CARRIER = "Which carrier should checkout quote by default?";
+const NOTIFY = "How do we tell the customer?";
+const carrier = {
+  question: CARRIER,
+  header: "Carrier",
+  options: [
+    { label: "Postal service (Recommended)", description: "3 to 5 days" },
+    { label: "Courier", description: "Next day, twice the price" },
+    { label: "Let the customer choose", description: "One more step" },
+  ],
+  multiSelect: false,
+};
+const notify = {
+  question: NOTIFY,
+  header: "Notice",
+  options: [
+    { label: "(recommended) Email", description: "" },
+    { label: "Text message", description: "" },
+  ],
+  multiSelect: true,
+};
+const questions = (...asked: object[]): Call => [
+  "AskUserQuestion",
+  { questions: asked },
+];
+const radio = (scope: Locator, name: string) =>
+  scope.getByRole("radio", { name, exact: true });
+const box = (scope: Locator, name: string) =>
+  scope.getByRole("checkbox", { name, exact: true });
+const other = (scope: Locator) =>
+  scope.getByRole("textbox", { name: "Something else" });
+
+test("FE-304: options by letter, the count by ×, and the agent's own label sent back", async () => {
+  test.setTimeout(60_000);
+  await asking([questions(carrier, notify)], async ({ front, answers }) => {
+    const title = front.getByRole("heading");
+    await expect(title).toHaveText(CARRIER);
+    // On the question's line, right before ×.
+    const count = front.getByText("1 of 2", { exact: true });
+    const at = async (node: Locator) => {
+      const all = await node.boundingBox();
+      if (!all) throw new Error("Not drawn");
+      return { ...all, middle: all.y + all.height / 2 };
+    };
+    const dismiss = button(front, "Dismiss the questions");
+    expect((await at(count)).x).toBeGreaterThan((await at(title)).x);
+    expect((await at(count)).x).toBeLessThan((await at(dismiss)).x);
+    for (const node of [count, dismiss])
+      expect(
+        Math.abs((await at(node)).middle - (await at(title)).middle),
+      ).toBeLessThan(2);
+    await expect(button(front, "Previous question")).toBeDisabled();
+
+    // Named by their labels, with no letter; the mark is a badge.
+    await expect(front.getByRole("radio")).toHaveCount(4);
+    await expect(front.getByRole("radio")).toHaveText([
+      /^APostal service\s*Recommended/,
+      /^BCourier/,
+      /^CLet the customer choose/,
+      /^DSomething else$/,
+    ]);
+    await expect(front).not.toContainText("(Recommended)");
+    const postal = radio(front, "Postal service Recommended");
+    await expect(postal).toHaveAccessibleDescription("3 to 5 days");
+    await expect(front.getByText("Choose one or more")).toHaveCount(0);
+    await expect(button(front, "Continue")).toBeDisabled();
+    await radio(front, "Courier").click();
+    await postal.click();
+    await expect(postal).toBeChecked();
+    await expect(radio(front, "Courier")).not.toBeChecked();
+    await button(front, "Continue").click();
+
+    // The next question takes the focus, so it is read out.
+    await expect(title).toHaveText(NOTIFY);
+    await expect(title).toBeFocused();
+    await expect(front.getByText("2 of 2", { exact: true })).toBeVisible();
+    await expect(front.getByText("Choose one or more")).toBeVisible();
+    await button(front, "Previous question").click();
+    await expect(title).toBeFocused();
+    await expect(postal).toBeChecked();
+    await button(front, "Next question").click();
+
+    // Several answers: a tick stands where the letter was.
+    const email = box(front, "Email Recommended");
+    await email.click();
+    await box(front, "Text message").click();
+    await expect(email).toBeChecked();
+    await expect(email).toHaveText(/^Email/);
+    await box(front, "Something else").click();
+    await other(front).fill("A letter");
+    await button(front, "Continue").click();
+    await expect.poll(answers).toEqual([
+      {
+        index: 0,
+        behavior: "allow",
+        answers: {
+          [CARRIER]: "Postal service (Recommended)",
+          [NOTIFY]: "(recommended) Email, Text message, A letter",
+        },
+      },
+    ]);
+  });
+});
+
+test("FE-304: Something else is the last option, and its row takes the text", async () => {
+  test.setTimeout(60_000);
+  await asking([questions(carrier)], async ({ page, front, answers }) => {
+    await expect(front.getByText(/\d of \d/)).toHaveCount(0);
+    const row = radio(front, "Something else");
+    const words = front.getByText("Something else", { exact: true });
+    const before = await words.boundingBox();
+    const height = (await front.boundingBox())?.height;
+    await radio(front, "Courier").click();
+    await row.click();
+    await expect(other(front)).toBeFocused();
+    await expect(row).toBeChecked();
+    await expect(radio(front, "Courier")).not.toBeChecked();
+    // In the same place: nothing moves.
+    const after = await other(front).boundingBox();
+    expect(before && after && Math.abs(before.x - after.x)).toBeLessThan(1);
+    expect((await front.boundingBox())?.height).toBe(height);
+    // An empty text is no answer.
+    await page.keyboard.type("   ");
+    await page.keyboard.press("Enter");
+    await expect(button(front, "Continue")).toBeDisabled();
+    // Choosing an option clears it.
+    await page.keyboard.type("Drone");
+    await radio(front, "Courier").click();
+    await expect(other(front)).toHaveCount(0);
+    await row.click();
+    await expect(other(front)).toHaveValue("");
+    await page.keyboard.type("By bike");
+    expect(await answers()).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(answers)
+      .toEqual([
+        { index: 0, behavior: "allow", answers: { [CARRIER]: "By bike" } },
+      ]);
+  });
+});
+
+test("FE-304: letters and Enter answer, and nothing with a modifier or under a dialog", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [questions(carrier, notify)],
+    async ({ page, front, answers }) => {
+      // By its attribute: no role is found on a page under a dialog.
+      const checked = page.locator('[data-option][aria-checked="true"]');
+      for (const key of ["Meta+b", "Control+b", "Alt+b", "Shift+B", "z"])
+        await page.keyboard.press(key);
+      await page.keyboard.press("Enter");
+      await expect(checked).toHaveCount(0);
+      await expect(front.getByRole("heading")).toHaveText(CARRIER);
+      // Held down since before, or part of a word an input method composes.
+      await page.evaluate(() => {
+        for (const how of [{ repeat: true }, { isComposing: true }])
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "b", bubbles: true, ...how }),
+          );
+      });
+      await expect(checked).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+k");
+      const palette = page.getByRole("dialog");
+      await expect(palette).toBeVisible();
+      await palette.evaluate(() =>
+        (document.activeElement as HTMLElement).blur(),
+      );
+      await page.keyboard.press("b");
+      await expect(checked).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(palette).toHaveCount(0);
+
+      await page.keyboard.press("a");
+      await expect(radio(front, "Postal service Recommended")).toBeChecked();
+      await page.keyboard.press("b");
+      await expect(radio(front, "Courier")).toBeChecked();
+      await expect(checked).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(front.getByRole("heading")).toHaveText(NOTIFY);
+      // Several: on, on and off again, and Enter goes on from there.
+      await page.keyboard.press("a");
+      await page.keyboard.press("b");
+      await expect(checked).toHaveCount(2);
+      await page.keyboard.press("b");
+      await expect(checked).toHaveCount(1);
+      // The letter itself is not typed in the field it opens.
+      await page.keyboard.press("c");
+      await expect(other(front)).toBeFocused();
+      await expect(other(front)).toHaveValue("");
+      await page.keyboard.type("ab");
+      await expect(other(front)).toHaveValue("ab");
+      await expect(checked).toHaveCount(2);
+      await box(front, "Text message").focus();
+      await page.keyboard.press("b");
+      await page.keyboard.press("b");
+      await page.keyboard.press("Enter");
+      await expect.poll(answers).toEqual([
+        {
+          index: 0,
+          behavior: "allow",
+          answers: {
+            [CARRIER]: "Courier",
+            [NOTIFY]: "(recommended) Email, ab",
+          },
+        },
+      ]);
+    },
+  );
+});
+
+test("FE-304: by keyboard alone, Tab and the arrows reach every option", async () => {
+  test.setTimeout(60_000);
+  await asking([questions(carrier)], async ({ page, front, answers }) => {
+    await button(front, "Dismiss the questions").focus();
+    await page.keyboard.press("Tab");
+    const first = radio(front, "Postal service Recommended");
+    await expect(first).toBeFocused();
+    await expect(first).not.toBeChecked();
+    await page.keyboard.press("ArrowDown");
+    await expect(radio(front, "Courier")).toBeFocused();
+    await expect(radio(front, "Courier")).toBeChecked();
+    // Reached without a choice made: the answer stands until it is pressed.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(radio(front, "Something else")).toBeFocused();
+    await expect(radio(front, "Let the customer choose")).toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(other(front)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(radio(front, "Let the customer choose")).toBeFocused();
+    // Enter on a button is that button's, once.
+    await page.keyboard.press("Tab");
+    await expect(button(front, "Skip")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(answers).toEqual([
+      {
+        index: 0,
+        behavior: "deny",
+        message: "The user skipped the questions.",
+      },
+    ]);
+  });
+});
+
+test("FE-304: only the front card of a stack takes the keys", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [questions(notify), questions(carrier), move("FE-288")],
+    async ({ page, front, answers }) => {
+      await expect(front).toContainText("3 pending");
+      await expect(front.getByRole("heading")).toHaveText(
+        "Move FE-288 to Shipped",
+      );
+      // The questions behind it are asked nothing.
+      await page.keyboard.press("b");
+      await page.keyboard.press("Enter");
+      await expect(page.locator('[aria-checked="true"]')).toHaveCount(0);
+      // Pressed in the page, the very moment the card comes forward: too soon.
+      await page.evaluate((title) => {
+        const timer = window.setInterval(() => {
+          const shown = document.querySelector("[data-front] h3");
+          if (shown?.textContent !== title) return;
+          window.clearInterval(timer);
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "b", bubbles: true }),
+          );
+          document.body.dataset.tooSoon = "pressed";
+        }, 5);
+      }, CARRIER);
+      await button(front, "Allow").click();
+      await expect(front.getByRole("heading")).toHaveText(CARRIER);
+      // The stack's count is not the question's.
+      await expect(front).toContainText("2 pending");
+      await expect(front.getByText(/\d of \d/)).toHaveCount(0);
+      await expect(page.locator('body[data-too-soon="pressed"]')).toBeVisible();
+      await expect(radio(front, "Courier")).not.toBeChecked();
+      await page.waitForTimeout(500);
+      await page.keyboard.press("b");
+      await expect(radio(front, "Courier")).toBeChecked();
+      await expect(page.locator('[aria-checked="true"]')).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(front.getByRole("heading")).toHaveText(NOTIFY);
+      expect(await answers()).toEqual([
+        { index: 2, behavior: "allow" },
+        { index: 1, behavior: "allow", answers: { [CARRIER]: "Courier" } },
+      ]);
+    },
+  );
+});
+
+test("FE-304: a card that comes while a message is typed takes none of it", async () => {
+  test.setTimeout(60_000);
+  await asking(
+    [questions(carrier)],
+    async ({ page, front }) => {
+      const composer = page.getByRole("textbox", { name: "Message Claude" });
+      await composer.click();
+      const until = Date.now() + 15_000;
+      while (!(await front.isVisible()) && Date.now() < until)
+        await page.keyboard.type("ab", { delay: 40 });
+      await page.keyboard.type("abcabcabcabc", { delay: 60 });
+      await expect(front.locator('[aria-checked="true"]')).toHaveCount(0);
+      await page.waitForTimeout(1_200);
+      await page.keyboard.press("b");
+      await expect(radio(front, "Courier")).toBeChecked();
+    },
+    {},
+    true,
+  );
+});
+
+test("FE-304: with a chat in the page and one beside it, a key answers one", async () => {
+  test.setTimeout(90_000);
+  await asking([questions(carrier)], async ({ page, front, answers }) => {
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const main = page.getByRole("main").getByRole("region", { name: CARD });
+    await expect(front).toBeVisible();
+    await page.locator("body").press("ControlOrMeta+t");
+    await pane.getByTestId("side-pane-tile-side-chat").click();
+    const composer = pane.getByRole("textbox").first();
+    await composer.click();
+    // A letter typed in the composer beside it is a letter.
+    await page.keyboard.type("abc");
+    await expect(composer).toHaveText("abc");
+    await expect(main.locator('[aria-checked="true"]')).toHaveCount(0);
+    await composer.fill(`ASK ${JSON.stringify([questions(carrier)])}`);
+    await page.keyboard.press("Enter");
+    const side = pane.getByRole("region", { name: CARD });
+    await expect(side).toBeVisible();
+    // The side last pressed has the keys.
+    await page.waitForTimeout(1_200);
+    await page.keyboard.press("b");
+    await expect(radio(side, "Courier")).toBeChecked();
+    await expect(main.locator('[aria-checked="true"]')).toHaveCount(0);
+    await main.getByRole("heading").click();
+    await page.keyboard.press("c");
+    await expect(radio(main, "Let the customer choose")).toBeChecked();
+    await expect(radio(side, "Courier")).toBeChecked();
+
+    // Expanded, the panel covers the page: its card alone is seen.
+    await pane.getByRole("button", { name: "Expand panel" }).click();
+    await pane
+      .getByRole("button", { name: "Shrink panel" })
+      .evaluate((node) => (node as HTMLElement).blur());
+    await page.keyboard.press("a");
+    await expect(radio(side, "Postal service Recommended")).toBeChecked();
+    await page.keyboard.press("Enter");
+    await expect(side).toHaveCount(0);
+    await page.keyboard.press("a");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    expect(await answers()).toEqual([
+      {
+        index: 0,
+        behavior: "allow",
+        answers: { [CARRIER]: "Postal service (Recommended)" },
+      },
+    ]);
+    await pane.getByRole("button", { name: "Shrink panel" }).click();
+    await expect(radio(main, "Let the customer choose")).toBeChecked();
+  });
 });

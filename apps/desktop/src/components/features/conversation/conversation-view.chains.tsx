@@ -19,7 +19,7 @@ import { AGENT_LABELS, modelName } from "#/../shared/conversation";
 import {
   PERMISSION_CARD,
   PERMISSION_PILL,
-} from "#/components/shared/conversation/permission-card";
+} from "#/components/shared/conversation/permission-card.shell";
 import { WorkingMark } from "#/components/shared/terminal/working-mark";
 import {
   AlertDialog,
