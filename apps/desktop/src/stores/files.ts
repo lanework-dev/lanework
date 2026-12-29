@@ -272,8 +272,9 @@ interface FilesStore {
   /** The unsaved-changes question on screen; null when none. */
   unsaved: UnsavedRequest | null;
   /**
-   * Markdown files showing the rendered page rather than the source
-   * (FE-66/D9).
+   * Whether a Markdown file shows its rendered page or its source, where the
+   * user chose (FE-66/D9). With no choice the side panel shows the page and
+   * the Files page the source.
    */
   rendered: Record<string, boolean>;
   quickOpen: boolean;
@@ -372,7 +373,7 @@ interface FilesStore {
   resolveUnsaved: (answer: "save" | "discard" | "cancel") => Promise<void>;
   /** Whether any buffer, here or remembered, has unsaved edits. */
   hasUnsaved: () => boolean;
-  toggleRendered: (path: string) => void;
+  setRendered: (path: string, rendered: boolean) => void;
   setQuickOpen: (open: boolean) => void;
 }
 
@@ -1106,9 +1107,9 @@ export const useFiles = create<FilesStore>((set, get) => {
       Object.values(get().buffers).some((buffer) => buffer.dirty) ||
       rememberedDirty().length > 0,
 
-    toggleRendered: (path) =>
+    setRendered: (path, rendered) =>
       set((state) => ({
-        rendered: { ...state.rendered, [path]: !state.rendered[path] },
+        rendered: { ...state.rendered, [path]: rendered },
       })),
 
     setQuickOpen: (quickOpen) => set({ quickOpen }),

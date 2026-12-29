@@ -8,14 +8,20 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { isPageFile } from "#/../shared/browser";
 import type { FileView } from "#/../shared/worktree";
 import { OpenPageButton } from "#/components/shared/browser/open-page-button";
+import { MarkdownBody } from "#/components/shared/common/markdown-body";
 import {
   FloatingFoot,
   FOOT_BAR,
   FOOT_BAR_PANE,
   FOOT_BAR_PANE_PX,
+  FOOT_SPACE,
 } from "#/components/shared/conversation/floating-foot";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
+import {
+  MarkdownToggle,
+  WebLink,
+} from "#/components/shared/repo/markdown-file";
 import { RepoMessage } from "#/components/shared/repo/repo-empty";
 import {
   Tooltip,
@@ -24,7 +30,9 @@ import {
 } from "#/components/ui/tooltip";
 import { useDark } from "#/hooks/use-dark";
 import { fileSize } from "#/lib/file-size";
+import { resolveRepoLink } from "#/lib/repo-link";
 import { cn } from "#/lib/utils";
+import { isMarkdown } from "#/stores/files";
 
 /** The read-only text, as the Files editor draws it, without the editor. */
 function ReadOnlyCode({
@@ -117,6 +125,9 @@ export function SessionFileView({
 }) {
   const [view, setView] = useState<FileView | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // Markdown opens as its page, as the panel's other files do.
+  const [rendered, setRendered] = useState(true);
+  const markdown = isMarkdown(path);
 
   useEffect(() => {
     let live = true;
@@ -178,6 +189,27 @@ export function SessionFileView({
         description={`${fileSize(view.size)}. Files over 2 MB open in your editor, not here.`}
       />
     );
+  else if (markdown && rendered)
+    body = (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl px-8 py-6">
+          <MarkdownBody
+            source={view.text}
+            // A link to a file would open the project's copy, not this one's.
+            link={(span) => {
+              const target = resolveRepoLink(span.href, path);
+              return target.kind === "web" ? (
+                <WebLink text={span.text} url={target.url} />
+              ) : (
+                span.text
+              );
+            }}
+            empty="This file is empty."
+          />
+        </div>
+        <div aria-hidden="true" className={FOOT_SPACE} />
+      </div>
+    );
   else body = <ReadOnlyCode path={path} text={view.text} line={line} />;
 
   return (
@@ -202,6 +234,9 @@ export function SessionFileView({
               differ from the one in your project's folder.
             </TooltipContent>
           </Tooltip>
+          {markdown && view?.kind === "text" && (
+            <MarkdownToggle rendered={rendered} onRendered={setRendered} />
+          )}
           {view && view.kind !== "missing" && isPageFile(path) && (
             <OpenPageButton
               slug={slug}

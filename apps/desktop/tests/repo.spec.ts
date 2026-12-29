@@ -828,6 +828,36 @@ test("FE-306: one file on the Files page and in the side panel is one draft, whi
   }
 });
 
+test("a Markdown file opens as its page in the side panel, as its source on the Files page", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "guide.md"), "# Brewing\n\nPour it **slowly**.\n");
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    const main = page.getByRole("main");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await page.getByRole("treeitem", { name: "guide.md" }).click();
+    await expect(main.getByText("# Brewing")).toBeVisible();
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    // The page draws a heading as a paragraph, without its "#".
+    const heading = pane.getByText("Brewing", { exact: true });
+    await expect(heading).toBeVisible();
+    await expect(pane.getByText("# Brewing")).toHaveCount(0);
+    await expect(main.getByText("# Brewing")).toBeVisible();
+
+    const preview = pane.getByRole("button", { name: "Preview" });
+    await expect(preview).toHaveAttribute("aria-pressed", "true");
+    await preview.click();
+    await expect(pane.getByText("# Brewing")).toBeVisible();
+    await preview.click();
+    await expect(heading).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
 test("FE-283: a rule that cannot be written, or does not win, is said", async () => {
   const repo = await makeRepo();
   await writeFile(join(repo, "src", ".gitignore"), "!keep.log\n");
