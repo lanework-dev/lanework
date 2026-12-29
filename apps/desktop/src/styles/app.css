@@ -251,6 +251,13 @@ html[data-window-inactive]
   outline-offset: -2px;
 }
 
+/* The open row while the hover background (`RailHover`) is under it: only what
+   that leaves of `--rail-active`, so the two do not add up to a darker tint
+   its quiet text cannot be read on. */
+[data-hovering="true"] .rail-row.bg-rail-active:hover {
+  background-color: var(--rail-active-rest);
+}
+
 /* A paused shimmer holds a bright band mid-word: behind another window the
    text reads plainly instead, in the colour its own classes give it
    (`revert-layer`: this rule is unlayered, the utilities are layered). With
@@ -294,10 +301,13 @@ html[data-window-inactive] .text-shimmer {
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  /* Quiet text at 4.5:1 on the darkest ground it is drawn on, an open rail
+     row under any accent (4.58). */
+  --muted-foreground: oklch(0.5 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  /* Red text, on its own 10% tint as well ("Failed"): 5.6:1 there. */
+  --destructive: oklch(0.495 0.205 27.5);
   --destructive-foreground: oklch(0.985 0 0);
   /* A confirmation's action: a filled surface under white text (4.8:1), so,
      like `--primary`, one value for both themes. */
@@ -336,6 +346,8 @@ html[data-window-inactive] .text-shimmer {
      the ground, so they follow the accent picker with no value of their own. */
   --rail-hover: color-mix(in oklab, var(--primary) 7%, transparent);
   --rail-active: color-mix(in oklab, var(--primary) 13%, transparent);
+  /* 13% with the hover's 7% already laid down. */
+  --rail-active-rest: color-mix(in oklab, var(--primary) 6.45%, transparent);
   /* The edge of the page's card on the window's ground. */
   --panel-edge: var(--border);
 
@@ -375,6 +387,9 @@ html[data-window-inactive] .text-shimmer {
   --tone-emerald: oklch(0.52 0.13 155);
   --tone-teal: oklch(0.52 0.1 185);
   --tone-rose: oklch(0.54 0.2 20);
+  /* How much black a tone takes when it colours text (`text-tone-*`): a tag
+     on its own 15% tint is 4.0:1 with the dot's colour. None in dark mode. */
+  --tone-ink: 12%;
 
   /* Alerts: one template per level (ui/alert). Ground top and bottom, edge,
      icon, title, text. */
@@ -491,6 +506,7 @@ html[data-window-inactive] .text-shimmer {
      ground lifts it less than it darkens a near-white one. */
   --rail-hover: color-mix(in oklab, var(--primary) 12%, transparent);
   --rail-active: color-mix(in oklab, var(--primary) 22%, transparent);
+  --rail-active-rest: color-mix(in oklab, var(--primary) 11.4%, transparent);
   /* NOTE: Opaque, unlike `--sidebar-border`. A panel handle has no surface of
      its own underneath it, only the window, so white 10% there is composited
      over whatever the window is painted with and reads as a bright stripe
@@ -521,6 +537,7 @@ html[data-window-inactive] .text-shimmer {
   --tone-emerald: oklch(0.72 0.13 155);
   --tone-teal: oklch(0.72 0.1 185);
   --tone-rose: oklch(0.71 0.17 20);
+  --tone-ink: 0%;
 
   /* Alerts, dark: deep tone ground, light text. */
   --alert-danger-top: oklch(0.34 0.085 22);
@@ -583,6 +600,22 @@ html[data-window-inactive] .text-shimmer {
   --diffs-font-family: var(--code-font);
   --diffs-font-size: calc(13px * var(--lw-font-scale, 1));
   --diffs-line-height: calc(20px * var(--lw-font-scale, 1));
+  /* The numbers of changed lines, in the counts' own green and red: the
+     library writes them in the line's tint, 2.9:1 on it in light mode. */
+  --diffs-fg-number-addition-override: oklch(0.432 0.095 166.913);
+  --diffs-fg-number-deletion-override: oklch(0.514 0.222 16.935);
+}
+.dark {
+  --diffs-fg-number-addition-override: oklch(0.765 0.177 163.223);
+  --diffs-fg-number-deletion-override: oklch(0.712 0.194 13.428);
+}
+
+/* NOTE: Tailwind's `outline-none` also sets the style its width utilities
+   read, so `outline-none focus-visible:outline-2` drew no ring at all. This
+   gives that style back; at rest there is still no outline. */
+@utility outline-none {
+  --tw-outline-style: solid;
+  outline-style: none;
 }
 
 /* A strip that scrolls sideways without a bar: editor tabs, toolbars. The
@@ -675,6 +708,47 @@ html[data-window-inactive] .text-shimmer {
   --color-tone-emerald: var(--tone-emerald);
   --color-tone-teal: var(--tone-teal);
   --color-tone-rose: var(--tone-rose);
+  /* Read by `text-*` alone, ahead of `--color-*`: dots and tints keep theirs. */
+  --text-color-tone-neutral: color-mix(
+    in oklch,
+    var(--tone-neutral),
+    black var(--tone-ink)
+  );
+  --text-color-tone-violet: color-mix(
+    in oklch,
+    var(--tone-violet),
+    black var(--tone-ink)
+  );
+  --text-color-tone-amber: color-mix(
+    in oklch,
+    var(--tone-amber),
+    black var(--tone-ink)
+  );
+  --text-color-tone-blue: color-mix(
+    in oklch,
+    var(--tone-blue),
+    black var(--tone-ink)
+  );
+  --text-color-tone-sky: color-mix(
+    in oklch,
+    var(--tone-sky),
+    black var(--tone-ink)
+  );
+  --text-color-tone-emerald: color-mix(
+    in oklch,
+    var(--tone-emerald),
+    black var(--tone-ink)
+  );
+  --text-color-tone-teal: color-mix(
+    in oklch,
+    var(--tone-teal),
+    black var(--tone-ink)
+  );
+  --text-color-tone-rose: color-mix(
+    in oklch,
+    var(--tone-rose),
+    black var(--tone-ink)
+  );
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);

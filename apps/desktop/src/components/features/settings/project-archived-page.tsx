@@ -37,7 +37,7 @@ import { useSettingsProject } from "#/stores/settings-project";
 import { useSettingsSearch } from "#/stores/settings-search";
 
 const DESCRIPTION =
-  "Conversations archived from the Agents group. They are out of the rail and out of claude --resume and codex resume until you bring them back.";
+  "Conversations archived from Sessions. They are out of the rail and out of claude --resume and codex resume until you bring them back.";
 
 function Nothing({
   title,
@@ -237,7 +237,7 @@ function Archived({ project }: { project: Project }) {
       content: (
         <Nothing
           title="Nothing archived"
-          description="Archive a conversation from its menu in the Agents group."
+          description="Archive a conversation from its menu in Sessions."
         />
       ),
     });

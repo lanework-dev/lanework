@@ -26,7 +26,7 @@ export function BroadcastBadge({ className }: { className?: string }) {
             aria-label="Broadcast mode active — click to turn off"
             onClick={() => setEnabled(false)}
             className={cn(
-              "ml-auto flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium text-amber-700 transition-colors hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-amber-500/40 focus-visible:outline-none dark:text-amber-300",
+              "ml-auto flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium text-amber-800 transition-colors hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-amber-500/40 focus-visible:outline-none dark:text-amber-300",
               className,
             )}
           />

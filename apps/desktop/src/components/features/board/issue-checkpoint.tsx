@@ -192,7 +192,7 @@ export function IssueCheckpoint({ card }: { card: BoardCard }) {
 
         {/* BE-33: what to re-run before moving on, the amber of the row marks. */}
         {staleKeys.length > 0 && (
-          <p className="border-t px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed text-amber-600 dark:text-amber-400">
+          <p className="border-t px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed text-amber-700 dark:text-amber-400">
             {staleSentence(staleKeys)}
           </p>
         )}

@@ -35,7 +35,7 @@ export function ListGroupHeader({
       />
       {icon}
       <span className="truncate">{name}</span>
-      <span className="text-muted-foreground/70 font-normal tabular-nums">
+      <span className="text-muted-foreground font-normal tabular-nums">
         {count}
       </span>
     </button>

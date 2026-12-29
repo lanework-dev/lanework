@@ -181,7 +181,7 @@ function CardRow({
               {card.title}
             </span>
             <span
-              className="text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+              className="text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
               title={relativeTime(card.updatedAt ?? card.createdAt, now)}
             >
               {shortAge(card.updatedAt ?? card.createdAt, now)}

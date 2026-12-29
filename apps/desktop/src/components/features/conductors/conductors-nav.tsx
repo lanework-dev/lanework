@@ -843,8 +843,8 @@ export function ConductorsNav({
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
               <AlertDialogDescription>
-                It is removed from this project. Its conversations stay, under
-                Agents, and runs already started under it keep going. This
+                It is removed from this project. Its conversations stay in
+                Sessions, and runs already started under it keep going. This
                 cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>

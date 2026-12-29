@@ -45,6 +45,7 @@ import {
   usageAgent,
   usageTone,
 } from "#/lib/agent-usage";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
 import { useAgentSessions } from "#/stores/agent-sessions";
@@ -225,7 +226,7 @@ export function AgentUsageStrip({ project }: { project: string }) {
       >
         <AgentMark kind={view.agent} className="size-3 shrink-0" />
         {session === null ? (
-          <span className="opacity-70">{view.empty}</span>
+          <span>{view.empty}</span>
         ) : (
           <>
             <span className={cn(usageTone(clamp(session.usedPercent)).text)}>
@@ -436,10 +437,7 @@ function CodexResets({
       setSaid({ text: OUTCOME_TEXT[outcome], ok: outcome === "reset" });
     } catch (error) {
       setSaid({
-        text:
-          error instanceof Error && error.message
-            ? error.message
-            : "Codex could not use the reset.",
+        text: ipcMessage(error, "Codex could not use the reset. Try again."),
         ok: false,
       });
     } finally {
@@ -619,7 +617,7 @@ function ResetLabel({
   }, []);
 
   return (
-    <span className="inline-flex items-baseline opacity-70">
+    <span className="inline-flex items-baseline">
       resets&nbsp;
       <span
         className={cn(
@@ -778,7 +776,7 @@ function AntigravityUsage() {
       >
         <AgentMark kind="antigravity" className="size-3 shrink-0" />
         {session === null ? (
-          <span className="opacity-70">weekly</span>
+          <span>weekly</span>
         ) : (
           <>
             <span className={cn(usageTone(clamp(session.usedPercent)).text)}>

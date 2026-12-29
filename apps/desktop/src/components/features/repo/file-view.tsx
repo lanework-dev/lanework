@@ -65,12 +65,12 @@ const STATUS_LETTER: Record<WorktreeFileStatus, string> = {
 };
 
 const STATUS_TONE: Record<WorktreeFileStatus, string> = {
-  added: "text-emerald-600 dark:text-emerald-400",
-  modified: "text-amber-600 dark:text-amber-400",
-  deleted: "text-rose-600 dark:text-rose-400",
+  added: "text-emerald-800 dark:text-emerald-400",
+  modified: "text-amber-800 dark:text-amber-400",
+  deleted: "text-rose-700 dark:text-rose-400",
   renamed: "text-violet-600 dark:text-violet-400",
-  untracked: "text-emerald-600 dark:text-emerald-400",
-  conflicted: "text-rose-600 dark:text-rose-400",
+  untracked: "text-emerald-800 dark:text-emerald-400",
+  conflicted: "text-rose-700 dark:text-rose-400",
 };
 
 /** The editor's code, fetched the first time a text file opens. */

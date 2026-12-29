@@ -952,7 +952,7 @@ export function ProposalCard({
                 <span>Proposal</span>
               )}
               {!planning && tasks.length > 0 && (
-                <span className="text-muted-foreground/70 shrink-0 tabular-nums normal-case tracking-normal">
+                <span className="text-muted-foreground shrink-0 tabular-nums normal-case tracking-normal">
                   {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
                   {waves.length > 1 ? `, ${waves.length} steps` : ""}
                 </span>

@@ -125,6 +125,7 @@ import {
   usageHint,
 } from "#/lib/orchestration-status";
 import { relativeTime } from "#/lib/relative-time";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
 import { useProposalEdits } from "./orchestration-panel.store";
@@ -343,11 +344,7 @@ function BriefFindings({ check }: { check: BriefCheck }) {
                 className="text-muted-foreground min-w-0 break-words"
               >
                 {item.what}
-                {item.where && (
-                  <span className="text-muted-foreground/70 block">
-                    {item.where}
-                  </span>
-                )}
+                {item.where && <span className="block">{item.where}</span>}
               </li>
             ))}
           </ul>
@@ -835,7 +832,7 @@ function WorkerRow({
                 {modelName(task.model) ?? task.model}
               </span>
               {(task.effort || task.tier) && (
-                <span className="text-muted-foreground/70 hidden @[440px]:inline">
+                <span className="hidden @[440px]:inline">
                   {task.effort ? EFFORT_LABELS[task.effort] : task.tier}
                 </span>
               )}
@@ -1644,7 +1641,10 @@ export function RunPanel({
             tasks={run.tasks}
             onJump={(task) => {
               const row = document.getElementById(`${base}-${task.id}-row`);
-              row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              row?.scrollIntoView({
+                block: "nearest",
+                behavior: scrollBehavior(),
+              });
               row?.querySelector("button")?.focus({ preventScroll: true });
             }}
           />

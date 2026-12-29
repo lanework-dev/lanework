@@ -451,13 +451,13 @@ export function AppSidebar() {
                     {(added > 0 || removed > 0) && (
                       <span>
                         {added > 0 && (
-                          <span className="text-emerald-600 dark:text-emerald-400">
+                          <span className="text-emerald-800 dark:text-emerald-400">
                             +{added}
                           </span>
                         )}
                         {added > 0 && removed > 0 && " "}
                         {removed > 0 && (
-                          <span className="text-rose-600 dark:text-rose-400">
+                          <span className="text-rose-700 dark:text-rose-400">
                             −{removed}
                           </span>
                         )}
@@ -468,7 +468,7 @@ export function AppSidebar() {
                         role="img"
                         aria-label={unpushedLabel}
                         title={unpushedLabel}
-                        className="flex items-center gap-1 text-blue-600 dark:text-blue-400"
+                        className="flex items-center gap-1 text-blue-700 dark:text-blue-400"
                       >
                         <HugeiconsIcon
                           icon={SquareArrowUp02Icon}

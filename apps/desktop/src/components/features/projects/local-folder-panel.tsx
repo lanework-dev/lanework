@@ -16,18 +16,13 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
+import { ipcMessage } from "#/lib/ipc-error";
 import type {
   ImportPreview,
   ImportReport,
   LocalFolderSummary,
   Project,
 } from "../../../../shared/projects";
-
-/** Strip Electron's IPC wrapper, so a user reads the message main sent. */
-function message(cause: unknown, fallback: string): string {
-  const raw = cause instanceof Error ? cause.message : fallback;
-  return raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
-}
 
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
@@ -120,7 +115,7 @@ export function LocalFolderPanel({
       );
     } catch (cause) {
       setState({ kind: "none" });
-      setError(message(cause, "Could not check this project's folder."));
+      setError(ipcMessage(cause, "Could not check this project's folder."));
     }
   }, [folderApi, boardApi, project.slug, projectId]);
 
@@ -137,7 +132,7 @@ export function LocalFolderPanel({
     try {
       await run();
     } catch (cause) {
-      setError(message(cause, "That did not work. Try again."));
+      setError(ipcMessage(cause, "That did not work. Try again."));
     } finally {
       setBusy(null);
       setConfirming(null);

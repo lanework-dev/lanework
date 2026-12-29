@@ -26,6 +26,7 @@ import {
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CODE_THEME } from "#/components/shared/common/code-theme";
 import { useCovered } from "#/hooks/use-covered";
 import { useDark } from "#/hooks/use-dark";
 import {
@@ -361,10 +362,12 @@ export function FileEditor({
 
   const options = useMemo(
     () => ({
-      theme: { dark: "pierre-dark", light: "pierre-light" },
+      // One theme, not the pair: the library's editor loses `themeType` and
+      // colours a typed line for the theme of macOS, which may be the other.
+      theme: CODE_THEME[dark ? "dark" : "light"],
       themeType: dark ? ("dark" as const) : ("light" as const),
       overflow: "scroll" as const,
-      // The pane's ground (`--editor` in app.css), not pierre-dark's near
+      // The pane's ground (`--editor` in app.css), not the theme's near
       // black. The unsafe layer comes after the theme's, and the active
       // line is mixed from this, so it follows.
       //
@@ -372,7 +375,7 @@ export function FileEditor({
       // `SidewaysBar` below draws one at the pane's foot (see there).
       // The app's tokens cross into the shadow root as custom properties,
       // for the selection bar.
-      unsafeCSS: `:host { --diffs-dark-bg: var(--editor); --diffs-light-bg: var(--editor);
+      unsafeCSS: `:host { --diffs-bg: var(--editor);
           --lw-popover: var(--popover); --lw-popover-foreground: var(--popover-foreground);
           --lw-border: color-mix(in oklch, var(--border), transparent 30%); --lw-muted: var(--muted-foreground); }
         [data-code] { scrollbar-width: none; }

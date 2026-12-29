@@ -164,6 +164,7 @@ import {
 } from "#/lib/orchestration-prompt";
 import { quoteBlock, quoteOf } from "#/lib/quote";
 import { flash, quotedElement, quotedTurn } from "#/lib/quote-target";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import {
@@ -1259,7 +1260,7 @@ function ConversationPage({
       stopGlide();
       const node = anchors.current.get(turnId);
       if (node) {
-        node.scrollIntoView({ block: "start", behavior: "smooth" });
+        node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
         return;
       }
       // Folded away, or not drawn yet: scrolled to once it is.
@@ -1274,7 +1275,7 @@ function ConversationPage({
     const node = anchors.current.get(turnId);
     if (!node) return;
     pendingJump.current = null;
-    node.scrollIntoView({ block: "start", behavior: "smooth" });
+    node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }, [visible, unfolded]);
 
   /** A quote whose message is not drawn yet: gone to once it is. */

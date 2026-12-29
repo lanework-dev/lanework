@@ -252,9 +252,10 @@ function ReportsView({
 
   const scan = () => void reports.scan();
   // The window and the section: the page header's right side, as t3code's
-  // Usage bar has them.
+  // Usage bar has them. One wraps under the other where even a row of their
+  // own is too narrow.
   const switches = (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <SegmentedControl<ReportPreset>
         label="Report window"
         value={preset}

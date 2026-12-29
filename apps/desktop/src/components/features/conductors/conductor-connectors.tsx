@@ -371,7 +371,7 @@ export function ConductorConnectors({
                           )}
                         >
                           {tab.label}
-                          <span className="tabular-nums opacity-70">
+                          <span className="tabular-nums">
                             {tab.rows.length}
                           </span>
                         </button>

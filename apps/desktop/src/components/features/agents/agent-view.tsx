@@ -185,7 +185,7 @@ export function AgentView() {
             <EmptyTitle>This agent is not running</EmptyTitle>
             <EmptyDescription>
               It was stopped, or the app was restarted. Pick its conversation in
-              the Agents group to resume it.
+              Sessions to resume it.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -342,7 +342,7 @@ export function AgentView() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               Whatever it is doing now is interrupted. The conversation is kept
-              and can be resumed from the Agents group.
+              and can be resumed from Sessions.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

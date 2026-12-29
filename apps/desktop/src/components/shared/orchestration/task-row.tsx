@@ -91,7 +91,8 @@ export function TaskRow({
           aria-label={label}
           disabled={!onOpen && !expandable}
           onClick={onOpen ?? onToggle}
-          className="flex min-w-0 flex-1 items-start gap-3 py-1 text-left outline-none disabled:cursor-default"
+          // Out to the row's own padding, which leaves it room.
+          className="focus-visible:outline-ring flex min-w-0 flex-1 items-start gap-3 rounded-lg py-1 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-default"
         >
           {/* On the title's line, so the thread still meets the mark when the
               badges take a second one. */}
@@ -129,7 +130,7 @@ export function TaskRow({
               onOpen ? `${open ? "Collapse" : "Expand"} ${title}` : undefined
             }
             onClick={onToggle}
-            className="text-muted-foreground/70 hover:text-foreground grid size-5 shrink-0 place-items-center"
+            className="text-muted-foreground hover:text-foreground grid size-5 shrink-0 place-items-center"
           >
             <HugeiconsIcon
               icon={ArrowDown01Icon}

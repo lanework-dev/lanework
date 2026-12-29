@@ -141,13 +141,13 @@ export function DiffFileHeader({
         className={`${actions ? "ml-auto " : ""}shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums`}
       >
         {additions > 0 && (
-          <span className="text-emerald-600 dark:text-emerald-400">
+          <span className="text-emerald-800 dark:text-emerald-400">
             +{additions}
           </span>
         )}
         {additions > 0 && deletions > 0 && " "}
         {deletions > 0 && (
-          <span className="text-rose-600 dark:text-rose-400">-{deletions}</span>
+          <span className="text-rose-700 dark:text-rose-400">-{deletions}</span>
         )}
       </span>
 

@@ -90,7 +90,7 @@ function ModelDetail({
         <AgentMark kind={agent} className="size-3 shrink-0 opacity-60" />
       )}
       {settings && <span>{modelName(settings.model) ?? settings.model}</span>}
-      {effort && <span className="opacity-70">{EFFORT_LABELS[effort]}</span>}
+      {effort && <span>{EFFORT_LABELS[effort]}</span>}
     </span>
   );
 }

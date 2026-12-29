@@ -490,7 +490,6 @@ function ModelLine({
         name={modelName(model) ?? model}
         effort={label}
         iconClassName="my-px size-3.5 shrink-0"
-        effortClassName="text-muted-foreground/70"
       />
     </li>
   );

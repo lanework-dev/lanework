@@ -33,7 +33,7 @@ const GLYPHS = {
   warning: {
     icon: Alert02Icon,
     island: "text-amber-400",
-    page: "text-amber-600 dark:text-amber-400",
+    page: "text-amber-700 dark:text-amber-400",
     stroke: 2,
   },
   info: {

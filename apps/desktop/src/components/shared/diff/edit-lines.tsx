@@ -1,5 +1,6 @@
 import { FileDiff } from "@pierre/diffs/react";
 import { useMemo } from "react";
+import { CODE_THEME } from "#/components/shared/common/code-theme";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { useDark } from "#/hooks/use-dark";
 import { cn } from "#/lib/utils";
@@ -27,7 +28,7 @@ export function EditLines({
   );
   const options = useMemo(
     () => ({
-      theme: { dark: "pierre-dark", light: "pierre-light" },
+      theme: CODE_THEME,
       themeType: dark ? ("dark" as const) : ("light" as const),
       diffStyle: "unified" as const,
       overflow: "scroll" as const,

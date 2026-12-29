@@ -172,7 +172,7 @@ export function NewIssue() {
               // say which one you are in; this is the page's heading, and the
               // caret carries it. A textarea so a long title wraps, as the
               // saved issue's does.
-              className="placeholder:text-muted-foreground/70 field-sizing-content -mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md bg-transparent px-1.5 py-0.5 text-[length:calc(18px*var(--lw-font-scale,1))] leading-snug font-semibold tracking-tight text-balance outline-none @lg:text-[length:calc(22px*var(--lw-font-scale,1))]"
+              className="placeholder:text-muted-foreground field-sizing-content -mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md bg-transparent px-1.5 py-0.5 text-[length:calc(18px*var(--lw-font-scale,1))] leading-snug font-semibold tracking-tight text-balance outline-none @lg:text-[length:calc(22px*var(--lw-font-scale,1))]"
               onChange={(event) =>
                 setTitle(event.target.value.replace(/\n/g, " "))
               }

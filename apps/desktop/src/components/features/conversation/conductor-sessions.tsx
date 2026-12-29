@@ -81,6 +81,8 @@ const selectedIn = new Map<string, string | null>();
 const DOCK_MIN = 260;
 const DOCK_DEFAULT = 320;
 const DOCK_MAX = 560;
+/** How far an arrow key moves its edge, px. */
+const DOCK_STEP = 16;
 const WIDTH_KEY = "lanework.sessions-panel.width";
 
 const clampWidth = (px: number) =>
@@ -257,6 +259,18 @@ export function ConductorSessionsPanel({
     handle.addEventListener("pointerup", up);
     handle.addEventListener("pointercancel", up);
   };
+  // The edge moves with the arrow: left widens the panel on its right.
+  const onResizeKey = (event: React.KeyboardEvent) => {
+    const next = {
+      ArrowLeft: width + DOCK_STEP,
+      ArrowRight: width - DOCK_STEP,
+      Home: DOCK_MIN,
+      End: DOCK_MAX,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setWidth(next);
+  };
 
   return (
     <div
@@ -285,17 +299,26 @@ export function ConductorSessionsPanel({
       )}
     >
       {/* The same grip as every resizable split (`ui/resizable`): a 9px
-          target on the edge, and a small pill in its middle on hover or
-          while dragged. */}
+          target on the edge, and a small pill in its middle on hover, on
+          focus or while dragged. */}
+      {/* biome-ignore lint/a11y/useSemanticElements: an <hr> takes no focus and holds no grip. */}
       <div
-        aria-hidden="true"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={conductor ? "Resize sessions" : "Resize details"}
+        aria-controls={panelId(chat)}
+        aria-valuenow={width}
+        aria-valuemin={DOCK_MIN}
+        aria-valuemax={DOCK_MAX}
+        tabIndex={0}
         hidden={floating}
         onPointerDown={onResizeStart}
+        onKeyDown={onResizeKey}
         onDoubleClick={() => setWidth(DOCK_DEFAULT)}
-        className="group/edge absolute inset-y-0 left-0 z-10 w-[9px] -translate-x-1/2 cursor-col-resize"
+        className="group/edge absolute inset-y-0 left-0 z-10 w-[9px] -translate-x-1/2 cursor-col-resize outline-none"
       >
         {/* surface-ok: a resize grip, a handle of the edge */}
-        <span className="bg-popover border-border text-muted-foreground pointer-events-none absolute top-1/2 left-1/2 grid h-6 w-3.5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border opacity-0 shadow-sm transition-opacity duration-150 group-hover/edge:opacity-100 group-active/edge:opacity-100">
+        <span className="bg-popover border-border text-muted-foreground pointer-events-none absolute top-1/2 left-1/2 grid h-6 w-3.5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border opacity-0 shadow-sm transition-opacity duration-150 group-hover/edge:opacity-100 group-focus-visible/edge:opacity-100 group-active/edge:opacity-100 group-focus-visible/edge:outline-ring group-focus-visible/edge:outline-2">
           <HugeiconsIcon
             icon={DragDropVerticalIcon}
             className="size-3"

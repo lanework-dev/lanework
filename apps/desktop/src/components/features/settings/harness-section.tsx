@@ -563,7 +563,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           className={cn(
             "inline-flex items-center gap-1 text-xs",
             attention
-              ? "text-amber-600 dark:text-amber-400"
+              ? "text-amber-700 dark:text-amber-400"
               : "text-muted-foreground",
           )}
         >
@@ -871,7 +871,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         }
       : {
           byline: (
-            <span className="text-xs text-amber-600 dark:text-amber-400">
+            <span className="text-xs text-amber-700 dark:text-amber-400">
               Waiting for approval in Codex
             </span>
           ),

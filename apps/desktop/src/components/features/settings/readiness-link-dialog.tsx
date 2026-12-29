@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
+import { ipcMessage } from "#/lib/ipc-error";
 import { useReadiness } from "#/stores/readiness";
 
 /**
@@ -79,9 +80,7 @@ function LinkConfirm({
       if (result.done) onDone();
       else setLinked(result.linked);
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Could not link the repo.",
-      );
+      setError(ipcMessage(failure, "Could not link the repo. Try again."));
     } finally {
       onBusy(false);
     }

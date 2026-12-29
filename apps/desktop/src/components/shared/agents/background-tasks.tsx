@@ -409,7 +409,7 @@ export function BackgroundTaskRow({
           )}
           {running && <WorkingMark />}
           {pid && (
-            <span className="text-muted-foreground/70 shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
+            <span className="text-muted-foreground shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
               {pid}
             </span>
           )}

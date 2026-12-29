@@ -119,6 +119,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useProjectKey } from "#/hooks/use-project-key";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
@@ -523,7 +524,7 @@ function RunRow({
           <time
             dateTime={at}
             title={fullTime(at)}
-            className="text-muted-foreground/80 ml-auto shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+            className="text-muted-foreground ml-auto shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
           >
             {relativeTime(at, now)}
           </time>
@@ -713,9 +714,10 @@ function DeleteDialog({
                 .then(onDeleted)
                 .catch((failure: unknown) =>
                   setError(
-                    failure instanceof Error
-                      ? failure.message
-                      : "Could not delete the routine.",
+                    ipcMessage(
+                      failure,
+                      "Could not delete the routine. Try again.",
+                    ),
                   ),
                 )
                 .finally(() => setBusy(false));

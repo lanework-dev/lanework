@@ -133,7 +133,7 @@ export function AssistantNeedsYou({
               />
               <span className="min-w-0 flex-1 truncate">{item.title}</span>
               {age && (
-                <span className="text-muted-foreground/80 shrink-0 text-xs tabular-nums">
+                <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                   {age}
                 </span>
               )}

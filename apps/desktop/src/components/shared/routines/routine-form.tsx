@@ -95,6 +95,7 @@ import {
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { useProjectAutonomy } from "#/stores/autonomy";
 import { isHarnessEnabled } from "#/stores/harness-enabled";
@@ -768,9 +769,9 @@ export function RoutineForm({
       onSaved(saved);
     } catch (failure) {
       setError(
-        failure instanceof Error
-          ? errorText(failure.message)
-          : "Could not save the routine.",
+        errorText(
+          ipcMessage(failure, "Could not save the routine. Try again."),
+        ),
       );
     } finally {
       setBusy(false);

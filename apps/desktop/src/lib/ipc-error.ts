@@ -10,11 +10,14 @@
  * class name into the string, so the screen would read `GitHubError: This
  * connection is not allowed…`. One subclass is enough to put a type name in
  * front of a message written for a person.
+ *
+ * @param fallback Said when main gave no words: what failed, and what to do.
  */
 export function ipcMessage(error: unknown, fallback: string): string {
-  const raw = error instanceof Error ? error.message : fallback;
-  return raw.replace(
+  if (!(error instanceof Error)) return fallback;
+  const said = error.message.replace(
     /^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/,
     "",
   );
+  return said || fallback;
 }

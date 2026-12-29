@@ -127,13 +127,14 @@ function reviewMark(
     return {
       label: "Approved",
       icon: CheckmarkCircle02Icon,
-      tone: "text-emerald-600 dark:text-emerald-400",
+      tone: "text-emerald-800 dark:text-emerald-400",
     };
   if (pull.reviewDecision === "CHANGES_REQUESTED")
     return {
       label: "Changes requested",
       icon: AlertCircleIcon,
-      tone: "text-amber-600 dark:text-amber-400",
+      // 800, not 700: on a hovered or open row 700 is under 4.5:1.
+      tone: "text-amber-800 dark:text-amber-400",
     };
   if (pull.reviewRequested && !pull.authored)
     return {
@@ -193,7 +194,7 @@ function Row({
               {maskText(pull.title)}
             </span>
             <span
-              className="text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+              className="text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
               title={relativeTime(pull.updatedAt, now)}
             >
               {shortAge(pull.updatedAt, now)}
@@ -242,10 +243,10 @@ function Row({
                 className="font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))] tabular-nums"
                 title={`${pull.changedFiles} ${pull.changedFiles === 1 ? "file" : "files"} changed`}
               >
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-emerald-800 dark:text-emerald-400">
                   +{pull.additions}
                 </span>{" "}
-                <span className="text-rose-600 dark:text-rose-400">
+                <span className="text-rose-700 dark:text-rose-400">
                   −{pull.deletions}
                 </span>
               </span>

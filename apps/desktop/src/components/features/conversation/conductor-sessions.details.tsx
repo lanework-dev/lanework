@@ -1262,7 +1262,7 @@ const SUB_ROW =
   "flex h-8 w-full min-w-0 items-center gap-2.5 px-3 text-[length:calc(13px*var(--lw-font-scale,1))]";
 
 /** The row's icon and its value: a step lighter than the label. */
-const QUIET = "text-muted-foreground/80";
+const QUIET = "text-muted-foreground";
 
 /**
  * One fact on one line: `[icon] [label] ··· [value]`, the icon and the
@@ -1535,10 +1535,10 @@ function LineCounts({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="flex shrink-0 items-center gap-1 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
       {added > 0 && (
-        <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>
+        <span className="text-emerald-800 dark:text-emerald-400">+{added}</span>
       )}
       {removed > 0 && (
-        <span className="text-rose-600 dark:text-rose-400">−{removed}</span>
+        <span className="text-rose-700 dark:text-rose-400">−{removed}</span>
       )}
     </span>
   );

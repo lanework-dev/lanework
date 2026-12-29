@@ -166,7 +166,7 @@ export function AccountSection() {
                       keywords:
                         "credential token secret keychain encrypted unencrypted plain text storage security",
                       control: (
-                        <span className="text-[length:calc(13px*var(--lw-font-scale,1))] text-amber-600 dark:text-amber-400">
+                        <span className="text-[length:calc(13px*var(--lw-font-scale,1))] text-amber-700 dark:text-amber-400">
                           Stored unencrypted on this machine
                         </span>
                       ),

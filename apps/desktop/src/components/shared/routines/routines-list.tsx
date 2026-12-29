@@ -172,7 +172,7 @@ function Row({
           {when?.text && (
             <span
               className={cn(
-                "text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums",
+                "text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums",
                 when.tone,
               )}
               title={when.title}

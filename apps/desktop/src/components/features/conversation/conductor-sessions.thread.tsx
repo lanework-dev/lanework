@@ -23,6 +23,7 @@ import {
 } from "#/components/ui/preview-card";
 import { Skeleton } from "#/components/ui/skeleton";
 import { useProjectKey } from "#/hooks/use-project-key";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { foldHolding } from "./turn-view.utils";
 
@@ -47,7 +48,7 @@ function showInChat(part: ThreadPart): boolean {
     const node = document.querySelector(
       `[data-turn="${CSS.escape(firstTurn)}"]`,
     );
-    node?.scrollIntoView({ behavior: "smooth", block: "start" });
+    node?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     return node !== null;
   };
   if (show()) return true;
@@ -212,7 +213,7 @@ function ThreadPartCard({
       <ul className="flex flex-col gap-1.5">
         <Line icon={<AgentMark kind={part.agent} className="size-3.5" />}>
           {AGENT_NAMES[part.agent]}
-          {model && <span className="text-muted-foreground/70"> {model}</span>}
+          {model && <span className="text-muted-foreground"> {model}</span>}
         </Line>
         {part.forkOf && (
           <Line icon={<Icon icon={GitForkIcon} />}>

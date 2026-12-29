@@ -37,6 +37,7 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { Switch } from "#/components/ui/switch";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 
 /** The section's content: what it remembers, the switch, and the editor. */
@@ -63,7 +64,12 @@ export function AboutYou() {
       })
       .catch((reason: unknown) => {
         if (!gone)
-          setError(reason instanceof Error ? reason.message : String(reason));
+          setError(
+            ipcMessage(
+              reason,
+              "Could not read what it remembers. Open this page again.",
+            ),
+          );
       });
     return () => {
       gone = true;
@@ -85,7 +91,7 @@ export function AboutYou() {
       setDraft(null);
       setClearing(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(ipcMessage(reason, "Could not save it. Try again."));
     } finally {
       setBusy(false);
     }
@@ -99,7 +105,7 @@ export function AboutYou() {
       setProfile(await surface.setProfileEnabled(enabled));
     } catch (reason) {
       setProfile({ ...profile, enabled: !enabled });
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(ipcMessage(reason, "Could not change Use memory. Try again."));
     }
   };
 

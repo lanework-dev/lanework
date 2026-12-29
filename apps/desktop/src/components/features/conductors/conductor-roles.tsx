@@ -243,7 +243,7 @@ function SpecialistRow({
           onChange={(event) =>
             onChange({ ...worker, role: event.target.value })
           }
-          className="hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04] placeholder:text-muted-foreground/70 min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 text-[length:calc(13px*var(--lw-font-scale,1))] font-medium outline-none"
+          className="hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04] placeholder:text-muted-foreground min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 text-[length:calc(13px*var(--lw-font-scale,1))] font-medium outline-none"
         />
         <ModelMenu
           side="bottom"

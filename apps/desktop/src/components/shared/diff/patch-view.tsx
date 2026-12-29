@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { CODE_THEME } from "#/components/shared/common/code-theme";
 import { DiffFileHeader } from "#/components/shared/diff/patch-view.file-header";
 import {
   Empty,
@@ -229,7 +230,7 @@ export function PatchView({
     () => ({
       enableLineSelection: picking,
       enableGutterUtility: picking,
-      theme: { dark: "pierre-dark", light: "pierre-light" },
+      theme: CODE_THEME,
       themeType: dark ? ("dark" as const) : ("light" as const),
       diffStyle,
       overflow: "scroll" as const,

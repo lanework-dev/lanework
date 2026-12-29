@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { ipcMessage } from "#/lib/ipc-error";
 import { findDesktopSurface } from "#/server/desktop";
 import type {
   AgyCredentialsInput,
@@ -52,10 +53,6 @@ function surface(): DesktopAntigravityApi | undefined {
   )?.antigravity;
 }
 
-function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 /** The view of an instance with no sign-in running. */
 export function idleLogin(instanceId: string): AgyLoginView {
   return { instanceId, state: "idle" };
@@ -75,7 +72,7 @@ export const useAntigravity = create<AntigravityState>((set) => {
       set((state) => ({ ...patch(state), error: null }));
       return true;
     } catch (error) {
-      set({ error: message(error, fallback) });
+      set({ error: ipcMessage(error, fallback) });
       return false;
     }
   }

@@ -48,7 +48,7 @@ export function RailGroup({
 }) {
   return (
     <div className="border-border flex flex-col gap-0.5 border-t px-2 py-3 first:border-t-0">
-      <span className="text-muted-foreground/80 px-2 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
+      <span className="text-muted-foreground px-2 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
         {title}
       </span>
       {children}

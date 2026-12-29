@@ -192,10 +192,12 @@ export function SettingsPage({
                       compact ? "px-3 py-2.5" : "px-4 py-3",
                     )}
                   >
-                    <div className="flex items-center justify-between gap-8">
+                    {/* A control that leaves the text under its basis goes
+                        below it; a switch never does. */}
+                    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
                       <div
                         className={cn(
-                          "flex min-w-0 flex-col",
+                          "flex min-w-0 grow basis-40 flex-col",
                           compact ? "gap-0.5" : "gap-1",
                         )}
                       >
@@ -230,7 +232,7 @@ export function SettingsPage({
                         ) : null}
                       </div>
                       {row.control ? (
-                        <div className="flex shrink-0 items-center">
+                        <div className="flex max-w-full shrink-0 items-center">
                           {row.control}
                         </div>
                       ) : null}

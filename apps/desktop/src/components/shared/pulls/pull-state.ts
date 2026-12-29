@@ -22,13 +22,13 @@ export function stateIcon(pull: Pick<PullRequest, "state" | "draft">): {
   if (pull.state === "closed")
     return {
       icon: GitPullRequestClosedIcon,
-      tone: "text-rose-600 dark:text-rose-400",
+      tone: "text-rose-700 dark:text-rose-400",
     };
   if (pull.draft)
     return { icon: GitPullRequestDraftIcon, tone: "text-muted-foreground" };
   return {
     icon: GitPullRequestIcon,
-    tone: "text-emerald-600 dark:text-emerald-400",
+    tone: "text-emerald-800 dark:text-emerald-400",
   };
 }
 
@@ -57,8 +57,8 @@ export function checksLabel(state: CheckState | null): string | null {
 
 /** The checks' tone, matching the state colors above. */
 export function checksTone(state: CheckState | null): string {
-  if (state === "success") return "text-emerald-600 dark:text-emerald-400";
-  if (state === "failure") return "text-rose-600 dark:text-rose-400";
-  if (state === "pending") return "text-amber-600 dark:text-amber-400";
+  if (state === "success") return "text-emerald-800 dark:text-emerald-400";
+  if (state === "failure") return "text-rose-700 dark:text-rose-400";
+  if (state === "pending") return "text-amber-700 dark:text-amber-400";
   return "text-muted-foreground";
 }

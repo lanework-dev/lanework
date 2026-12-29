@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { ipcMessage } from "#/lib/ipc-error";
 import type {
   ReadinessFix,
   ReadinessLinkResult,
@@ -91,10 +92,7 @@ export const useReadiness = create<ReadinessState>((set) => ({
       set((state) => ({
         errors: {
           ...state.errors,
-          [slug]:
-            error instanceof Error
-              ? error.message
-              : "Could not check this project.",
+          [slug]: ipcMessage(error, "Could not check this project. Try again."),
         },
       }));
     }

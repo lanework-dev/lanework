@@ -215,7 +215,7 @@ function ReviewPopoverFor({
           </Button>
           <Button size="sm" disabled={!ready} onClick={submit}>
             {busy !== null ? "Submitting…" : "Submit review"}
-            <kbd className="ml-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] opacity-70">
+            <kbd className="ml-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))]">
               ⌘↵
             </kbd>
           </Button>

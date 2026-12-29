@@ -308,7 +308,7 @@ export const ChipEditor = forwardRef<
         span.className = cn(
           "mx-px inline-flex items-baseline gap-1 align-baseline font-medium select-all",
           part.chip.tone === "primary"
-            ? "text-primary"
+            ? "text-accent-brand"
             : part.chip.tone === "violet"
               ? "text-tone-violet"
               : part.chip.tone === "teal"

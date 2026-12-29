@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Switch } from "#/components/ui/switch";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { useRoutines } from "#/stores/routines";
 
@@ -65,7 +66,7 @@ export function ConductorRoutines({
 
   const act = async (work: Promise<{ error?: string } | undefined>) => {
     const result = await work.catch((failure: unknown) => ({
-      error: failure instanceof Error ? failure.message : String(failure),
+      error: ipcMessage(failure, "Could not change the routine. Try again."),
     }));
     setError(result?.error ?? null);
   };

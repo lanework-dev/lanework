@@ -39,6 +39,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 import { notify } from "#/stores/notify";
 import { ProjectChecklist } from "./mobile-section.projects";
@@ -115,9 +116,9 @@ function DeviceProjects({
     void window.desktop?.mobile
       .setDeviceProjects(device.id, projects)
       .then(onSaved)
-      .catch(() =>
+      .catch((error: unknown) =>
         notify("error", "Could not change the projects", {
-          description: "That project is not on this Mac any more.",
+          description: ipcMessage(error, "Try again."),
         }),
       )
       .finally(() => setBusy(false));
@@ -315,7 +316,11 @@ function RevokeDialog({
         onChange(next);
         onClose();
       })
-      .catch(() => notify("error", "Could not revoke"))
+      .catch(() =>
+        notify("error", "Could not revoke access", {
+          description: "The phone may still be connected. Try again.",
+        }),
+      )
       .finally(() => setBusy(false));
   };
 

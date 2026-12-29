@@ -43,7 +43,7 @@ const PARTS: Record<
     label: "Cache",
     detail: "Temporary copies of pages, scripts and graphics",
     swatch: "bg-amber-500",
-    tile: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    tile: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
     icon: Layers01Icon,
   },
   checkouts: {

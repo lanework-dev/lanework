@@ -244,7 +244,7 @@ export function usageTone(used: number): { text: string; bar: string } {
   if (used >= 100) return { text: "text-tone-rose", bar: "bg-tone-rose" };
   if (used >= NEARLY_SPENT)
     return {
-      text: "text-orange-600 dark:text-orange-400",
+      text: "text-orange-700 dark:text-orange-400",
       bar: "bg-orange-500 dark:bg-orange-400",
     };
   if (used >= GETTING_FULL)

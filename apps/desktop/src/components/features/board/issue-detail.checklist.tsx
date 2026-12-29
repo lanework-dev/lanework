@@ -20,6 +20,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import { IssueStreams, StreamKey } from "./issue-streams";
@@ -157,7 +158,7 @@ function ItemProof({
         </span>
       ) : (
         agent && (
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="text-amber-700 dark:text-amber-400">
             No evidence
           </span>
         )
@@ -178,7 +179,7 @@ function ChangedMark({ stale }: { stale: StaleVerifyItem }) {
     <Tooltip>
       <TooltipTrigger
         render={<span />}
-        className="flex shrink-0 cursor-default items-center gap-1 text-amber-600 dark:text-amber-400"
+        className="flex shrink-0 cursor-default items-center gap-1 text-amber-700 dark:text-amber-400"
       >
         <HugeiconsIcon
           icon={Alert02Icon}
@@ -306,13 +307,7 @@ export function Checklist({ card }: { card: BoardCard }) {
     const row = list.current?.querySelector<HTMLElement>(
       `[data-checklist-key="${CSS.escape(first)}"]`,
     );
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    row?.scrollIntoView({
-      block: "center",
-      behavior: reduced ? "auto" : "smooth",
-    });
+    row?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     row
       ?.querySelector<HTMLElement>("button, input")
       ?.focus({ preventScroll: true });

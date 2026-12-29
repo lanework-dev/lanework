@@ -591,7 +591,7 @@ function Identity({
         value={name}
         maxLength={60}
         onChange={(event) => onName(event.target.value)}
-        className="hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04] placeholder:text-muted-foreground/70 w-64 rounded-md bg-transparent px-2 py-0.5 text-center text-sm font-medium outline-none"
+        className="hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04] placeholder:text-muted-foreground w-64 rounded-md bg-transparent px-2 py-0.5 text-center text-sm font-medium outline-none"
       />
     </div>
   );

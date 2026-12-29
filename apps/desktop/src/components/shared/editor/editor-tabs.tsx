@@ -97,7 +97,7 @@ export function EditorTabs({
             key={tab.id}
             data-tab-id={tab.id}
             className={cn(
-              "group flex max-w-56 shrink-0 items-center gap-1.5 border-r pr-1 pl-2.5 text-xs",
+              "group flex max-w-56 shrink-0 items-center gap-0.5 border-r pr-1 text-xs",
               editor ? "border-editor-rule" : "border-border",
               on
                 ? cn(editor ? "bg-editor" : "bg-background", "text-foreground")
@@ -109,7 +109,9 @@ export function EditorTabs({
               type="button"
               role="tab"
               aria-selected={on}
-              className="flex min-w-0 items-center gap-1.5 self-stretch outline-none"
+              // The ring is inside: the strip scrolls and would clip one drawn
+              // outside. The padding is here so it clears the icon and name.
+              className="focus-visible:outline-ring flex min-w-0 items-center gap-1.5 self-stretch pr-1 pl-2.5 outline-none focus-visible:rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2"
               onClick={() => onActivate(tab.id)}
               onDoubleClick={onPin ? () => onPin(tab.id) : undefined}
               // A middle click closes, as in a browser and an editor.

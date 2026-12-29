@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ComposerCard } from "#/components/shared/common/composer-card";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { usePulls } from "#/stores/pulls";
 
 /**
@@ -46,7 +47,7 @@ export function CommentBox({
     if (!reply) return;
     const box = field.current;
     if (!box) return;
-    box.scrollIntoView({ block: "center", behavior: "smooth" });
+    box.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     box.focus();
     requestAnimationFrame(() => {
       box.selectionStart = box.selectionEnd = box.value.length;

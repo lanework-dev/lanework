@@ -196,10 +196,10 @@ function LineCounts({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="flex shrink-0 items-center gap-1 tabular-nums">
       {added > 0 && (
-        <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>
+        <span className="text-emerald-800 dark:text-emerald-400">+{added}</span>
       )}
       {removed > 0 && (
-        <span className="text-rose-600 dark:text-rose-400">−{removed}</span>
+        <span className="text-rose-700 dark:text-rose-400">−{removed}</span>
       )}
     </span>
   );

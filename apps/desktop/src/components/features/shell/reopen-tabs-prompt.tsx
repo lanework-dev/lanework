@@ -123,7 +123,7 @@ export function ReopenTabsPrompt() {
                     "text-xs text-muted-foreground",
                     tab.plan === "resume" || tab.plan === "new"
                       ? "truncate"
-                      : "text-pretty text-amber-600 dark:text-amber-400",
+                      : "text-pretty text-amber-700 dark:text-amber-400",
                   )}
                 >
                   {planOf(tab)}

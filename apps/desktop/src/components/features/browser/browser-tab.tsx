@@ -92,7 +92,8 @@ function ToolButton({
             aria-pressed={pressed}
             className={cn(
               "text-muted-foreground hover:text-foreground shrink-0",
-              pressed && "bg-primary/10 text-primary hover:text-primary",
+              pressed &&
+                "bg-primary/10 text-accent-brand hover:text-accent-brand",
             )}
             {...props}
           />

@@ -18,6 +18,7 @@ import {
   type DictationEvent,
   HINT_MAX,
 } from "#/../shared/dictation";
+import { ipcMessage } from "#/lib/ipc-error";
 import {
   type DictationStatus,
   useLiveDictation,
@@ -163,7 +164,7 @@ export function useDictation({
     } catch (error) {
       reset();
       latest.current.onError(
-        error instanceof Error ? error.message : "Dictation failed.",
+        ipcMessage(error, "Dictation did not start. Try again."),
       );
     }
   }, [locale, reset, status]);

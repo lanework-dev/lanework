@@ -158,10 +158,10 @@ function groupElapsed(calls: ToolCall[]): number | null {
 
 /** Each token kind's colour, light and dark. Punctuation stays muted. */
 const JSON_TONE: Record<JsonTokenKind, string | undefined> = {
-  key: "text-sky-600 dark:text-sky-300",
-  string: "text-emerald-600 dark:text-emerald-300",
-  number: "text-amber-600 dark:text-amber-300",
-  literal: "text-violet-600 dark:text-violet-300",
+  key: "text-sky-700 dark:text-sky-300",
+  string: "text-emerald-800 dark:text-emerald-300",
+  number: "text-amber-700 dark:text-amber-300",
+  literal: "text-violet-700 dark:text-violet-300",
   punctuation: "text-muted-foreground",
   plain: undefined,
 };

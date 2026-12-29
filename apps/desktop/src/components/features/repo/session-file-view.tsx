@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { isPageFile } from "#/../shared/browser";
 import type { FileView } from "#/../shared/worktree";
 import { OpenPageButton } from "#/components/shared/browser/open-page-button";
+import { CODE_THEME } from "#/components/shared/common/code-theme";
 import { MarkdownBody } from "#/components/shared/common/markdown-body";
 import {
   FloatingFoot,
@@ -30,6 +31,7 @@ import {
 } from "#/components/ui/tooltip";
 import { useDark } from "#/hooks/use-dark";
 import { fileSize } from "#/lib/file-size";
+import { ipcMessage } from "#/lib/ipc-error";
 import { resolveRepoLink } from "#/lib/repo-link";
 import { cn } from "#/lib/utils";
 import { isMarkdown } from "#/stores/files";
@@ -48,7 +50,7 @@ function ReadOnlyCode({
   const view = useRef<CodeViewHandle<undefined, undefined>>(null);
   const options = useMemo(
     () => ({
-      theme: { dark: "pierre-dark", light: "pierre-light" },
+      theme: CODE_THEME,
       themeType: dark ? ("dark" as const) : ("light" as const),
       overflow: "scroll" as const,
       unsafeCSS:
@@ -145,7 +147,7 @@ export function SessionFileView({
       })
       .catch((error: unknown) => {
         if (live)
-          setFailed(error instanceof Error ? error.message : String(error));
+          setFailed(ipcMessage(error, "Close the tab and open it again."));
       });
     return () => {
       live = false;

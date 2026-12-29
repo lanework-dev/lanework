@@ -80,7 +80,7 @@ export function CommitForm({
           ) : (
             <span className="min-w-0 truncate">{label}</span>
           )}
-          <Kbd className="ml-1 bg-transparent text-current opacity-70">⌘↩</Kbd>
+          <Kbd className="ml-1 bg-transparent text-current">⌘↩</Kbd>
         </Button>
       </div>
     </div>

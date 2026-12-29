@@ -43,7 +43,7 @@ export function LoadMore({
           Load more
           {/* How many are left, set apart by weight rather than a "·". */}
           {left > 0 && (
-            <span className="tabular-nums opacity-60">{left} left</span>
+            <span className="font-normal tabular-nums">{left} left</span>
           )}
         </>
       )}

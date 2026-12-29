@@ -196,7 +196,7 @@ export function PromptToken({
                     ? "text-tone-teal"
                     : command && !skill
                       ? "text-muted-foreground"
-                      : "text-primary",
+                      : "text-accent-brand",
               )}
             />
           )
@@ -297,7 +297,7 @@ export function PlacedChip({ file }: { file: Placed }) {
         : null;
   // On the user's bubble, its text colour (`data-bubble-ink`, app.css).
   const className =
-    "text-primary mx-px inline-flex items-baseline gap-1 align-baseline font-medium";
+    "text-accent-brand mx-px inline-flex items-baseline gap-1 align-baseline font-medium";
   const body = (
     <>
       {preview ? (

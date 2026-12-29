@@ -165,7 +165,7 @@ export function PeerLine({
         </span>
       )}
       {time && (
-        <span className="text-muted-foreground/80 group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground shrink-0 text-xs tabular-nums">
+        <span className="text-muted-foreground group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground shrink-0 text-xs tabular-nums">
           {time}
         </span>
       )}

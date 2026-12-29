@@ -136,6 +136,25 @@ function settle(color: Lch, against: number, down: boolean): Lch {
   return { ...color, l: good };
 }
 
+/**
+ * `hex` (`#rrggbb`) as a text colour on `ground`: its hue kept, its lightness
+ * moved only as far as AA needs.
+ */
+export function legibleOn(hex: string, ground: string): string {
+  const on = luminance(linearToOklch(hexToLinear(ground)));
+  const color = linearToOklch(hexToLinear(hex));
+  const settled = settle(color, on, on > 0.18);
+  if (settled === color) return hex;
+  const channels = oklchToLinear(fit(settled)).map((v) => {
+    const x = Math.min(1, Math.max(0, v));
+    const s = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+    return Math.round(s * 255)
+      .toString(16)
+      .padStart(2, "0");
+  });
+  return `#${channels.join("")}`;
+}
+
 const css = ({ l, c, h }: Lch, alpha?: number) =>
   `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)}${alpha === undefined ? "" : ` / ${alpha}`})`;
 

@@ -7,8 +7,9 @@ import {
 } from "@pierre/diffs";
 import { Fragment, useEffect, useState } from "react";
 import { useDark } from "#/hooks/use-dark";
+import { CODE_THEME } from "./code-theme";
 
-const THEMES: DiffsThemeNames[] = ["pierre-dark", "pierre-light"];
+const THEMES: DiffsThemeNames[] = [CODE_THEME.dark, CODE_THEME.light];
 
 function highlightSync(
   text: string,
@@ -41,7 +42,7 @@ export function HighlightedCode({
   /** A Shiki language, or null for plain text. */
   lang: string | null;
 }) {
-  const theme: DiffsThemeNames = useDark() ? "pierre-dark" : "pierre-light";
+  const theme: DiffsThemeNames = useDark() ? CODE_THEME.dark : CODE_THEME.light;
   const [tokens, setTokens] = useState<ThemedToken[][] | null>(() =>
     highlightSync(text, lang, theme),
   );

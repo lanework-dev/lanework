@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ipcMessage } from "#/lib/ipc-error";
 import type {
   Principal,
   RedactedSession,
@@ -42,23 +43,6 @@ interface SessionState {
 }
 
 /**
- * Unwrap what Electron does to a main-process throw.
- *
- * `ipcRenderer.invoke` rejects with
- * `Error invoking remote method 'auth:sign-in': Error: <the real message>`.
- * Main writes its messages for a person to read; the prefix is noise.
- *
- * @returns The message main wrote.
- */
-function message(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  return raw.replace(
-    /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
-    "",
-  );
-}
-
-/**
  * Whether `hydrate` has run.
  *
  * Subscribing twice would double every update, so hydration happens once.
@@ -90,7 +74,15 @@ export const useSession = create<SessionState>()((set) => ({
     void auth
       .getSession()
       .then((session) => set({ session, ready: true }))
-      .catch((error: unknown) => set({ ready: true, error: message(error) }));
+      .catch((error: unknown) =>
+        set({
+          ready: true,
+          error: ipcMessage(
+            error,
+            "Could not read your sign-in. Restart Lanework.",
+          ),
+        }),
+      );
   },
 
   signIn: async () => {
@@ -101,7 +93,7 @@ export const useSession = create<SessionState>()((set) => ({
     try {
       set({ session: await auth.signIn() });
     } catch (error) {
-      set({ error: message(error) });
+      set({ error: ipcMessage(error, "Could not sign in. Try again.") });
     } finally {
       stop();
       set({ busy: false, progress: null });
@@ -123,7 +115,9 @@ export const useSession = create<SessionState>()((set) => ({
     try {
       set({ session: await auth.enterLocalMode() });
     } catch (error) {
-      set({ error: message(error) });
+      set({
+        error: ipcMessage(error, "Could not start local mode. Try again."),
+      });
     }
   },
 
@@ -134,7 +128,7 @@ export const useSession = create<SessionState>()((set) => ({
     try {
       set({ session: await auth.signOut() });
     } catch (error) {
-      set({ error: message(error) });
+      set({ error: ipcMessage(error, "Could not sign out. Try again.") });
     } finally {
       set({ busy: false });
     }

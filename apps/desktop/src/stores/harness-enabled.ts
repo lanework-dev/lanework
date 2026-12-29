@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ipcMessage } from "#/lib/ipc-error";
 import { findDesktopSurface } from "#/server/desktop";
 import { HARNESS_AGENTS, type HarnessAgent } from "../../shared/harness";
 import type { DesktopHarnessEnabledApi } from "../../shared/harness-enabled";
@@ -58,10 +59,7 @@ export const useHarnessEnabledStore = create<HarnessEnabledState>((set) => ({
         void useNewChatDefaultsStore.getState().clearHarnessDefaults(agent);
       }
     } catch (error) {
-      set({
-        error:
-          error instanceof Error ? error.message : "Could not save the switch.",
-      });
+      set({ error: ipcMessage(error, "Could not save it. Try again.") });
     } finally {
       set({ saving: null });
     }

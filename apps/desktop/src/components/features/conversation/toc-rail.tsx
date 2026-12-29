@@ -136,7 +136,7 @@ export function TocRail({
             </p>
           )}
           {shown.more && (
-            <p className="text-muted-foreground/80 border-foreground/15 mt-0.5 line-clamp-2 border-l-2 ps-3 leading-relaxed">
+            <p className="text-muted-foreground border-foreground/15 mt-0.5 line-clamp-2 border-l-2 ps-3 leading-relaxed">
               {shown.more}
             </p>
           )}

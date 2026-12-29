@@ -204,13 +204,13 @@ function reviewFact(decision: string | null): {
     return {
       label: "Approved",
       icon: CheckmarkCircle02Icon,
-      tone: "text-emerald-600 dark:text-emerald-400",
+      tone: "text-emerald-800 dark:text-emerald-400",
     };
   if (decision === "CHANGES_REQUESTED")
     return {
       label: "Changes requested",
       icon: AlertCircleIcon,
-      tone: "text-amber-600 dark:text-amber-400",
+      tone: "text-amber-700 dark:text-amber-400",
     };
   if (decision === "REVIEW_REQUIRED")
     return {
@@ -348,10 +348,10 @@ export function PullSummary({ detail }: { detail: PullDetail }) {
             </Fact>
             <Fact label="Changes">
               <span className="font-mono text-[length:calc(12.5px*var(--lw-font-scale,1))] tabular-nums">
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-emerald-800 dark:text-emerald-400">
                   +{pull.additions.toLocaleString()}
                 </span>{" "}
-                <span className="text-rose-600 dark:text-rose-400">
+                <span className="text-rose-700 dark:text-rose-400">
                   −{pull.deletions.toLocaleString()}
                 </span>
               </span>

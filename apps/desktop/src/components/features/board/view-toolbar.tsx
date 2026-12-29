@@ -53,7 +53,7 @@ function Freshness({ stale, at }: { stale: boolean; at: string }) {
         />
       )}
       <span>{stale ? "Saved copy" : "Live"}</span>
-      <span className="tabular-nums opacity-70">{when(at)}</span>
+      <span className="tabular-nums">{when(at)}</span>
     </span>
   );
 }

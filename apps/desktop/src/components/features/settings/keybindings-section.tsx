@@ -133,15 +133,17 @@ export function KeybindingsSection() {
                     <h3 className="text-muted-foreground px-1 text-[length:calc(12px*var(--lw-font-scale,1))] font-medium">
                       {area}
                     </h3>
-                    <SettingsCard className="overflow-hidden">
+                    {/* In a narrow card the keys and the place give their
+                        room to the names, which are never cut. */}
+                    <SettingsCard className="@container overflow-hidden">
                       <table className="w-full table-fixed text-left">
                         <tbody className="divide-border divide-y">
                           {bindings.map((binding) => (
-                            <tr key={binding.command} title={binding.where}>
-                              <td className="truncate px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))]">
+                            <tr key={binding.command}>
+                              <td className="px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug break-words">
                                 {actionOf(binding.command)}
                               </td>
-                              <td className="w-36 px-4 py-2.5">
+                              <td className="w-28 px-4 py-2.5 @md:w-36">
                                 <span className="flex flex-wrap gap-1">
                                   {binding.keys.map((key) => (
                                     <Kbd
@@ -154,7 +156,7 @@ export function KeybindingsSection() {
                                   ))}
                                 </span>
                               </td>
-                              <td className="text-muted-foreground w-48 px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug">
+                              <td className="text-muted-foreground w-32 px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug @md:w-40">
                                 {binding.when}
                               </td>
                             </tr>

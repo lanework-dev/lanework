@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { useReadiness } from "#/stores/readiness";
 
@@ -85,9 +86,10 @@ export function ReadinessFixDialog({
       (failure: unknown) =>
         live &&
         setError(
-          failure instanceof Error
-            ? failure.message
-            : "Could not preview that.",
+          ipcMessage(
+            failure,
+            "Could not preview the change. Close this and try again.",
+          ),
         ),
     );
     return () => {
@@ -103,9 +105,7 @@ export function ReadinessFixDialog({
       await apply(slug, shown.fix, shown.before);
       onOpenChange(false);
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Could not apply that.",
-      );
+      setError(ipcMessage(failure, "Could not apply the change. Try again."));
     } finally {
       setBusy(false);
     }

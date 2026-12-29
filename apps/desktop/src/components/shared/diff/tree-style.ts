@@ -21,6 +21,9 @@ export function treeHostStyle(
   /** The pane's ground: the sidebar's by default, white on a page's own. */
   ground = "var(--color-sidebar)",
 ): CSSProperties {
+  // A status colours the file's name: the tone as `text-tone-*` draws it.
+  const status = (tone: string) =>
+    `color-mix(in oklch, var(--tone-${tone}), black var(--tone-ink))`;
   return {
     ...TREE_ICON_TONES,
     colorScheme: dark ? "dark" : "light",
@@ -35,11 +38,11 @@ export function treeHostStyle(
     // 8px rather than 16. The pane is 240px, and every one of those pixels is a
     // character of a filename at the bottom of a deep path.
     "--trees-padding-inline-override": "8px",
-    "--trees-status-added-override": "var(--color-tone-emerald)",
-    "--trees-status-deleted-override": "var(--color-tone-rose)",
-    "--trees-status-modified-override": "var(--color-tone-amber)",
-    "--trees-status-renamed-override": "var(--color-tone-violet)",
-    "--trees-status-untracked-override": "var(--color-tone-emerald)",
+    "--trees-status-added-override": status("emerald"),
+    "--trees-status-deleted-override": status("rose"),
+    "--trees-status-modified-override": status("amber"),
+    "--trees-status-renamed-override": status("violet"),
+    "--trees-status-untracked-override": status("emerald"),
     "--trees-status-ignored-override": "var(--color-tone-neutral)",
   } as CSSProperties;
 }
