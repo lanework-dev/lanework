@@ -215,6 +215,23 @@ export function paddingSpaces(box: Box, sides: Sides): Space[] {
   return spaces.filter(({ size }) => size > 0);
 }
 
+/** {@link paddingSpaces} of one side alone, by its index in `sides`. */
+export function sideSpace(
+  box: Box,
+  sides: Sides,
+  index: number,
+): Space | undefined {
+  const only: Sides = [0, 0, 0, 0];
+  only[index] = sides[index] as number;
+  return paddingSpaces(box, only)[0];
+}
+
+/** `space` as a box that goes from `start` to `end` on the other axis. */
+export const spaceBox = (space: Space, [start, end]: [number, number]): Box =>
+  space.axis === "x"
+    ? { left: space.from, right: space.to, top: start, bottom: end }
+    : { top: space.from, bottom: space.to, left: start, right: end };
+
 const holds = (a: Box, b: Box) =>
   a.left <= b.left + SAME &&
   a.top <= b.top + SAME &&
@@ -363,4 +380,169 @@ export function layoutLine(layout: Layout): string {
       : []),
     ...(text ? [`text ${textLine(text)}`] : []),
   ].join(", ");
+}
+
+/**
+ * What the overview (FE-307) shows of every component, in the order of the
+ * keys that turn each on and off, 1 to 4.
+ */
+export const KINDS = ["padding", "margin", "gap", "size"] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** A space and what made it. */
+export interface Owned extends Space {
+  kind: Exclude<Kind, "size">;
+}
+
+/**
+ * Share `space` out to what made it, so that no pixel of it is drawn twice.
+ *
+ * A space between two parts can be read as their parent's gap and as a part's
+ * margin. The margin owns what CSS gives it, as that is the value to change;
+ * `rest` (the parent's gap or padding) owns what is left.
+ *
+ * @param first The margin of the part before the space, on the side facing it.
+ * @param last The same of the part after it.
+ */
+export function shareOut(
+  space: Space,
+  rest: "gap" | "padding",
+  first: number,
+  last: number,
+): Owned[] {
+  const { axis, from, to, size } = space;
+  const [before, after] = [Math.max(0, first), Math.max(0, last)];
+  if (before + after <= SAME) return [{ ...space, kind: rest }];
+  // Margins that collapsed into each other are one, as big as the space.
+  if (before + after > size + SAME) return [{ ...space, kind: "margin" }];
+  const piece = (kind: Owned["kind"], start: number, end: number): Owned => ({
+    kind,
+    axis,
+    from: start,
+    to: end,
+    size: end - start,
+  });
+  return [
+    piece("margin", from, from + before),
+    piece(rest, from + before, to - after),
+    piece("margin", to - after, to),
+  ].filter((each) => each.size > SAME);
+}
+
+/** More than this is room the layout left over, unless CSS says the number. */
+const CHOSEN = 48;
+
+/**
+ * Whether `size` is room left over: a big space that CSS does not give, such
+ * as what `justify-between` or an auto margin leaves. It follows the window's
+ * size, and nobody chose it.
+ *
+ * @param said Whether CSS gives this very number.
+ */
+export const isFree = (size: number, said: boolean): boolean =>
+  !said && size > CHOSEN;
+
+/**
+ * Whether the overview marks a space as off the scale.
+ *
+ * Across, a space that CSS does not give is what a line of words left of the
+ * width, as beside a centred label: it changes with the words. Down, it is
+ * what a chosen height leaves of a line, as in a rail row: that counts.
+ */
+export const isOdd = (
+  { axis, size }: Pick<Space, "axis" | "size">,
+  said: boolean,
+): boolean =>
+  isOffGrid(size) && (said || (axis === "y" && !isFree(size, said)));
+
+/** Whether CSS gives `size` as `value`, but for rounding. */
+export const isSaid = (size: number, value: number): boolean =>
+  same(size, value);
+
+/** The four edges of `box`, one pixel each and inside it. */
+export const outlineOf = (box: Box): Box[] => [
+  { ...box, bottom: box.top + 1 },
+  { ...box, top: box.bottom - 1 },
+  { ...box, top: box.top + 1, bottom: box.bottom - 1, right: box.left + 1 },
+  { ...box, top: box.top + 1, bottom: box.bottom - 1, left: box.right - 1 },
+];
+
+/** `box` without what `covers` has over it, in pieces that do not overlap. */
+export function cutOut(box: Box, covers: readonly Box[]): Box[] {
+  let pieces = [box];
+  for (const cover of covers)
+    pieces = pieces.flatMap((piece) => {
+      const hit = overlap(piece, cover);
+      if (!hit) return [piece];
+      return [
+        { ...piece, bottom: hit.top },
+        { ...piece, top: hit.bottom },
+        { ...piece, top: hit.top, bottom: hit.bottom, right: hit.left },
+        { ...piece, top: hit.top, bottom: hit.bottom, left: hit.right },
+      ].filter((each) => widthOf(each) > SAME && heightOf(each) > SAME);
+    });
+  return pieces;
+}
+
+/** A number to write, and the places for its top left corner, best first. */
+export interface Want {
+  width: number;
+  height: number;
+  at: readonly { left: number; top: number }[];
+}
+
+/** The side of a cell of the plan {@link placeNumbers} fills in. */
+const CELL = 2;
+
+/**
+ * Give each number the first of its places that is free, or none: no number
+ * is over another, over anything in `taken`, or out of the window.
+ *
+ * @param wants The most important first: they get the room.
+ */
+export function placeNumbers(
+  wants: readonly Want[],
+  taken: readonly Box[],
+  width: number,
+  height: number,
+): (Box | null)[] {
+  // The window as a plan of small cells: a list of boxes would be gone through
+  // again for every place of every number.
+  const [columns, rows] = [Math.ceil(width / CELL), Math.ceil(height / CELL)];
+  const plan = new Uint8Array(columns * rows);
+  const cellsOf = ({ left, top, right, bottom }: Box) => ({
+    x0: Math.max(0, Math.floor(left / CELL)),
+    x1: Math.min(columns, Math.ceil(right / CELL)),
+    y0: Math.max(0, Math.floor(top / CELL)),
+    y1: Math.min(rows, Math.ceil(bottom / CELL)),
+  });
+  const take = (box: Box) => {
+    const { x0, x1, y0, y1 } = cellsOf(box);
+    if (x1 > x0)
+      for (let y = y0; y < y1; y++)
+        plan.fill(1, y * columns + x0, y * columns + x1);
+  };
+  const isFree = (box: Box) => {
+    if (box.left < 0 || box.top < 0 || box.right > width || box.bottom > height)
+      return false;
+    const { x0, x1, y0, y1 } = cellsOf(box);
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) if (plan[y * columns + x]) return false;
+    return true;
+  };
+  for (const box of taken) take(box);
+  return wants.map((want) => {
+    for (const { left, top } of want.at) {
+      const box = {
+        left,
+        top,
+        right: left + want.width,
+        bottom: top + want.height,
+      };
+      if (!isFree(box)) continue;
+      take(box);
+      return box;
+    }
+    return null;
+  });
 }

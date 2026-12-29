@@ -5,6 +5,7 @@
 // NOTE: Loaded only behind `__LW_PICK__`, so a release does not have this file.
 import {
   type Box,
+  type Gap,
   gapsOf,
   heightOf,
   type Layout,
@@ -17,13 +18,52 @@ import {
 } from "#/../shared/measure";
 
 /** One thing as far as layout goes: what is in it is not looked at. */
-const WHOLE =
+export const WHOLE =
   "svg, img, video, canvas, iframe, webview, input, textarea, select, progress, meter";
 /** What has text that is in no node of the page. */
 const FIELD =
   "textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])";
 
-interface Part {
+/**
+ * One pass over the page, in which nothing of it changes, so each element is
+ * asked once. For the whole window (FE-307) an element would be asked again by
+ * all that is around it.
+ */
+export interface Pass {
+  /** The tool's own layer, which is no part of the page. */
+  own: Element;
+  styleOf: (element: Element) => CSSStyleDeclaration;
+  /** By element: whether anything of it is seen. */
+  drawn: Map<Element, boolean>;
+  /**
+   * Whether a box is out of the window: it counts as a part, and what is in it
+   * is not looked at. A long conversation is mostly that, and asking about it
+   * would lay out what `content-visibility` spares.
+   */
+  isAway: (box: Box) => boolean;
+}
+
+export function newPass(
+  own: Element,
+  isAway: Pass["isAway"] = () => false,
+): Pass {
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  return {
+    own,
+    isAway,
+    drawn: new Map(),
+    styleOf: (element) => {
+      let style = styles.get(element);
+      if (!style) {
+        style = getComputedStyle(element);
+        styles.set(element, style);
+      }
+      return style;
+    },
+  };
+}
+
+export interface Part {
   box: Box;
   /** Null for text. */
   element: Element | null;
@@ -31,52 +71,68 @@ interface Part {
   loose: boolean;
 }
 
-const px = (value: string) => Number.parseFloat(value) || 0;
+export const px = (value: string) => Number.parseFloat(value) || 0;
 
 export const boxOf = (element: Element): Box => {
   const { left, top, right, bottom } = element.getBoundingClientRect();
   return { left, top, right, bottom };
 };
 
-const isClear = (color: string) =>
-  color === "transparent" || /[,/] ?0\)$/.test(color);
+/** How opaque a computed colour is, from 0 to 1. */
+export function alphaOf(color: string): number {
+  if (color === "transparent") return 0;
+  // `rgb(255, 0, 0)` ends as `rgba(255, 0, 0, 0)` does, and is a full red.
+  if (color.startsWith("rgb(") && !color.includes("/")) return 1;
+  const alpha = /[,/] ?([\d.]+)(%?)\)$/.exec(color);
+  return alpha ? Number(alpha[1]) / (alpha[2] ? 100 : 1) : 1;
+}
+
+const isClear = (color: string) => alphaOf(color) === 0;
+
+const hasGround = (style: CSSStyleDeclaration): boolean =>
+  !isClear(style.backgroundColor) ||
+  style.backgroundImage !== "none" ||
+  style.boxShadow !== "none" ||
+  ["top", "right", "bottom", "left"].some(
+    (side) =>
+      px(style.getPropertyValue(`border-${side}-width`)) > 0 &&
+      !isClear(style.getPropertyValue(`border-${side}-color`)),
+  );
 
 /** Whether `element` itself leaves a mark: a ground, an edge or a shadow. */
-function paints(element: Element, style: CSSStyleDeclaration): boolean {
+export function paints(element: Element, style: CSSStyleDeclaration): boolean {
   return (
     element.matches(WHOLE) ||
-    !isClear(style.backgroundColor) ||
-    style.backgroundImage !== "none" ||
-    style.boxShadow !== "none" ||
-    ["top", "right", "bottom", "left"].some(
-      (side) =>
-        px(style.getPropertyValue(`border-${side}-width`)) > 0 &&
-        !isClear(style.getPropertyValue(`border-${side}-color`)),
-    ) ||
+    hasGround(style) ||
     ["::before", "::after"].some((name) => {
-      const { content, display } = getComputedStyle(element, name);
-      return display !== "none" && content !== "none" && content !== "normal";
+      const pseudo = getComputedStyle(element, name);
+      const { content, display } = pseudo;
+      if (display === "none" || content === "none" || content === "normal")
+        return false;
+      // With no words and no ground it only widens where a click counts.
+      return content !== '""' || hasGround(pseudo);
     })
   );
 }
 
 /** Whether anything of `element` is seen. */
-function draws(element: Element): boolean {
-  const style = getComputedStyle(element);
-  if (
-    style.display === "none" ||
-    style.visibility !== "visible" ||
-    style.opacity === "0"
-  )
-    return false;
-  return (
-    [...insideOf(element)].some((node) =>
-      node instanceof Text ? node.data.trim() : isDrawn(node),
-    ) || paints(element, style)
-  );
+export function draws(element: Element, pass: Pass): boolean {
+  const known = pass.drawn.get(element);
+  if (known !== undefined) return known;
+  const style = pass.styleOf(element);
+  const is =
+    style.display !== "none" &&
+    style.visibility === "visible" &&
+    style.opacity !== "0" &&
+    ([...insideOf(element)].some((node) =>
+      node instanceof Text
+        ? node.data.trim()
+        : node instanceof Element && draws(node, pass),
+    ) ||
+      paints(element, style));
+  pass.drawn.set(element, is);
+  return is;
 }
-
-const isDrawn = (node: Node) => node instanceof Element && draws(node);
 
 const insideOf = (element: Element): NodeListOf<ChildNode> =>
   (element.shadowRoot ?? element).childNodes;
@@ -102,7 +158,7 @@ function linesOf(rects: DOMRectList, lineHeight: string): Box | null {
  * The parts of `element` that are seen. Text and the inline elements in it are
  * one part, a `display: contents` child is the parts in it.
  */
-function collect(element: Element, out: Part[], own: Element): void {
+function collect(element: Element, out: Part[], pass: Pass): void {
   let text: Box | null = null;
   const add = (box: Box | null) => {
     if (box) text = text ? union(text, box) : box;
@@ -116,27 +172,26 @@ function collect(element: Element, out: Part[], own: Element): void {
       if (!node.data.trim()) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
-      add(
-        linesOf(range.getClientRects(), getComputedStyle(element).lineHeight),
-      );
+      add(linesOf(range.getClientRects(), pass.styleOf(element).lineHeight));
       continue;
     }
-    if (!(node instanceof Element) || node === own) continue;
-    const style = getComputedStyle(node);
+    if (!(node instanceof Element) || node === pass.own) continue;
+    const style = pass.styleOf(node);
     if (style.display === "contents") {
       flush();
-      collect(node, out, own);
+      collect(node, out, pass);
       continue;
     }
-    if (!draws(node)) continue;
     if (style.display === "inline" && !node.matches(WHOLE)) {
-      add(linesOf(node.getClientRects(), style.lineHeight));
+      if (draws(node, pass))
+        add(linesOf(node.getClientRects(), style.lineHeight));
       continue;
     }
     const box = boxOf(node);
     // `sr-only` is one pixel, and an empty wrapper none.
     if (Math.max(widthOf(box), heightOf(box)) <= 1) continue;
     if (Math.min(widthOf(box), heightOf(box)) <= 0) continue;
+    if (!pass.isAway(box) && !draws(node, pass)) continue;
     flush();
     out.push({
       box,
@@ -169,7 +224,7 @@ function partsOf(
   element: Element,
   inner: Box,
   style: CSSStyleDeclaration,
-  own: Element,
+  pass: Pass,
 ): Part[] {
   if (element.matches(FIELD)) {
     // Its text is not in the page's nodes: the room it is given stands for it.
@@ -184,7 +239,7 @@ function partsOf(
   }
   if (element.matches(WHOLE)) return [];
   let parts: Part[] = [];
-  collect(element, parts, own);
+  collect(element, parts, pass);
   // What a pane or a truncated line cuts off is not seen.
   if (style.overflow !== "visible")
     parts = parts.flatMap((part) => {
@@ -205,31 +260,68 @@ function partsOf(
   );
 }
 
-/** How far the part at each side of `parts` keeps off by its own margin. */
-function marginsOf(parts: readonly Part[]): Sides {
-  const at = (
-    side: "left" | "top" | "right" | "bottom",
-    sign: 1 | -1,
-  ): number => {
-    const [last] = [...parts].sort(
-      (a, b) => sign * (a.box[side] - b.box[side]),
-    );
-    return last?.element
-      ? Math.max(
-          0,
-          px(getComputedStyle(last.element).getPropertyValue(`margin-${side}`)),
-        )
-      : 0;
-  };
+export type Side = "left" | "top" | "right" | "bottom";
+
+/** The margin of `part` on one side. Text has none, and a negative one is no space. */
+export const marginOf = (part: Part, side: Side, pass: Pass): number =>
+  part.element
+    ? Math.max(
+        0,
+        px(pass.styleOf(part.element).getPropertyValue(`margin-${side}`)),
+      )
+    : 0;
+
+/** Whether the margin of `element` on `side` is `auto`: room, not a value. */
+export const isAuto = (element: Element, side: Side): boolean =>
+  element.computedStyleMap().get(`margin-${side}`)?.toString() === "auto";
+
+/** The part nearest to each side of what `parts` are in: top, right, bottom, left. */
+export function edgesOf(parts: readonly Part[]): (Part | undefined)[] {
+  const at = (side: Side, sign: 1 | -1) =>
+    [...parts].sort((a, b) => sign * (a.box[side] - b.box[side]))[0];
   return [at("top", 1), at("right", -1), at("bottom", -1), at("left", 1)];
 }
 
+export const SIDES = ["top", "right", "bottom", "left"] as const;
+
 /** What CSS says keeps `parts` off the sides of what they are in. */
-function saidBy(style: CSSStyleDeclaration, parts: readonly Part[]): Sides {
-  const margins = marginsOf(parts);
-  return paddingOf(style).map(
-    (size, side) => size + (margins[side] as number),
-  ) as Sides;
+function saidBy(
+  style: CSSStyleDeclaration,
+  parts: readonly Part[],
+  pass: Pass,
+): Sides {
+  const edges = edgesOf(parts);
+  return paddingOf(style).map((size, index) => {
+    const part = edges[index];
+    return size + (part ? marginOf(part, SIDES[index] as Side, pass) : 0);
+  }) as Sides;
+}
+
+/** One element's own spaces, before anything in it is looked through. */
+export interface Level {
+  inner: Box;
+  parts: Part[];
+  /** Null for what has no parts, such as an icon. */
+  padding: Sides | null;
+  /** The padding its CSS gives, with no margin of a part in it. */
+  css: Sides;
+  gaps: Gap[];
+}
+
+export function levelOf(element: Element, pass: Pass): Level {
+  const style = pass.styleOf(element);
+  const inner = inBorders(boxOf(element), style);
+  const parts = partsOf(element, inner, style, pass);
+  const boxes = parts.map((part) => part.box);
+  return {
+    inner,
+    parts,
+    padding: boxes.length
+      ? paddingsOf(inner, boxes, saidBy(style, parts, pass))
+      : null,
+    css: paddingOf(style),
+    gaps: gapsOf(boxes),
+  };
 }
 
 /** Whether `element` has text that is its own and not its children's. */
@@ -244,6 +336,10 @@ export interface Measured extends Layout {
   box: Box;
   /** What its paddings are measured from: the box in its borders. */
   inner: Box;
+  /** What CSS gives each side of `inner`: paddings, and the margins of parts. */
+  said: Sides;
+  /** The space its own margins keep around it. */
+  margin: Sides;
 }
 
 /**
@@ -252,24 +348,25 @@ export interface Measured extends Layout {
  * @param own The tool's own layer, which is no part of the page.
  */
 export function measure(element: Element, own: Element): Measured {
-  const style = getComputedStyle(element);
+  const pass = newPass(own);
+  const style = pass.styleOf(element);
   const box = boxOf(element);
   let inner = inBorders(box, style);
-  let parts = partsOf(element, inner, style, own);
-  let said = saidBy(style, parts);
+  let parts = partsOf(element, inner, style, pass);
+  let said = saidBy(style, parts, pass);
   // A lone wrapper that only groups is looked through: one as big as what it
   // is in, or one that draws nothing itself. The parts are those in it.
   for (;;) {
     const only: Part | undefined = parts.length === 1 ? parts[0] : undefined;
     if (!only?.element || only.element.matches(WHOLE)) break;
-    const wrapper = getComputedStyle(only.element);
+    const wrapper = pass.styleOf(only.element);
     const room = inBorders(boxOf(only.element), wrapper);
     const fills = sameBox(only.box, inner);
     if (!fills && paints(only.element, wrapper)) break;
-    const within = partsOf(only.element, room, wrapper, own);
+    const within = partsOf(only.element, room, wrapper, pass);
     if (!within.length) break;
     parts = within;
-    const more = saidBy(wrapper, parts);
+    const more = saidBy(wrapper, parts, pass);
     if (fills) {
       inner = room;
       said = more;
@@ -296,6 +393,10 @@ export function measure(element: Element, own: Element): Measured {
   return {
     box,
     inner,
+    said,
+    margin: SIDES.map((side) =>
+      Math.max(0, px(style.getPropertyValue(`margin-${side}`))),
+    ) as Sides,
     width,
     height,
     padding: boxes.length ? paddingsOf(inner, boxes, said) : null,

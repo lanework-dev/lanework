@@ -100,5 +100,7 @@ export function listenForPick(): void {
   unlisten ??= listenForTool(PICK, startPick);
 }
 
-// A saved edit loads this file again: the old copy lets go first.
+// A saved edit loads this file again: the old copy lets go first. Accepted
+// here, as `dispose` runs only for the module that accepts the update.
 import.meta.hot?.dispose(() => unlisten?.());
+import.meta.hot?.accept((next) => next?.listenForPick());

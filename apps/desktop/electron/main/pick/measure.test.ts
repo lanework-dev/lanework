@@ -5,16 +5,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   type Box,
+  cutOut,
   distanceOf,
   type Gap,
   gapFault,
   gapLine,
   gapsOf,
+  isFree,
+  isOdd,
   isOffGrid,
   layoutLine,
+  type Owned,
+  outlineOf,
+  overlap,
   paddingSpaces,
   paddingsOf,
   pixels,
+  placeNumbers,
+  type Space,
+  shareOut,
   spread,
 } from "../../../shared/measure";
 
@@ -155,6 +164,107 @@ test("labels that would collide are stacked where they want to be", () => {
       (at[i] as number) - (at[i - 1] as number) >=
         ((sizes[i] as number) + (sizes[i - 1] as number)) / 2 - 0.001,
     );
+});
+
+test("FE-307: a space is its parent's gap or a part's margin, never both", () => {
+  const space: Space = { axis: "y", from: 100, to: 120, size: 20 };
+  const said = (owned: Owned[]) =>
+    owned.map(({ kind, from, to }) => `${kind} ${from}-${to}`);
+  assert.deepEqual(said(shareOut(space, "gap", 0, 0)), ["gap 100-120"]);
+  // `gap-2` and `mt-3`: each owns its part, and together they are the space.
+  assert.deepEqual(said(shareOut(space, "gap", 0, 12)), [
+    "gap 100-108",
+    "margin 108-120",
+  ]);
+  assert.deepEqual(said(shareOut(space, "gap", 4, 4)), [
+    "margin 100-104",
+    "gap 104-116",
+    "margin 116-120",
+  ]);
+  assert.deepEqual(said(shareOut(space, "padding", 20, 0)), ["margin 100-120"]);
+  // Collapsed margins are one, and a negative one is no space.
+  assert.deepEqual(said(shareOut(space, "gap", 20, 12)), ["margin 100-120"]);
+  assert.deepEqual(said(shareOut(space, "gap", -8, 0)), ["gap 100-120"]);
+});
+
+test("FE-307: amber is for a number someone chose", () => {
+  const down = (size: number) => ({ axis: "y" as const, size });
+  const across = (size: number) => ({ axis: "x" as const, size });
+  // A rail row's height leaves 5.3 px over and under its words.
+  assert.equal(isOdd(down(5.3), false), true);
+  assert.equal(isOdd(down(6), false), false);
+  assert.equal(isOdd(across(14), true), true);
+  // Beside a centred label: the words' width, not a choice.
+  assert.equal(isOdd(across(44.9), false), false);
+  // What `justify-between` or a centred page leaves; a 58 px padding is said.
+  assert.equal(isOdd(down(245.3), false), false);
+  assert.equal(isOdd(down(58), true), true);
+  assert.equal(isFree(245.3, false), true);
+  assert.equal(isFree(245.3, true), false);
+  assert.equal(isFree(12, false), false);
+});
+
+test("FE-307: what a menu covers is cut out, in pieces that do not meet", () => {
+  const card = box(0, 0, 100, 60);
+  assert.deepEqual(cutOut(card, [box(200, 0, 10, 10)]), [card]);
+  assert.deepEqual(cutOut(card, [box(-5, -5, 200, 200)]), []);
+  const pieces = cutOut(card, [box(40, 20, 20, 10), box(90, 0, 50, 60)]);
+  const area = pieces.reduce(
+    (sum, { left, top, right, bottom }) =>
+      sum + (right - left) * (bottom - top),
+    0,
+  );
+  assert.equal(area, 100 * 60 - 20 * 10 - 10 * 60);
+  for (const [index, piece] of pieces.entries())
+    for (const next of pieces.slice(index + 1))
+      assert.equal(overlap(piece, next), null);
+  // An outline has each corner once.
+  const edges = outlineOf(card);
+  assert.equal(edges.length, 4);
+  for (const [index, edge] of edges.entries())
+    for (const next of edges.slice(index + 1))
+      assert.equal(overlap(edge, next), null);
+});
+
+test("FE-307: a number takes the first free place, the important ones first", () => {
+  const want = (...at: [number, number][]) => ({
+    width: 20,
+    height: 12,
+    at: at.map(([left, top]) => ({ left, top })),
+  });
+  const words = box(100, 0, 100, 20);
+  const places = placeNumbers(
+    [
+      want([10, 10]),
+      want([14, 12], [40, 10]),
+      want([14, 12], [20, 16]),
+      want([110, 4], [110, 24]),
+      want([-4, 40], [390, 40], [200, 195]),
+      want(),
+    ],
+    [words],
+    400,
+    200,
+  );
+  assert.deepEqual(places, [
+    box(10, 10, 20, 12),
+    box(40, 10, 20, 12),
+    null,
+    box(110, 24, 20, 12),
+    null,
+    null,
+  ]);
+  // A crowd: whatever is placed is apart from the rest.
+  const crowd = Array.from({ length: 200 }, (_, index) =>
+    want([(index * 37) % 390, (index * 11.3) % 190], [index, index]),
+  );
+  const placed = placeNumbers(crowd, [], 400, 200).filter(
+    (each) => each !== null,
+  );
+  assert.ok(placed.length > 20);
+  for (const [index, one] of placed.entries())
+    for (const next of placed.slice(index + 1))
+      assert.equal(overlap(one, next), null);
 });
 
 test("the line Pick carries", () => {

@@ -1,7 +1,8 @@
 // Measure Layout's session on the page (FE-297): the gaps and paddings of what
 // is under the pointer, as bands across the window with their pixels at its
-// side. Plain DOM and no focus, as Pick (`pick-session.ts`), so an open menu
-// stays open and is measured too.
+// side. With nothing under it, those of the whole window (FE-307,
+// `measure-overview.ts`). Plain DOM and no focus, as Pick (`pick-session.ts`),
+// so an open menu stays open and is measured too.
 //
 // NOTE: Loaded only behind `__LW_PICK__`, so a release does not have this file.
 import {
@@ -12,14 +13,28 @@ import {
   type Gap,
   gapFault,
   gapLine,
+  isOdd,
+  isSaid,
+  KINDS,
+  type Kind,
   layoutLine,
-  paddingSpaces,
   pixels,
+  type Sides,
   type Space,
   sameBox,
+  sideSpace,
+  spaceBox,
   spread,
   textLine,
 } from "#/../shared/measure";
+import {
+  boxOf,
+  isAuto,
+  type Measured,
+  measure,
+  SIDES,
+  type Side,
+} from "#/components/shared/pick/measure-parts";
 import {
   copyElement,
   elementAt,
@@ -32,7 +47,13 @@ import {
   visibleRect,
 } from "#/components/shared/pick/pick-common";
 import { SOLID_SURFACE } from "#/components/ui/menu-surface";
-import { boxOf, type Measured, measure } from "./measure-parts";
+import {
+  LOOKS,
+  make,
+  newOverview,
+  ODD_TONE,
+  type Overview,
+} from "./measure-overview";
 
 const MEASURE: Tool = { command: "measure-layout", code: "KeyL" };
 
@@ -43,11 +64,11 @@ const LOOK_MS = 250;
 
 /** A band across the window. */
 interface Band extends Space {
-  kind: "gap" | "padding" | "distance";
+  kind: "gap" | "padding" | "margin" | "distance";
   /** Where the element is on the other axis: its hatch ends there. */
   across: [number, number];
   fault: string | null;
-  /** Only between its own row's ends, and unlabelled: another row's gap. */
+  /** Only between its own row's ends, and unlabelled: another row's gap, or a margin. */
   short: boolean;
   /** The held element's, while the distance from it is what one looks at. */
   faint: boolean;
@@ -64,17 +85,15 @@ interface Mark {
 const BUTTONS = { width: 84, height: 34 };
 const EDGE = 6;
 
-const make = (className: string, text?: string) => {
-  const element = document.createElement("div");
-  element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-};
-
 const middle = ({ from, to }: Space) => (from + to) / 2;
 
-const tone = (band: Band) =>
-  band.fault ? "text-tone-amber" : "text-tone-rose";
+/** The colour the band's kind has in the overview; a distance is a gap too. */
+const tone = ({ kind, fault }: Band) =>
+  fault ? ODD_TONE : LOOKS[kind === "distance" ? "gap" : kind].tone;
+
+/** What is amber about a padding or a margin, as it is in the overview. */
+const faultOf = (space: Space, said: boolean) =>
+  isOdd(space, said) ? "off grid" : null;
 
 /** `box` as `left`, `top`, `width` and `height` of `element`. */
 function put(element: HTMLElement, { left, top, right, bottom }: Box): void {
@@ -83,11 +102,6 @@ function put(element: HTMLElement, { left, top, right, bottom }: Box): void {
   element.style.width = `${right - left}px`;
   element.style.height = `${bottom - top}px`;
 }
-
-const bandBox = (space: Space, [start, end]: [number, number]): Box =>
-  space.axis === "x"
-    ? { left: space.from, right: space.to, top: start, bottom: end }
-    : { top: space.from, bottom: space.to, left: start, right: end };
 
 function drawBand(band: Band): HTMLElement {
   const { axis, kind } = band;
@@ -103,12 +117,12 @@ function drawBand(band: Band): HTMLElement {
   element.dataset.axis = axis;
   element.dataset.size = pixels(band.size);
   const whole: [number, number] = [0, axis === "x" ? innerHeight : innerWidth];
-  put(element, bandBox(band, band.short ? band.across : whole));
+  put(element, spaceBox(band, band.short ? band.across : whole));
   if (kind !== "padding") return element;
   const hatch = make(
     "fixed opacity-45 bg-[repeating-linear-gradient(135deg,currentColor_0_1px,transparent_1px_5px)]",
   );
-  put(hatch, bandBox(band, band.across));
+  put(hatch, spaceBox(band, band.across));
   element.append(hatch);
   return element;
 }
@@ -116,7 +130,7 @@ function drawBand(band: Band): HTMLElement {
 function newPill(band: Band): HTMLElement {
   const colors =
     band.kind === "padding"
-      ? "bg-background text-tone-rose ring-1 ring-current"
+      ? `bg-background ${tone(band)} ring-1 ring-current`
       : band.fault
         ? "bg-tone-amber text-background"
         : "bg-tone-rose text-background";
@@ -125,7 +139,9 @@ function newPill(band: Band): HTMLElement {
     `${pixels(band.size)}px`,
   );
   pill.dataset.pill = band.kind;
-  if (band.fault) pill.append(make("font-normal", band.fault));
+  // A padding's pill has its colour alone: the words would cover a rail row's name.
+  if (band.fault && band.kind === "gap")
+    pill.append(make("font-normal", band.fault));
   return pill;
 }
 
@@ -242,7 +258,7 @@ function bandsOf(
   measured: Measured,
   pointer: { x: number; y: number } | null,
 ): Band[] {
-  const { inner, padding, gaps, box } = measured;
+  const { inner, padding, gaps, box, margin, said } = measured;
   const seen = visibleRect(element);
   const shows = ({ axis, from, to }: Space) =>
     axis === "x"
@@ -264,17 +280,46 @@ function bandsOf(
   };
   const runs = { x: chosen("x"), y: chosen("y") };
   const isShort = (gap: Gap) => !gap.runs.includes(runs[gap.axis] as number);
-  return [
-    ...(padding ? paddingSpaces(inner, padding) : []).map(
-      (space): Band => ({
-        ...space,
-        kind: "padding",
-        across: span(space.axis),
-        fault: null,
-        short: false,
-        faint: false,
-      }),
-    ),
+  const [top, right, bottom, left] = margin;
+  const outer: Box = {
+    left: box.left - left,
+    top: box.top - top,
+    right: box.right + right,
+    bottom: box.bottom + bottom,
+  };
+  /** The four sides of `of`, as bands of `kind`. */
+  const around = (
+    kind: "padding" | "margin",
+    of: Box,
+    sizes: Sides,
+    isGiven: (size: number, index: number) => boolean,
+  ) =>
+    SIDES.flatMap((_, index): Band[] => {
+      const space = sideSpace(of, sizes, index);
+      if (!space) return [];
+      return [
+        {
+          ...space,
+          kind,
+          across: span(space.axis),
+          fault: faultOf(space, isGiven(space.size, index)),
+          short: kind === "margin",
+          faint: false,
+        },
+      ];
+    });
+  const margins = around(
+    "margin",
+    outer,
+    margin,
+    (_, index) => !isAuto(element, SIDES[index] as Side),
+  );
+  const inside = [
+    ...(padding
+      ? around("padding", inner, padding, (size, index) =>
+          isSaid(size, said[index] as number),
+        )
+      : []),
     ...gaps.map(
       (gap): Band => ({
         ...gap,
@@ -284,7 +329,8 @@ function bandsOf(
         faint: false,
       }),
     ),
-  ].filter(shows);
+  ];
+  return [...margins, ...inside.filter(shows)];
 }
 
 /** The words for a distance: what is between the two, or around the inner. */
@@ -310,6 +356,59 @@ function nameOf(element: Element): { name: string; where: string | null } {
   };
 }
 
+function newPanel(): HTMLElement {
+  const panel = make(
+    `${SOLID_SURFACE} fixed flex w-60 flex-col gap-2 p-2.5 text-xs`,
+  );
+  panel.dataset.measure = "panel";
+  return panel;
+}
+
+const KEYS =
+  "border-border text-muted-foreground grid grid-cols-2 gap-x-3 gap-y-1 border-t pt-2";
+
+/** A key and what it does. */
+function newKey(key: string, ...does: HTMLElement[]): HTMLElement {
+  const pair = make("flex items-center gap-1");
+  pair.append(
+    make(
+      "bg-muted text-muted-foreground flex h-4 min-w-4 items-center justify-center rounded-xs px-1 text-[10px] font-medium",
+      key,
+    ),
+    ...does,
+  );
+  return pair;
+}
+
+/** The square of a kind's colour; only its edge when the kind is off. */
+const newSwatch = (tone: string, on = true) =>
+  make(
+    `size-2 shrink-0 rounded-xs border border-current ${tone} ${on ? "bg-current/40" : "opacity-50"}`,
+  );
+
+/** The overview's panel: its kinds, their keys and what is off the scale. */
+function drawOverviewPanel({ off, odd }: Overview): HTMLElement {
+  const panel = newPanel();
+  const kinds = make("text-muted-foreground grid grid-cols-2 gap-x-3 gap-y-1");
+  KINDS.forEach((kind, index) => {
+    const { name, tone } = LOOKS[kind];
+    const on = !off.has(kind);
+    const key = newKey(
+      String(index + 1),
+      newSwatch(tone, on),
+      make(on ? "text-foreground" : "line-through", name),
+    );
+    key.dataset.kind = on ? kind : "";
+    kinds.append(key);
+  });
+  const keys = make(KEYS);
+  const count = make("flex items-center gap-1 tabular-nums");
+  count.append(newSwatch(ODD_TONE), make("", `${odd() ?? 0} off scale`));
+  keys.append(count, newKey("Esc", make("", "end")));
+  panel.append(make("font-medium", "Layout"), kinds, keys);
+  return panel;
+}
+
 function drawPanel(
   element: Element,
   measured: Measured,
@@ -317,10 +416,7 @@ function drawPanel(
   distance: { to: Element; line: string } | null,
   said: string | null,
 ): HTMLElement {
-  const panel = make(
-    `${SOLID_SURFACE} fixed flex w-60 flex-col gap-2 p-2.5 text-xs`,
-  );
-  panel.dataset.measure = "panel";
+  const panel = newPanel();
   const { name, where } = nameOf(element);
   const head = make("flex min-w-0 flex-col gap-0.5");
   head.append(make("truncate font-medium", name));
@@ -328,15 +424,18 @@ function drawPanel(
   const rows = make(
     "grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 tabular-nums",
   );
-  const row = (term: string, value: string) =>
-    rows.append(
-      make("text-muted-foreground", term),
-      make("wrap-anywhere", value),
-    );
-  const { width, height, radius, text, padding, gaps } = measured;
-  row("Size", `${pixels(width)} × ${pixels(height)}`);
-  if (padding?.some(Boolean)) row("Padding", padding.map(pixels).join(" "));
-  if (gaps.length) row("Gap", gapLine(gaps));
+  const row = (term: string, value: string, kind?: Kind) => {
+    const words = make("text-muted-foreground flex items-center gap-1.5", term);
+    // The colour of what the row is about; the others keep its room.
+    words.prepend(kind ? newSwatch(LOOKS[kind].tone) : make("size-2 shrink-0"));
+    rows.append(words, make("wrap-anywhere", value));
+  };
+  const { width, height, radius, text, padding, margin, gaps } = measured;
+  const sides = (of: Sides) => of.map(pixels).join(" ");
+  row("Size", `${pixels(width)} × ${pixels(height)}`, "size");
+  if (padding?.some(Boolean)) row("Padding", sides(padding), "padding");
+  if (margin.some(Boolean)) row("Margin", sides(margin), "margin");
+  if (gaps.length) row("Gap", gapLine(gaps), "gap");
   row("Radius", radius.map(pixels).join(" "));
   if (text) row("Text", textLine(text));
   panel.append(head, rows);
@@ -351,25 +450,16 @@ function drawPanel(
     );
     panel.append(to);
   }
-  const keys = make(
-    "border-border text-muted-foreground grid grid-cols-2 gap-x-3 gap-y-1 border-t pt-2",
-  );
+  const keys = make(KEYS);
   for (const [key, does] of [
     ["Click", held ? "let go" : "hold"],
     ["↑", "parent"],
     ["C", said ?? "copy"],
     ["Esc", held ? "let go" : "end"],
-  ] as const) {
-    const pair = make("flex items-center gap-1");
-    pair.append(
-      make(
-        "bg-muted text-muted-foreground flex h-4 min-w-4 items-center justify-center rounded-xs px-1 text-[10px] font-medium",
-        key,
-      ),
-      make(key === "C" && said ? "text-foreground" : "", does),
+  ] as const)
+    keys.append(
+      newKey(key, make(key === "C" && said ? "text-foreground" : "", does)),
     );
-    keys.append(pair);
-  }
   panel.append(keys);
   return panel;
 }
@@ -386,7 +476,7 @@ function placePanel(
   panel: HTMLElement,
   last: string,
   pointer: { x: number; y: number } | null,
-  element: Box,
+  element: Box | null,
 ): string {
   const { offsetWidth: width, offsetHeight: height } = panel;
   const at = (corner: string): Box => {
@@ -408,7 +498,9 @@ function placePanel(
     );
   const order = [last, ...CORNERS];
   const corner =
-    order.find((each) => free(each) && !meets(at(each), element, 4)) ??
+    order.find(
+      (each) => free(each) && !(element && meets(at(each), element, 4)),
+    ) ??
     order.find(free) ??
     last;
   const { left, top } = at(corner);
@@ -455,17 +547,42 @@ function paneFor(element: Element | null, x: number, y: number) {
   return null;
 }
 
-/** Start measuring what is under the pointer, until Esc. */
+/** Whether pointing at `element` points at nothing: the window's ground, or a dialog's backdrop. */
+const isGround = (element: Element) => {
+  const { left, top, right, bottom } = boxOf(element);
+  return left <= 0 && top <= 0 && right >= innerWidth && bottom >= innerHeight;
+};
+
+/**
+ * Start measuring, until Esc: the whole window, or the component under the
+ * pointer.
+ */
 export function startMeasure(): void {
   if (isRunning(MEASURE)) return;
   const own = newSheet();
   own.dataset.measure = "sheet";
-  const layer = make("pointer-events-none");
+  /** All that is drawn, to hide it from a picture. */
+  const drawing = make("pointer-events-none");
+  const layer = make("");
+  const overview = newOverview(
+    own,
+    () => [
+      { left: 0, top: 0, right: BUTTONS.width, bottom: BUTTONS.height },
+      ...[...layer.querySelectorAll("[data-measure=panel]")].map(boxOf),
+    ],
+    () => redraw(),
+  );
+  drawing.append(overview.layer, layer);
   const status = make("sr-only");
   status.setAttribute("role", "status");
-  own.append(layer, status);
+  own.append(drawing, status);
 
   let pointer: { x: number; y: number } | null = null;
+  /**
+   * Where the pointer was before it moved. The sheet comes up under a pointer
+   * at rest, which the page tells as an event: that is no pointing yet.
+   */
+  let rest: { x: number; y: number } | null = null;
   let leaf: Element | null = null;
   /** How many steps out from `leaf` the arrow keys went. */
   let out = 0;
@@ -488,6 +605,7 @@ export function startMeasure(): void {
     // An unseen input over what it looks like is not what one points at.
     while (now?.parentElement && getComputedStyle(now).opacity === "0")
       now = now.parentElement;
+    if (now && isGround(now)) now = null;
     if (now !== leaf) {
       leaf = now;
       out = 0;
@@ -499,9 +617,9 @@ export function startMeasure(): void {
     const to = held && under && under !== held ? under : null;
     const distance =
       to && measured ? distanceOf(measured.box, boxOf(to)) : null;
-    const bands: Band[] = [];
+    const all: Band[] = [];
     if (element && measured) {
-      bands.push(
+      all.push(
         ...bandsOf(element, measured, held ? null : pointer).map((band) => ({
           ...band,
           faint: Boolean(distance),
@@ -518,6 +636,10 @@ export function startMeasure(): void {
         ),
       );
     }
+    // A kind turned off is off here too; the panel still has its numbers.
+    const bands = all.filter(
+      ({ kind }) => kind === "distance" || !overview.off.has(kind),
+    );
     // A look that finds nothing moved touches no DOM. Which pills there are
     // may also hang on the pointer.
     const state = JSON.stringify([
@@ -529,21 +651,26 @@ export function startMeasure(): void {
       innerWidth,
       innerHeight,
       pointer,
+      [...overview.off],
+      overview.odd(),
     ]);
     if (state === drawn) return;
     drawn = state;
+    overview.dim(element !== null);
     if (!element || !measured) {
-      layer.replaceChildren();
+      const panel = drawOverviewPanel(overview);
+      layer.replaceChildren(panel);
+      corner = placePanel(panel, corner, pointer, null);
       return;
     }
-    const outline = make("border-tone-rose fixed border");
+    const outline = make("border-tone-blue fixed border");
     put(outline, measured.box);
     outline.dataset.measure = held ? "held" : "pointed";
     const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     lines.setAttribute("class", "fixed inset-0 size-full");
     const parts: Element[] = [...bands.map(drawBand), outline];
     if (to) {
-      const other = make("border-tone-rose fixed border border-dashed");
+      const other = make("border-tone-blue fixed border border-dashed");
       put(other, boxOf(to));
       other.dataset.measure = "pointed";
       parts.push(other);
@@ -593,7 +720,7 @@ export function startMeasure(): void {
     if (!element || copying) return;
     copying = true;
     // The sheet stays, so the page sees no pointer; what is drawn on it goes.
-    layer.classList.add("invisible");
+    drawing.classList.add("invisible");
     try {
       await copyElement(visibleRect(element), {
         ...hintsOf(element),
@@ -605,7 +732,7 @@ export function startMeasure(): void {
       said = "could not copy";
     }
     copying = false;
-    layer.classList.remove("invisible");
+    drawing.classList.remove("invisible");
     status.textContent = said === "copied" ? "Copied" : "Could not copy";
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => {
@@ -630,12 +757,15 @@ export function startMeasure(): void {
         until: 0,
       };
     pane.until = now + 150;
-    pane.element?.scrollBy({ left: x, top: y, behavior: "instant" });
+    if (!pane.element) return;
+    pane.element.scrollBy({ left: x, top: y, behavior: "instant" });
+    overview.scrolled();
   };
 
   const off = new AbortController();
   const clean = () => {
     off.abort();
+    overview.stop();
     moved.disconnect();
     clearInterval(looking);
     clearTimeout(waiting);
@@ -650,9 +780,12 @@ export function startMeasure(): void {
         return;
       }
       if (!(event instanceof PointerEvent)) return;
-      if (event.type === "pointermove" || event.type === "pointerover")
-        pointer = { x: event.clientX, y: event.clientY };
-      else if (event.type === "pointerout" && !event.relatedTarget)
+      if (event.type === "pointermove" || event.type === "pointerover") {
+        const { clientX: x, clientY: y } = event;
+        rest ??= { x, y };
+        if (!pointer && x === rest.x && y === rest.y) return;
+        pointer = { x, y };
+      } else if (event.type === "pointerout" && !event.relatedTarget)
         pointer = null;
       else if (event.type === "click" && event.button === 0) {
         pointer = { x: event.clientX, y: event.clientY };
@@ -673,18 +806,38 @@ export function startMeasure(): void {
       else if (event.key === "ArrowUp") out += 1;
       else if (event.key === "ArrowDown") out = Math.max(0, out - 1);
       else if (event.code === "KeyC" && !event.repeat) void copy();
+      else {
+        // By place, as a keyboard may need Shift for its digits.
+        const kind =
+          KINDS[Number(/^(?:Digit|Numpad)([1-4])$/.exec(event.code)?.[1]) - 1];
+        if (kind && !event.repeat) overview.toggle(kind);
+      }
       redraw();
     },
   });
 
-  for (const type of ["scroll", "resize", "transitionend", "animationend"])
-    window.addEventListener(type, redraw, {
-      capture: true,
-      passive: true,
-      signal: off.signal,
-    });
+  const changed = () => {
+    redraw();
+    overview.changed();
+  };
+  // `load`: a late picture takes its room.
+  for (const type of [
+    "scroll",
+    "resize",
+    "transitionend",
+    "animationend",
+    "load",
+  ])
+    window.addEventListener(
+      type,
+      ({ target }) => {
+        // The overview fades as it steps back: that is no change of the page.
+        if (!(target instanceof Node && own.contains(target))) changed();
+      },
+      { capture: true, passive: true, signal: off.signal },
+    );
   const moved = new MutationObserver((records) => {
-    if (records.some(({ target }) => !own.contains(target))) redraw();
+    if (records.some(({ target }) => !own.contains(target))) changed();
   });
   moved.observe(document.documentElement, {
     attributes: true,
@@ -693,6 +846,9 @@ export function startMeasure(): void {
     subtree: true,
   });
   const looking = setInterval(redraw, LOOK_MS);
+  // The panel first: no number goes under it.
+  draw();
+  overview.read();
 }
 
 let unlisten: (() => void) | undefined;
@@ -702,5 +858,7 @@ export function listenForMeasure(): void {
   unlisten ??= listenForTool(MEASURE, startMeasure);
 }
 
-// A saved edit loads this file again: the old copy lets go first.
+// A saved edit loads this file again: the old copy lets go first. Accepted
+// here, as `dispose` runs only for the module that accepts the update.
 import.meta.hot?.dispose(() => unlisten?.());
+import.meta.hot?.accept((next) => next?.listenForMeasure());

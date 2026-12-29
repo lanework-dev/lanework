@@ -4,7 +4,7 @@
 //
 // One case needs the release's renderer (`bun run build`) and the others the
 // one with the tool (`node scripts/build.mjs --pick`); each skips on the other.
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -91,6 +91,15 @@ async function point(page: Page, target: Locator): Promise<void> {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 }
 
+/** The page's HTML, but for the marks of links: a site's icon comes late. */
+const htmlOf = (page: Page) =>
+  page.evaluate(() => {
+    const body = document.body.cloneNode(true) as HTMLElement;
+    const marks = "[data-slot=tooltip-trigger] :is(svg, img)";
+    for (const mark of body.querySelectorAll(marks)) mark.remove();
+    return body.innerHTML;
+  });
+
 test("a release has no Measure Layout", async () => {
   test.skip(await stamped(), "dist was built with Pick; run bun run build.");
   await inSettings(async (page) => {
@@ -98,13 +107,22 @@ test("a release has no Measure Layout", async () => {
     await page.mouse.move(400, 300);
     await expect(page.locator(".cursor-crosshair")).toHaveCount(0);
   });
+  // Nor is its code there, the overview's (FE-307) neither.
+  const client = join(process.cwd(), "dist/client");
+  for (const file of await readdir(client, { recursive: true })) {
+    if (!/\.(js|html)$/.test(file)) continue;
+    const code = await readFile(join(client, file), "utf8");
+    expect(code, file).not.toMatch(
+      /off scale|cursor-crosshair|dataset\.overview/,
+    );
+  }
 });
 
 test("the numbers drawn are those of the rectangles, and Esc leaves the page as it was", async () => {
   test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
   await inSettings(async (page, app) => {
     const nav = page.getByRole("link", { name: "Browser", exact: true });
-    const before = await page.evaluate(() => document.body.innerHTML);
+    const before = await htmlOf(page);
     await page.keyboard.press(KEY);
     await expect(sheet(page)).toHaveCount(1);
 
@@ -167,7 +185,7 @@ test("the numbers drawn are those of the rectangles, and Esc leaves the page as 
     await page.keyboard.press("Escape");
     await expect(sheet(page)).toHaveCount(0);
     await page.mouse.move(2, 2);
-    expect(await page.evaluate(() => document.body.innerHTML)).toBe(before);
+    expect(await htmlOf(page)).toBe(before);
   });
 });
 
@@ -201,6 +219,313 @@ test("the wheel moves the pane under it, and an open list stays open", async () 
     await page.keyboard.press("Escape");
     await expect(sheet(page)).toHaveCount(0);
     await expect(option).toBeVisible();
+  });
+});
+
+/** The boxes a kind of the overview is drawn as, from its paths. */
+const drawn = (page: Page, kind: string, state?: string) =>
+  page
+    .locator(`[data-overview=${kind}]${state ? `[data-state=${state}]` : ""}`)
+    .evaluateAll((paths) =>
+      paths.flatMap((path) =>
+        [
+          ...(path.getAttribute("d") ?? "").matchAll(
+            /M([\d.-]+) ([\d.-]+)H([\d.-]+)V([\d.-]+)/g,
+          ),
+        ].map(([, left, top, right, bottom]) => ({
+          left: Number(left),
+          top: Number(top),
+          right: Number(right),
+          bottom: Number(bottom),
+        })),
+      ),
+    );
+type Drawn = Awaited<ReturnType<typeof drawn>>;
+
+/** The boxes in `within`, as `x y wxh` from its top left corner. */
+const inside = (boxes: Drawn, within: { left: number; top: number }) =>
+  boxes
+    .filter(
+      ({ left, top, right, bottom }) =>
+        left >= within.left &&
+        right <= within.left + 300 &&
+        top >= within.top &&
+        bottom <= within.top + 240,
+    )
+    .map(
+      ({ left, top, right, bottom }) =>
+        `${left - within.left} ${top - within.top} ${right - left}x${bottom - top}`,
+    )
+    .sort();
+
+const FIXTURE = { left: 420, top: 220 };
+
+/**
+ * A column whose numbers are known: 20 px of padding, a gap of 8, a margin of
+ * 12, a wrapper as big as its child, and one thing hidden, one clipped away.
+ */
+async function addFixture(page: Page): Promise<void> {
+  await page.evaluate(({ left, top }) => {
+    const add = (parent: Element, id: string, style: string) => {
+      const element = document.createElement("div");
+      element.id = id;
+      element.setAttribute("style", style);
+      parent.append(element);
+      return element;
+    };
+    const column = add(
+      document.body,
+      "fx",
+      `position:fixed;left:${left}px;top:${top}px;width:300px;height:240px;box-sizing:border-box;padding:20px;background:rgb(255 255 255);display:flex;flex-direction:column;gap:8px;z-index:40`,
+    );
+    const block = "flex:none;height:40px;background:rgb(200 200 200);";
+    add(add(column, "fx-wrap", "flex:none"), "fx-first", block);
+    add(column, "fx-second", `${block}margin-top:12px`);
+    add(column, "fx-hidden", `${block}visibility:hidden;position:absolute`);
+    const pane = add(column, "fx-pane", `${block}overflow:hidden`);
+    const odd = "height:30px;padding-top:5px;box-sizing:border-box";
+    const inner = "width:120px;height:21px;background:rgb(120 120 120)";
+    add(add(pane, "fx-odd", odd), "fx-inner", inner);
+    add(pane, "fx-clipped", `${block}margin-top:20px`);
+  }, FIXTURE);
+}
+
+test("FE-307: it opens on the spaces of all that is seen, each once", async () => {
+  test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
+  await inSettings(async (page) => {
+    await addFixture(page);
+    await page.keyboard.press(KEY);
+    // No pointer yet, and the whole window is measured.
+    await expect(page.locator("[data-measure=pointed]")).toHaveCount(0);
+    for (const kind of ["padding", "margin", "gap", "size"])
+      await expect(
+        page.locator(`[data-overview=${kind}]`).first(),
+      ).toBeAttached();
+    await expect(panel(page)).toContainText("Padding");
+    await expect(panel(page)).toContainText("off scale");
+
+    // The space over the second block is a gap of 8 and a margin of 12.
+    expect(inside(await drawn(page, "gap"), FIXTURE)).toEqual([
+      "20 120 260x8",
+      "20 60 260x8",
+    ]);
+    expect(inside(await drawn(page, "margin"), FIXTURE)).toEqual([
+      "20 68 260x12",
+    ]);
+    const padding = inside(await drawn(page, "padding"), FIXTURE);
+    expect(padding).toContain("0 0 300x20");
+    expect(padding).toContain("0 20 20x200");
+    expect(padding).toContain("280 20 20x200");
+    // Off the scale, and drawn as that.
+    expect(inside(await drawn(page, "padding", "odd"), FIXTURE)).toContain(
+      "20 128 260x5",
+    );
+    // The top edges of the outlines: a wrapper and its child have one, and
+    // what is hidden or clipped away has none.
+    const tops = inside(await drawn(page, "size"), FIXTURE).filter(
+      (edge) => edge.endsWith("x1") && !edge.includes(" 239 "),
+    );
+    expect(tops.filter((edge) => edge === "20 20 260x1")).toHaveLength(1);
+    expect(tops).toContain("20 80 260x1");
+    expect(tops.some((edge) => / 1[789]\d /.test(edge))).toBe(false);
+  });
+});
+
+test("FE-307: no number is over another, keys 1 to 4 turn the kinds off, off scale is amber", async () => {
+  test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
+  await inSettings(async (page) => {
+    await addFixture(page);
+    await page.keyboard.press(KEY);
+    const numbers = page.locator("[data-number]");
+    await expect.poll(() => numbers.count()).toBeGreaterThan(20);
+    const over = await page.evaluate(() => {
+      const boxes = [
+        ...document.querySelectorAll("[data-number], [data-measure=panel]"),
+      ].map((element) => element.getBoundingClientRect());
+      return boxes.filter((a, index) =>
+        boxes
+          .slice(index + 1)
+          .some(
+            (b) =>
+              a.left < b.right &&
+              a.right > b.left &&
+              a.top < b.bottom &&
+              a.bottom > b.top,
+          ),
+      ).length;
+    });
+    expect(over).toBe(0);
+    // The words fit their chip, whatever the font.
+    expect(
+      await numbers.evaluateAll(
+        (all) =>
+          all.filter((each) => each.scrollWidth > each.clientWidth).length,
+      ),
+    ).toBe(0);
+
+    const odd = page.locator("[data-number][data-odd]");
+    await expect(odd.filter({ hasText: /^5$/ })).toHaveCount(1);
+    const amber = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.className = "bg-tone-amber";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    });
+    await expect(odd.first()).toHaveCSS("background-color", amber);
+
+    for (const [index, kind] of [
+      "padding",
+      "margin",
+      "gap",
+      "size",
+    ].entries()) {
+      const all = page.locator(
+        `[data-overview=${kind}], [data-number=${kind}]`,
+      );
+      await expect(all.first()).toBeAttached();
+      await page.keyboard.press(String(index + 1));
+      await expect(all).toHaveCount(0);
+      await expect(page.locator(`[data-kind=${kind}]`)).toHaveCount(0);
+      await page.keyboard.press(String(index + 1));
+      await expect(all.first()).toBeAttached();
+      await expect(page.locator(`[data-kind=${kind}]`)).toHaveCount(1);
+    }
+  });
+});
+
+test("FE-307: pointing dims the overview, and leaving brings it back", async () => {
+  test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
+  await inSettings(async (page) => {
+    await addFixture(page);
+    await page.keyboard.press(KEY);
+    const number = page.locator("[data-number]").first();
+    await expect(number).toBeVisible();
+    await point(page, page.locator("#fx-second"));
+    await expect(page.locator("[data-measure=pointed]")).toHaveCount(1);
+    await expect(number).toBeHidden();
+    await expect(
+      page.locator("[data-overview=padding]").first(),
+    ).toBeAttached();
+    // Its own margin, which the panel says too.
+    await expect(page.locator("[data-measure=margin]")).toHaveAttribute(
+      "data-size",
+      "12",
+    );
+    await expect(panel(page)).toContainText("Margin12 0 0 0");
+    await sheet(page).dispatchEvent("pointerout", { relatedTarget: null });
+    await expect(page.locator("[data-measure=pointed]")).toHaveCount(0);
+    await expect(number).toBeVisible();
+  });
+});
+
+test("FE-307: what is behind a dialog is left out, and a list is over the page", async () => {
+  test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
+  await inSettings(async (page) => {
+    await page.getByRole("combobox").first().click();
+    const list = page.getByRole("listbox");
+    await expect(page.getByRole("option").first()).toBeVisible();
+    // It opens with a little motion: measured once it is still.
+    await list.evaluate((element) =>
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter(
+            (each) => each.effect?.getComputedTiming().endTime !== Infinity,
+          )
+          .map((each) => each.finished),
+      ).then(() => element.isConnected),
+    );
+    await page.keyboard.press(KEY);
+    const box = await list.boundingBox();
+    if (!box) throw new Error("no list");
+    // The outlines of the page stop at the list: none goes through it.
+    const through = (await drawn(page, "size")).filter(
+      ({ left, right, top, bottom }) =>
+        left < box.x - 8 &&
+        right > box.x + box.width + 8 &&
+        top > box.y + 8 &&
+        bottom < box.y + box.height - 8,
+    );
+    expect(through).toEqual([]);
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.evaluate(() => {
+      const backdrop = document.createElement("div");
+      backdrop.setAttribute(
+        "style",
+        "position:fixed;inset:0;z-index:39;background:rgb(0 0 0 / 0.5)",
+      );
+      document.body.append(backdrop);
+    });
+    await addFixture(page);
+    await page.keyboard.press(KEY);
+    const boxes = [
+      ...(await drawn(page, "padding")),
+      ...(await drawn(page, "gap")),
+      ...(await drawn(page, "size")),
+    ];
+    expect(boxes.length).toBeGreaterThan(5);
+    expect(inside(boxes, FIXTURE)).toHaveLength(boxes.length);
+  });
+});
+
+test("FE-307: a still page is not read again, a changed one is, and the wheel clears it", async () => {
+  test.skip(!(await stamped()), "run node scripts/build.mjs --pick first.");
+  await inSettings(async (page) => {
+    await addFixture(page);
+    await page.keyboard.press(KEY);
+    await expect(page.locator("[data-number]").first()).toBeVisible();
+    // What only showed under the pointer has faded by then.
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => {
+      const real = window.getComputedStyle;
+      const counts = { asked: 0, written: 0 };
+      Object.assign(window, { counts });
+      window.getComputedStyle = (...args) => {
+        counts.asked += 1;
+        return real.apply(window, args);
+      };
+      const layer = document.querySelector("[data-measure=overview]");
+      if (layer)
+        new MutationObserver((records) => {
+          counts.written += records.length;
+        }).observe(layer, { childList: true, subtree: true, attributes: true });
+    });
+    const counts = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { counts: { asked: number; written: number } })
+            .counts,
+      );
+    await page.waitForTimeout(1500);
+    expect(await counts()).toEqual({ asked: 0, written: 0 });
+
+    await page
+      .locator("#fx-second")
+      .evaluate((element) =>
+        element.setAttribute(
+          "style",
+          "height:40px;margin-top:16px;background:red;flex:none",
+        ),
+      );
+    await expect
+      .poll(async () => inside(await drawn(page, "margin"), FIXTURE))
+      .toEqual(["20 68 260x16"]);
+
+    const title = page.getByRole("heading", {
+      name: "Appearance",
+      exact: true,
+    });
+    await point(page, title);
+    await page.mouse.wheel(0, 40);
+    const layer = page.locator("[data-measure=overview]");
+    await expect(layer).toHaveClass(/\binvisible\b/);
+    await expect(layer).not.toHaveClass(/\binvisible\b/);
   });
 });
 
