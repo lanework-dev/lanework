@@ -50,7 +50,6 @@ import { findDesktopSurface } from "#/server/desktop";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
-import { useTerminal } from "#/stores/terminal";
 import {
   ANTIGRAVITY_QUOTA_GROUP_LABELS,
   ANTIGRAVITY_QUOTA_GROUPS,
@@ -76,14 +75,12 @@ let focusRefreshed = 0;
 /**
  * Whose usage the strip shows.
  *
- * The agent on screen in the main view (a running agent, a sub-agent's
- * conversation, or a chat), else the agent in the terminal panel's active
- * tab. Null for a shell, or nothing (FE-54/D1b).
+ * The agent on screen in the main view: a running agent, a sub-agent's
+ * conversation, or a chat. Null for any other page (FE-54/D1b).
  *
  * NOTE: The chat pages (`agents/chat/…`) say whose they are through
  * {@link useChatAgent}: a conversation its CLI's, the new page the one its
- * picked model runs on. Skip them and a chat shows no usage at all unless the
- * terminal panel happens to have that agent's tab active.
+ * picked model runs on.
  */
 function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
   const chat = useLocation({
@@ -100,17 +97,13 @@ function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
       : undefined,
   );
   const chatAgent = useChatAgent();
-  const tab = useTerminal((state) => {
-    const id = state.active[project];
-    return state.sessions[project]?.find((entry) => entry.id === id)?.kind;
-  });
   if (terminalId) return usageAgent(viewed);
   if (sub) return usageAgent(subAgent);
   if (chat)
     return chatAgent === "antigravity"
       ? chatAgent
       : usageAgent(chatAgent ?? undefined);
-  return usageAgent(tab);
+  return null;
 }
 
 /**
@@ -121,9 +114,7 @@ function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
  * the plan and ⟳.
  *
  * - Follows the session on screen: a Claude agent or chat shows Claude's
- *   usage, a Codex agent Codex's. The main view's agent first, else the
- *   panel's active tab. A shell, or no agent at all, shows nothing
- *   (FE-54/D1b).
+ *   usage, a Codex agent Codex's. No agent there shows nothing (FE-54/D1b).
  * - Claude's numbers come from its account and ⟳ asks Anthropic again.
  *   Codex's are only as fresh as its newest turn here, and ⟳ reads them again
  *   from this machine. OpenCode's are OpenCode Go's 5-hour, weekly and

@@ -117,9 +117,7 @@ test("the packaged app runs a real terminal from outside the asar", async () => 
     // and a native dialog is something this test cannot answer.
     await page.keyboard.type("exit");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("list", { name: "Terminals" })).toContainText(
-      "exited",
-    );
+    await expect(page.getByTestId("side-pane-tabs")).toContainText("exited");
   } finally {
     await application.close();
     await plane.close();

@@ -867,6 +867,14 @@ html[data-window-inactive] .text-shimmer {
       transition: none;
     }
   }
+  /* Expanded, the panel lies over the page: a header under it, taller than the
+     panel's own, must not drag the window from what the panel shows there. */
+  html[data-vibrancy="true"]
+    [data-side-expanded]
+    > #outlet
+    .window-drag-region {
+    app-region: no-drag;
+  }
   /* A web page of the side panel (`BrowserPages`, FE-286). It lives at the
      root, so nothing that moves in the panel ends it, and lies over the place
      its tab keeps for it. White under it, as in any browser: a page that
@@ -1069,8 +1077,8 @@ html[data-window-inactive] .text-shimmer {
 /* Clear the window's buttons. When the rail is hidden on macOS, the fixed
    sidebar toggle and back/forward buttons sit over the top-left of the content
    card, so the row there starts after them, with a 12px gap: a page's header,
-   a chat's, or a list column's (`SourceHeader`, or the first row of a column
-   marked `data-list-head`). Not a header in a column beside a list
+   a chat's, a list column's (`SourceHeader`, or the first row of a column
+   marked `data-list-head`), or the expanded side panel's. Not a header in a column beside a list
    (`data-list-column`), where the buttons are not over it, unless that list is
    collapsed (`data-collapsed`, dragged shut or by focus mode) and the column
    starts at the card's edge again.
@@ -1090,7 +1098,8 @@ html[data-vibrancy="true"][data-rail-hidden="true"]
     [data-slot="page-header"],
     [data-slot="conversation-header"],
     [data-slot="list-header"],
-    [data-list-head] > :first-child
+    [data-list-head] > :first-child,
+    [data-side-expanded] [data-slot="side-pane-header"]
   ):not([data-list-column]:not([data-collapsed]) ~ * *) {
   padding-inline-start: calc(
     var(--sidebar-nav-left) +

@@ -6,6 +6,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useCovered } from "#/hooks/use-covered";
 import { cn } from "#/lib/utils";
 
 /** The toolbar's height and the gap it keeps from the selection, in px. */
@@ -86,6 +87,7 @@ export function SelectionActions({
   /** The field has the focus, and the native selection is gone from view. */
   const [typing, setTyping] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
+  const covered = useCovered();
 
   useEffect(() => {
     const inBar = (target: EventTarget | null) =>
@@ -115,6 +117,7 @@ export function SelectionActions({
           : current,
       );
     const onKey = (event: KeyboardEvent) => {
+      if (covered()) return;
       if (event.key === "Escape" && !event.isComposing && pickedRef.current) {
         event.preventDefault();
         setPicked(null);
@@ -134,7 +137,7 @@ export function SelectionActions({
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
     };
-  }, [root]);
+  }, [root, covered]);
 
   // The selection stays painted while the bar's field has the focus.
   useEffect(() => {

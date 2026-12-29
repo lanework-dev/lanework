@@ -40,7 +40,7 @@ function quotePath(path: string): string {
  * One terminal on screen: an xterm attached to a session in the pty host.
  *
  * - The view is disposable; the session is not. Unmounting (another tab,
- *   another project, a hidden panel, a reload) detaches and nothing else. The
+ *   another project, a closed side pane, a reload) detaches and nothing else. The
  *   shell keeps running in the host, and the next mount is drawn from its
  *   snapshot (FE-19/D3).
  * - NOTE: xterm is imported lazily, inside the effect. It touches `window`
@@ -57,7 +57,7 @@ export function XtermPane({
 }: {
   session: TerminalSession;
   /**
-   * Who is told the shell exited. The panel's store by default; an agent's
+   * Who is told the shell exited. `useTerminal` by default; an agent's
    * view keeps its sessions in a store of its own.
    */
   onExit?: (project: string, id: string, code: number) => void;

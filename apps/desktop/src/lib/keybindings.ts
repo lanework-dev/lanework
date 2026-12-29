@@ -210,6 +210,13 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "side-pane.keys.ts",
   },
   {
+    command: "Side Panel: Shrink",
+    standard: true,
+    keys: ["Esc"],
+    when: "Side panel expanded",
+    where: "side-pane.keys.ts",
+  },
+  {
     command: "Side Panel: Move Tab Left",
     standard: true,
     keys: ["⌥⌘←"],
@@ -255,24 +262,10 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "electron/main/menu.ts",
   },
   {
-    command: "Terminal: New Terminal",
+    command: "Terminal: New Terminal in Side Panel",
     keys: ["⌃⇧`"],
-    when: "Always",
+    when: "In a project",
     where: "electron/main/menu.ts",
-  },
-  {
-    command: "Terminal: Move Tab Left",
-    standard: true,
-    keys: ["⌥⌘←"],
-    when: "Terminal tab focused",
-    where: "terminal-tab.tsx",
-  },
-  {
-    command: "Terminal: Move Tab Right",
-    standard: true,
-    keys: ["⌥⌘→"],
-    when: "Terminal tab focused",
-    where: "terminal-tab.tsx",
   },
   {
     command: "Terminal: Insert Newline",

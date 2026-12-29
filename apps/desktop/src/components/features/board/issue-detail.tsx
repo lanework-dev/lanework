@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { useCopy } from "#/hooks/use-copy";
+import { useCovered } from "#/hooks/use-covered";
 import { columnOf, subIssueProgress, subIssues } from "#/lib/board-view";
 import { fileSize } from "#/lib/file-size";
 import { parseIssueSearch } from "#/lib/issue-search";
@@ -80,14 +81,15 @@ export function IssueDetail() {
   // shut rather than reopening the float left from before.
   const [floating, setFloating] = useState(false);
   if (!narrow && floating) setFloating(false);
+  const covered = useCovered();
   useEffect(() => {
     if (!floating) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFloating(false);
+      if (event.key === "Escape" && !covered()) setFloating(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [floating]);
+  }, [floating, covered]);
   const railShown = narrow ? floating : propertiesOpen;
 
   // NOTE: Keyed on the project too. Opening `FE-06` in one project and then

@@ -25,6 +25,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "#/components/ui/resizable";
+import { useCovered } from "#/hooks/use-covered";
 import { usePersistedLayout } from "#/hooks/use-persisted-layout";
 import { savedFolder, saveFolder, useFiles } from "#/stores/files";
 import { useWorktree } from "#/stores/worktree";
@@ -213,9 +214,10 @@ export function FilesLayout({
   // menu leaves ⌘W and ⌘S unbound (`menu.ts`) so they reach the page, and
   // Pierre's editor keymap has neither. On `document`: the side panel's ⌘W
   // waits on `window` for a page that has none (`side-pane.keys.ts`).
+  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
+      if (!(event.metaKey || event.ctrlKey) || covered()) return;
       const inPinned =
         event.target instanceof Element &&
         event.target.closest("[data-pinned-file]") !== null;
@@ -244,7 +246,7 @@ export function FilesLayout({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [active, pinned, requestClose, save, saveAll]);
+  }, [active, pinned, requestClose, save, saveAll, covered]);
 
   const refreshAll = () => {
     void refreshWorktree();

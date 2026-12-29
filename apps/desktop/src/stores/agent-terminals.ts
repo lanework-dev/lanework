@@ -12,7 +12,7 @@ import {
 /**
  * The agents running for each project, shown in the main view.
  *
- * Separate from `useTerminal` (FE-26): the panel's tabs are shells, these are
+ * Separate from `useTerminal` (FE-26): the side pane's tabs are shells, these are
  * Claude and Codex. Both live in the one pty host, since an agent is still a
  * shell with a CLI typed into it. But they are listed, chosen and limited
  * apart, so opening one never moves the other.

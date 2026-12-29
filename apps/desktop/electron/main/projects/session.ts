@@ -228,7 +228,7 @@ export function forgetList(): void {
  * The folder a terminal for `key` opens in (FE-19/D7).
  *
  * NOTE: Resolved HERE, from the links this process wrote down, never from the
- * renderer. The terminal panel names a project and nothing else, so a
+ * renderer. A new terminal names a project and nothing else, so a
  * renderer cannot open a shell in a folder of its choosing.
  *
  * @param key The cloud id or, for a service that sends none, the slug — the

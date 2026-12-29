@@ -1987,6 +1987,33 @@ test("issues read as list and detail: j/k move, Properties folds away, /board la
     await expect(page).toHaveURL(/\/issues\/FE-05/);
     await expect(page.getByText("Card number 1")).toBeVisible();
 
+    // Not under the expanded side panel, where nobody sees the list (FE-302);
+    // a page asked for by its key is seen, though it is there already.
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const blur = () =>
+      page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.locator("body").press("ControlOrMeta+t");
+    await expand.click();
+    await blur();
+    await page.keyboard.press("k");
+    await page.keyboard.press("ArrowUp");
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(/\/issues\/FE-05/);
+    await expect(
+      pane.getByRole("button", { name: "Shrink panel" }),
+    ).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(page).toHaveURL(/\/issues\/new/);
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(expand).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/issues\/FE-05/);
+    await pane.getByRole("button", { name: "Close panel" }).click();
+    await expect(pane).toHaveCount(0);
+
     // Properties is a panel that folds away, and stays folded (FE-75/D3, D9).
     const properties = page.getByRole("complementary", {
       name: "Issue properties",

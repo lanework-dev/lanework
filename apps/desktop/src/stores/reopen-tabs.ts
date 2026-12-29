@@ -11,6 +11,8 @@ import { ipcMessage } from "#/lib/ipc-error";
 import { findDesktopSurface } from "#/server/desktop";
 import type { ReopenOffer, ReopenTab } from "../../shared/terminal";
 import { useAgentTerminals } from "./agent-terminals";
+import { useBoard } from "./board";
+import { useSidePane } from "./side-pane";
 import { useTerminal } from "./terminal";
 
 /** What became of one tab once Reopen was pressed. */
@@ -52,8 +54,14 @@ async function shellFor(
   const terminal = findDesktopSurface("terminal");
   if (!terminal) return { tab, kind: "skipped", reason };
   try {
-    await terminal.spawn(tab.project, 80, 24, "shell");
-    useTerminal.getState().setOpen(tab.project, true);
+    const shell = await terminal.spawn(tab.project, 80, 24, "shell");
+    // Listed first: a tab whose shell is not in the list is taken away.
+    await useTerminal.getState().refresh(tab.project);
+    const project = useBoard
+      .getState()
+      .projects.find((entry) => (entry.id ?? entry.slug) === tab.project);
+    // Projects not read yet: it has its tab once its own is opened.
+    if (project) useSidePane.getState().openTerminal(project.slug, shell.id);
     return { tab, kind: "shell", reason };
   } catch (error) {
     return {

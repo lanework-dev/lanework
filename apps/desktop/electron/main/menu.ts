@@ -25,8 +25,8 @@ function sendViewCommand(command: ViewCommand): void {
  *   for. ⌃`, which VS Code and Codex use and FE-19/D6 picked first, stays as
  *   a hidden second binding. ⌘` is also macOS's "Move focus to next window",
  *   which an app menu item takes over only inside this app. New Terminal is
- *   ⌃⇧`, the key the panel's + menu shows. ⌘T is the page's: a new tab in
- *   the side panel, as in a browser.
+ *   ⌃⇧`. Both open in the side panel. ⌘T is the page's: a new tab there, as
+ *   in a browser.
  * - NOTE: No ⌘W. Electron's File menu (macOS) and Window menu (elsewhere)
  *   bind it to Close Window, and this app has one window: the key people
  *   press to close a tab would take the whole app off the screen. Close

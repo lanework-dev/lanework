@@ -3282,16 +3282,17 @@ test("FE-53/FE-54: the terminal bar shows the usage of the agent on screen — C
     await expect(strip).toHaveAccessibleName(
       "Claude usage: 5h 17% used, weekly 23% used",
     );
-    // The panel open, the strip stays where it was: one, in the bar under
-    // the page's card, not in the panel's header (FE-144).
-    // Opened by View › New Terminal (⌃⇧`): the folded bar's "Terminal" button
-    // went with 69b6ea4d.
+    // A terminal open, the strip stays where it was: one, in the bar under
+    // the page's card, not in the side pane.
     await app.evaluate(({ Menu }) => {
       Menu.getApplicationMenu()?.getMenuItemById("terminal-new")?.click();
     });
-    const panel = page.getByRole("region", { name: "Terminal" });
-    await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("claude-quota")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("complementary", { name: /^Side panel/ })
+        .getByTestId("claude-quota"),
+    ).toHaveCount(0);
     await expect(strip).toHaveAccessibleName(
       "Claude usage: 5h 17% used, weekly 23% used",
     );

@@ -18,6 +18,8 @@ import { writeFolders } from "../electron/main/projects/store";
 
 import type { DesktopConversationApi } from "../shared/conversation";
 import type { DesktopApi } from "../shared/desktop";
+import { dictationChannels } from "../shared/dictation";
+import { notificationChannels } from "../shared/notifications";
 import type { Project } from "../shared/projects";
 import {
   chooseProject,
@@ -72,7 +74,8 @@ const board = {
  * `slow <ms>`; `ask` waits for a permission first; `follow the steps` makes the
  * tool calls the test writes to `steps.jsonl`, each until the next is written,
  * and `delegate` starts such a session as a conductor does. Each launch logs
- * its pid, its conversation and whether it resumed one.
+ * its pid, its conversation and whether it resumed one; each Stop is a line of
+ * `interrupts.log`.
  */
 async function claudeStandIn(profile: string, log: string): Promise<string> {
   const file = join(profile, "claude-stand-in.cjs");
@@ -174,6 +177,8 @@ process.stdin.on("data", (chunk) => {
     buffer = buffer.slice(at + 1);
     if (!text.trim()) continue;
     const message = JSON.parse(text);
+    if (message.type === "control_request" && message.request.subtype === "interrupt")
+      fs.appendFileSync(${JSON.stringify(join(profile, "interrupts.log"))}, id + "\\n");
     if (message.type === "control_request")
       out({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
     else if (message.type === "control_response") answers.get(message.response.request_id)?.();
@@ -266,6 +271,11 @@ async function open() {
     app,
     plane,
     launches,
+    /** The conversations whose turn was told to stop, one entry for each Stop. */
+    stops: async () =>
+      (await readFile(join(profile, "interrupts.log"), "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean),
     /** The next call of the session that follows the steps. */
     step: (call: { name: string; input: object } | { done: true }) =>
       appendFile(join(profile, "steps.jsonl"), `${JSON.stringify(call)}\n`),
@@ -360,6 +370,200 @@ test("the bar counts the agents of every project, opens them and stops the idle 
     await expect(page).toHaveURL(new RegExp(`/w/beta/agents/chat/${other}$`));
     await expect(details).toHaveCount(0);
     await expect(page.getByText("pong to Are you back?")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
+test("FE-302: a chat under the expanded pane takes no key, and asks on the island", async () => {
+  test.setTimeout(60_000);
+  const { app, step, stops, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    const chat = await start(
+      page,
+      "ws-alpha",
+      "Please follow the steps, then ask",
+    );
+    await page.goto(`app://lanework/w/alpha/agents/chat/${chat}`);
+    const main = page.getByRole("main");
+    const stop = main.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const shrink = pane.getByRole("button", { name: "Shrink panel" });
+    await page.locator("body").press("ControlOrMeta+t");
+    await pane.getByTestId("side-pane-new-tab").click();
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expand.click();
+    // Its × goes with the tab, and the focus with it: on nothing in the pane.
+    await pane.getByRole("button", { name: "Close New tab" }).last().click();
+    await expect(pane.getByRole("tab")).toHaveCount(1);
+    await expect(page.locator("body")).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+f");
+    await expect(page.getByLabel("Find in chat")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(expand).toBeVisible();
+    expect(await stops()).toEqual([]);
+    await expect(stop).toBeVisible();
+
+    // It asks while covered: on the island, whose Open uncovers it.
+    await expand.click();
+    await step({ done: true });
+    const island = page.getByTestId("awaiting-island");
+    await expect(island).toContainText("Claude needs permission");
+    await expect(shrink).toBeVisible();
+    await island.getByText("Claude needs permission").click();
+    await expect(expand).toBeVisible();
+    await expect(island).toHaveCount(0);
+    await expect(
+      main.getByRole("button", { name: "Allow", exact: true }),
+    ).toBeVisible();
+
+    // A pressed notification of this very chat uncovers it too, at the address
+    // it is at already.
+    await expand.click();
+    await app.evaluate(
+      ({ BrowserWindow }, [channel, target]) =>
+        BrowserWindow.getAllWindows()[0]?.webContents.send(channel, target),
+      [
+        notificationChannels.open,
+        { kind: "session", slug: "alpha", conversation: chat },
+      ] as const,
+    );
+    await expect(expand).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/agents/chat/${chat}$`));
+
+    // Seen, Esc is its own again.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    await expect.poll(stops).toEqual([chat]);
+  } finally {
+    await close();
+  }
+});
+
+test("FE-302: dictation starts in no covered chat, and one that listens there is seen and stopped", async () => {
+  test.setTimeout(60_000);
+  const { app, close } = await open();
+  try {
+    const page = await app.firstWindow();
+    await chooseProject(page, "Alpha");
+    // Never the real microphone: each dictation hears the same words.
+    await app.evaluate(({ BrowserWindow, ipcMain }, channels) => {
+      const log: string[] = [];
+      (globalThis as { dictations?: string[] }).dictations = log;
+      const say = (event: object) =>
+        BrowserWindow.getAllWindows()[0]?.webContents.send(
+          channels.event,
+          event,
+        );
+      let session = 0;
+      for (const name of ["supported", "start", "stop", "cancel"] as const)
+        ipcMain.removeHandler(channels[name]);
+      ipcMain.handle(channels.supported, () => true);
+      ipcMain.handle(channels.start, () => {
+        session += 1;
+        const own = session;
+        log.push(`start ${own}`);
+        setTimeout(() => say({ session: own, type: "listening" }), 50);
+        return own;
+      });
+      ipcMain.handle(channels.stop, (_event, own: number) => {
+        log.push(`stop ${own}`);
+        say({ session: own, type: "done", text: `words ${own}` });
+      });
+      ipcMain.handle(channels.cancel, (_event, own: number) => {
+        log.push(`cancel ${own}`);
+      });
+    }, dictationChannels);
+    const log = () =>
+      app.evaluate(
+        () => (globalThis as { dictations?: string[] }).dictations ?? [],
+      );
+    const chat = await start(page, "ws-alpha", "Write the notes");
+    // Loaded again: a window asks only once whether it can dictate.
+    await page.goto(`app://lanework/w/alpha/agents/chat/${chat}`);
+    const field = page
+      .getByRole("main")
+      .getByRole("textbox", { name: "Message Claude" })
+      .first();
+    await expect(page.getByRole("button", { name: "Dictate" })).toBeVisible();
+
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const shrink = pane.getByRole("button", { name: "Shrink panel" });
+    const island = page.getByTestId("dictation-island");
+    const listens = () =>
+      expect(island).toHaveAttribute("data-status", "listening");
+    const press = () => page.keyboard.press("Meta+Shift+m");
+    const blur = () =>
+      page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+    // Nothing in the pane takes it, and the chat under it does not.
+    await page.locator("body").press("ControlOrMeta+t");
+    await expand.click();
+    await blur();
+    await press();
+    await page.waitForTimeout(300);
+    expect(await log()).toEqual([]);
+
+    // A chat of the pane's own does, from its field or from nowhere.
+    await page.getByTestId("side-pane-tile-side-chat").click();
+    const side = pane.getByRole("textbox", { name: /^Message/ });
+    await side.click();
+    await press();
+    await listens();
+    await blur();
+    await press();
+    await expect(side).toContainText("words 1");
+    await expect(island).toHaveCount(0);
+    await blur();
+    await press();
+    await listens();
+    await press();
+    await expect(side).toContainText("words 2");
+    expect(await log()).toEqual(["start 1", "stop 1", "start 2", "stop 2"]);
+
+    // Covered while it listens: the island shows it, and its Stop ends it.
+    await shrink.click();
+    await field.click();
+    await press();
+    await listens();
+    await expand.click();
+    await expect(shrink).toBeVisible();
+    await listens();
+    await island.getByRole("button", { name: "Stop dictation" }).click();
+    await expect(island).toHaveCount(0);
+    await shrink.click();
+    await expect(field).toContainText("words 3");
+
+    // The key ends it as well, whichever chat has the caret, and starts no
+    // second one over it; the next press is the pane's chat's.
+    for (const session of [4, 5]) {
+      await field.click();
+      await press();
+      await listens();
+      await expand.click();
+      if (session === 4) await blur();
+      else await side.click();
+      await press();
+      await expect(island).toHaveCount(0);
+      expect((await log()).slice(-2)).toEqual([
+        `start ${session}`,
+        `stop ${session}`,
+      ]);
+      await shrink.click();
+      await expect(field).toContainText(`words ${session}`);
+    }
+    await expand.click();
+    await side.click();
+    await press();
+    await listens();
+    await press();
+    await expect(side).toContainText("words 6");
   } finally {
     await close();
   }

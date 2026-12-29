@@ -217,6 +217,62 @@ interface SidePaneSnapshot {
   activeId: string | null;
 }
 
+/** The panel off the screen; its tabs are the caller's to keep or drop. */
+const SHUT = { open: false, expanded: false } as const;
+
+function terminalTab(slug: string, sessionId: string): SidePaneTab {
+  return {
+    kind: "terminal",
+    slug,
+    sessionId,
+    title: "Terminal",
+    key: terminalTabKey(slug, sessionId),
+  };
+}
+
+/**
+ * The projects whose panel showed terminals when the window last reloaded,
+ * and the shell each had in front (null: another kind of tab).
+ *
+ * In `sessionStorage`: a reload keeps the shells, a restart ends them.
+ */
+const RELOAD_KEY = "lanework:side-pane-terminals";
+
+function readReload(): Record<string, string | null> {
+  try {
+    const saved: unknown = JSON.parse(
+      globalThis.sessionStorage.getItem(RELOAD_KEY) ?? "{}",
+    );
+    return typeof saved === "object" && saved !== null
+      ? (saved as Record<string, string | null>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveReload(state: SidePaneState): void {
+  const panes = { ...state.byProject };
+  // The snapshot of the project on screen is older than the state itself.
+  if (state.slug) panes[state.slug] = state;
+  // A project not opened since the last reload still waits for its tabs.
+  const showing = { ...reloaded };
+  for (const [slug, pane] of Object.entries(panes)) {
+    if (!pane?.open || !pane.tabs.some((tab) => tab.kind === "terminal"))
+      continue;
+    const active = pane.tabs.find((tab) => tab.key === pane.activeId);
+    showing[slug] = active?.kind === "terminal" ? active.sessionId : null;
+  }
+  try {
+    globalThis.sessionStorage.setItem(RELOAD_KEY, JSON.stringify(showing));
+  } catch {
+    // Storage unavailable: the tabs come back, in a closed panel.
+  }
+}
+
+/** Read once per load; an entry goes once its project's tabs are back. */
+const reloaded = readReload();
+
 interface SidePaneState {
   slug: string | null;
   byProject: Record<string, SidePaneSnapshot | undefined>;
@@ -224,12 +280,17 @@ interface SidePaneState {
   tabs: SidePaneTab[];
   activeId: string | null;
   width: number;
-  /** Rendered pixel width of the side pane, for aligning titlebar tabs. */
-  panelPx: number | null;
+  /** It covers the page beside the rail, until the page is asked for again. */
+  expanded: boolean;
   setProject: (slug: string | null) => void;
-  pruneTerminals: (slug: string, liveIds: ReadonlySet<string>) => void;
+  /**
+   * One tab for each of `slug`'s shells, as the host lists them: a missing one
+   * is added, one whose shell is gone goes. It opens nothing, but for a panel
+   * that a reload closed.
+   */
+  syncTerminals: (slug: string, sessionIds: readonly string[]) => void;
   setWidth: (width: number) => void;
-  setPanelPx: (px: number | null) => void;
+  setExpanded: (expanded: boolean) => void;
   togglePane: () => void;
   openPane: () => void;
   openSubagent: (
@@ -285,6 +346,7 @@ interface SidePaneState {
   /** Puts a tab at `to` in the strip; past either end, nothing moves. */
   moveTab: (key: string, to: number) => void;
   closeTab: (key: string) => void;
+  /** Closes the panel and its tabs, but for the terminals: their shells run on. */
   closeAll: () => void;
 }
 
@@ -295,7 +357,7 @@ function openIn(
   tab: SidePaneTab,
   replaceKey?: string,
 ): Partial<SidePaneState> {
-  if (state.slug !== null && state.slug !== slug)
+  if (state.slug !== slug)
     return {
       byProject: {
         ...state.byProject,
@@ -333,7 +395,7 @@ export const useSidePane = create<SidePaneState>((set) => ({
   tabs: [],
   activeId: null,
   width: readWidth(),
-  panelPx: null,
+  expanded: false,
   setProject: (slug) =>
     set((state) => {
       if (state.slug === slug) return state;
@@ -354,61 +416,43 @@ export const useSidePane = create<SidePaneState>((set) => ({
         open: next?.open ?? false,
         tabs: next?.tabs ?? [],
         activeId: next?.activeId ?? null,
-        panelPx: next?.open ? state.panelPx : null,
+        expanded: false,
       };
     }),
-  pruneTerminals: (slug, liveIds) =>
+  syncTerminals: (slug, sessionIds) => {
+    const front = reloaded[slug];
+    delete reloaded[slug];
     set((state) => {
-      const prune = (snapshot: SidePaneSnapshot): SidePaneSnapshot | null => {
-        const next = snapshot.tabs.filter(
-          (tab) => tab.kind !== "terminal" || liveIds.has(tab.sessionId),
-        );
-        if (next.length === snapshot.tabs.length) return null;
-        if (next.length === 0) {
-          return { open: false, tabs: [], activeId: null };
-        }
-        const activeStillThere = next.some(
-          (tab) => tab.key === snapshot.activeId,
-        );
-        return {
-          open: snapshot.open,
-          tabs: next,
-          activeId: activeStillThere
-            ? snapshot.activeId
-            : (next[0]?.key ?? null),
-        };
-      };
-      if (state.slug === slug) {
-        const updated = prune({
-          open: state.open,
-          tabs: state.tabs,
-          activeId: state.activeId,
-        });
-        if (!updated) return state;
-        return {
-          ...updated,
-          panelPx: updated.open ? state.panelPx : null,
-        };
-      }
-      const saved = state.byProject[slug];
-      if (!saved) return state;
-      const updated = prune(saved);
-      if (!updated) return state;
+      if (state.slug !== slug) return state;
+      const kept = state.tabs.filter(
+        (tab) => tab.kind !== "terminal" || sessionIds.includes(tab.sessionId),
+      );
+      const missing = sessionIds
+        .map((id) => terminalTab(slug, id))
+        .filter(({ key }) => !kept.some((tab) => tab.key === key));
+      if (kept.length === state.tabs.length && missing.length === 0)
+        return state;
+      const tabs = [...kept, ...missing];
+      if (tabs.length === 0) return { ...SHUT, tabs, activeId: null };
+      // Open already: whoever opened it chose what is in front.
+      const reopen = front !== undefined && !state.open;
+      const wanted =
+        reopen && front ? terminalTabKey(slug, front) : state.activeId;
       return {
-        byProject: { ...state.byProject, [slug]: updated },
+        open: state.open || reopen,
+        tabs,
+        activeId:
+          tabs.find((tab) => tab.key === wanted)?.key ?? tabs[0]?.key ?? null,
       };
-    }),
+    });
+  },
+  setExpanded: (expanded) => set({ expanded }),
   setWidth: (width) => {
     const clamped = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
     writeStored(WIDTH_KEY, String(clamped));
     set({ width: clamped });
   },
-  setPanelPx: (panelPx) => set({ panelPx }),
-  togglePane: () =>
-    set((state) => ({
-      open: !state.open,
-      panelPx: state.open ? null : state.panelPx,
-    })),
+  togglePane: () => set((state) => (state.open ? SHUT : { open: true })),
   openPane: () => set({ open: true }),
   openSubagent: (item) =>
     set((state) => {
@@ -542,17 +586,9 @@ export const useSidePane = create<SidePaneState>((set) => ({
       };
     }),
   openTerminal: (slug, sessionId, replaceKey) =>
-    set((state) => {
-      const key = terminalTabKey(slug, sessionId);
-      const nextTab: SidePaneTab = {
-        kind: "terminal",
-        slug,
-        sessionId,
-        title: "Terminal",
-        key,
-      };
-      return openIn(state, slug, nextTab, replaceKey);
-    }),
+    set((state) =>
+      openIn(state, slug, terminalTab(slug, sessionId), replaceKey),
+    ),
   openFiles: (slug, replaceKey) =>
     set((state) => {
       const key = filesTabKey(slug);
@@ -720,13 +756,21 @@ export const useSidePane = create<SidePaneState>((set) => ({
       const index = state.tabs.findIndex((tab) => tab.key === key);
       if (index === -1) return state;
       const next = state.tabs.filter((tab) => tab.key !== key);
-      if (next.length === 0)
-        return { open: false, tabs: [], activeId: null, panelPx: null };
+      if (next.length === 0) return { ...SHUT, tabs: [], activeId: null };
       const activeId =
         state.activeId === key
           ? (next[Math.min(index, next.length - 1)]?.key ?? null)
           : state.activeId;
       return { tabs: next, activeId };
     }),
-  closeAll: () => set({ open: false, tabs: [], activeId: null, panelPx: null }),
+  closeAll: () =>
+    set((state) => {
+      const tabs = state.tabs.filter((tab) => tab.kind === "terminal");
+      const front = tabs.find((tab) => tab.key === state.activeId) ?? tabs[0];
+      return { ...SHUT, tabs, activeId: front?.key ?? null };
+    }),
 }));
+
+globalThis.addEventListener?.("pagehide", () =>
+  saveReload(useSidePane.getState()),
+);

@@ -136,6 +136,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
+import { useCovered } from "#/hooks/use-covered";
 import { useOrchestrationRuns } from "#/hooks/use-orchestration-runs";
 import { readProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
@@ -1963,6 +1964,7 @@ function ConversationPage({
     runningRef.current = running;
   });
 
+  const covered = useCovered();
   // FE-261: Esc stops a running turn when the composer is empty or focus is
   // outside an editable field; Mod+Up / Mod+Down jump between prompts.
   useEffect(() => {
@@ -1995,7 +1997,7 @@ function ConversationPage({
         return Boolean(el && pageRef.current?.contains(el));
       }
       if (el?.closest('[data-testid="side-pane"]')) return false;
-      return true;
+      return !covered();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
@@ -2089,7 +2091,7 @@ function ConversationPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [embedded]);
+  }, [embedded, covered]);
 
   return (
     <TooltipProvider delay={200}>

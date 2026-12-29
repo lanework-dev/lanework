@@ -149,6 +149,10 @@ export function useDictation({
   const start = useCallback(async () => {
     const surface = window.desktop?.dictation;
     if (!surface || session.current !== null || status !== "idle") return;
+    // Another composer's: main would drop its words for this one. It ends with
+    // them, and the next press starts here.
+    const { live } = useLiveDictation.getState();
+    if (live) return live.finish();
     setStatus("starting");
     dropped.current = false;
     const hints = [...new Set(latest.current.rules.map((rule) => rule.to))];

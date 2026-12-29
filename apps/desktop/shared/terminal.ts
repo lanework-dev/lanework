@@ -1,4 +1,4 @@
-// The terminal panel's contract: what the renderer may ask of the pty host,
+// The terminals' contract: what the renderer may ask of the pty host,
 // and what comes back.
 //
 // NOTE: The renderer never names a command, a shell or a folder. It names a
@@ -14,7 +14,7 @@ import type { UsageHistory } from "./usage-forecast";
 
 /**
  * What a tab is opened as: a plain shell, or a shell with an agent's CLI typed
- * into it (the + menu).
+ * into it.
  *
  * NOTE: A name, never a command. The renderer picks one of these; the host
  * maps it to the one CLI it stands for, so no command line ever crosses from
@@ -1235,7 +1235,7 @@ export const terminalChannels = {
   spawnAt: "terminal:spawn-at",
   kill: "terminal:kill",
   reorder: "terminal:reorder",
-  /** Which agent CLIs this machine has, for the + menu. */
+  /** Which agent CLIs this machine has. */
   agents: "terminal:agents",
   /** The agent conversations kept for a project's folder. */
   agentSessions: "terminal:agent-sessions",
@@ -1738,8 +1738,7 @@ export interface DesktopTerminalApi {
   /**
    * The agent CLIs this machine has, asked of the user's own shell.
    *
-   * What the + menu offers beside a plain terminal. Cached for a little
-   * while.
+   * Cached for a little while.
    */
   agents: () => Promise<TerminalAgent[]>;
   /** Stops a shell and drops its tab. */

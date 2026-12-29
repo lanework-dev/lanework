@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import * as worktree from "../electron/main/git/worktree";
 import { writeFolders } from "../electron/main/projects/store";
@@ -623,6 +623,88 @@ test("FE-283: the menu ignores an untracked file, and both trees follow", async 
     await page.goto("app://lanework/w/alpha/changes");
     await expect(page.locator('[data-path="src/router.tsx"]')).toBeVisible();
     await expect(page.locator('[data-path="scratch.txt"]')).toHaveCount(0);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-302: under the expanded side panel Files takes no key, and ⌘W is the panel's", async () => {
+  const repo = await makeRepo();
+  const { app, page, cleanup } = await open(repo);
+  const onDisk = () => readFile(join(repo, "scratch.txt"), "utf8");
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page.getByRole("treeitem", { name: "scratch.txt" }).click();
+    const revert = page.getByRole("button", { name: "Revert File" });
+    // ⚠️ Until it is taken: the text is drawn before the editor is ready.
+    const type = (line: Locator) =>
+      expect(async () => {
+        await line.click();
+        await page.keyboard.type("+");
+        await expect(revert).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+    await type(page.getByText("new", { exact: true }));
+
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const shrink = pane.getByRole("button", { name: "Shrink panel" });
+    const project = page.getByRole("button", { name: /^Switch project/ });
+    await page.locator("body").press("ControlOrMeta+t");
+    await pane.getByTestId("side-pane-new-tab").click();
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expand.click();
+
+    // The keys go to the rail: neither the page nor the panel has them.
+    await project.focus();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(300);
+    expect(await onDisk()).toBe("new\n");
+    // ⌘W is the panel's tab's, with no word on the file's unsaved edits.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane.getByRole("tab")).toHaveCount(1);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(shrink).toBeVisible();
+
+    // The last tab takes the panel with it. Seen again, the page has its keys.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane).toHaveCount(0);
+    await expect(revert).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert).toHaveCount(0);
+    expect(await onDisk()).not.toBe("new\n");
+    const path = page.getByRole("navigation", { name: "File path" });
+    await expect(path).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(path).toHaveCount(0);
+
+    // The panel's own Files, the same component, keeps them while expanded.
+    await page.goto("app://lanework/w/alpha/issues");
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    await pane.getByRole("treeitem", { name: "src" }).click();
+    await pane.getByRole("treeitem", { name: "router.tsx" }).click();
+    await type(pane.getByText("d", { exact: true }));
+    await expand.click();
+    await project.focus();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert).toHaveCount(0);
+    expect(await readFile(join(repo, "src", "router.tsx"), "utf8")).toContain(
+      "+",
+    );
+    // ⌘W closes its file, then its tab; with nothing left, not the window.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(path).toHaveCount(0);
+    await expect(pane.getByRole("tab")).toHaveText(["Files"]);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(project).toBeVisible();
+    expect(
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.isDestroyed()),
+      ),
+    ).toEqual([false]);
   } finally {
     await cleanup();
     await rm(repo, { recursive: true, force: true });

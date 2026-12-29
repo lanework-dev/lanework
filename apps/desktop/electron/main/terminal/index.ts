@@ -2532,8 +2532,6 @@ export function registerTerminal(devUrl?: string): void {
       });
     },
   );
-  // Asked from the panel's + menu, which only exists beside a running
-  // terminal — so starting the host here starts nothing it did not have.
   handle(
     terminalChannels.agents,
     devUrl,

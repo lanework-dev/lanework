@@ -56,6 +56,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { useCovered } from "#/hooks/use-covered";
 import { rememberSent } from "#/lib/attachment-previews";
 import { fileSize } from "#/lib/file-size";
 import {
@@ -1075,10 +1076,13 @@ export const Composer = forwardRef<
     };
   });
   // ⌘⇧M: from the field, or from nowhere in particular — never while another
-  // field has the caret.
+  // field has the caret. One composer answers a press; one under the expanded
+  // side panel only to end its own dictation.
+  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
+        event.defaultPrevented ||
         event.key.toLowerCase() !== "m" ||
         !event.metaKey ||
         !event.shiftKey ||
@@ -1093,12 +1097,13 @@ export const Composer = forwardRef<
         !root.current?.contains(focused)
       )
         return;
+      if (covered() && !dictatingRef.current) return;
       event.preventDefault();
       toggleDictation.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [covered]);
   const shown = dictating
     ? insertDictation(text, dictation.heard, anchor.current).text
     : text;

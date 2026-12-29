@@ -349,11 +349,19 @@ test("the address bar takes addresses only, and shows the real host", async () =
   });
 });
 
-test("a page lives on through another tab and Settings, and ends with its tab", async () => {
+test("a page lives on through another tab, an expanded panel and Settings, and ends with its tab", async () => {
   await withApp(async ({ application, page }) => {
     await openTab(page, base);
     await expect.poll(() => pages(application)).toHaveLength(1);
     await inPage(application, page, "window.mark = 7");
+    // FE-302: it fills the wider panel, at once and without a new load.
+    const width = () => inPage<number>(application, page, "innerWidth");
+    const narrow = await width();
+    await page.getByRole("button", { name: "Expand panel" }).click();
+    await expect.poll(width).toBeGreaterThan(narrow + 200);
+    await page.getByRole("button", { name: "Shrink panel" }).click();
+    await expect.poll(width).toBe(narrow);
+    expect(await inPage(application, page, "window.mark")).toBe(7);
     await newTab(page);
     await expect(page.locator("webview")).toBeHidden();
     await page.getByRole("link", { name: "Settings" }).first().click();

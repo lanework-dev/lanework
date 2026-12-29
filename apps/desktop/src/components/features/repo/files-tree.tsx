@@ -262,7 +262,7 @@ export function FilesTree({
       : undefined;
     return found ? (found.id ?? found.slug) : null;
   });
-  const openTerminalAt = useTerminal((state) => state.openAt);
+  const startTerminal = useTerminal((state) => state.start);
 
   const paths = useMemo(() => {
     const seen = new Set(base.paths);
@@ -778,9 +778,11 @@ export function FilesTree({
 
   /** Open in Terminal: a shell in this folder, or a file's own. */
   const openInTerminal = (path: string) => {
-    if (!terminalKey) return;
+    if (!slug || !terminalKey) return;
     const dir = path.endsWith("/") ? path : parentDir(path);
-    void openTerminalAt(terminalKey, dir.replace(/\/$/, ""), folderIndex);
+    void startTerminal(slug, terminalKey, {
+      at: { path: dir.replace(/\/$/, ""), folder: folderIndex },
+    });
   };
 
   /**

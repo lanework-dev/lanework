@@ -9,9 +9,8 @@ import { useTerminal } from "#/stores/terminal";
  * main answers a list with no pty host running with `[]` and starts nothing,
  * and listening for changes opens no port.
  *
- * NOTE: Called by the shell, not the panel. A hidden panel is not mounted,
- * and the bar that stands in for it still has to count this project's
- * terminals, including on a project the window has only just switched to.
+ * NOTE: Called by the app shell, not a terminal's view: a closed side pane
+ * mounts none, and its tabs still have to follow the shells.
  */
 export function useTerminalSessions(project: string | null) {
   const refresh = useTerminal((state) => state.refresh);

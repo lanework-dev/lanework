@@ -139,7 +139,7 @@ export function PathMenuItems({
   const navigate = useNavigate();
   const revealInFiles = useFiles((state) => state.reveal);
   const terminalKey = useProjectKey(slug ?? undefined);
-  const openTerminalAt = useTerminal((state) => state.openAt);
+  const startTerminal = useTerminal((state) => state.start);
 
   const isDir = isFolder ?? path.endsWith("/");
   const relative = path.replace(/\/+$/, "");
@@ -159,9 +159,11 @@ export function PathMenuItems({
   const copy = (text: string) => run(() => navigator.clipboard.writeText(text));
 
   const openInTerminal = () => {
-    if (!terminalKey) return;
+    if (!slug || !terminalKey) return;
     const dir = isDir ? relative : parentDir(relative).replace(/\/$/, "");
-    void openTerminalAt(terminalKey, dir, folder ?? 0);
+    void startTerminal(slug, terminalKey, {
+      at: { path: dir, folder: folder ?? 0 },
+    });
   };
 
   const openInFiles = () => {

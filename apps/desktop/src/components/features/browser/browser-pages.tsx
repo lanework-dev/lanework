@@ -40,6 +40,7 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
   const working = useBrowser(
     (state) => state.agents[tab.key]?.state === "working",
   );
+  const expanded = useSidePane((state) => state.expanded);
   const [contentsId, setContentsId] = useState<number | null>(null);
   const attached = contentsId !== null;
 
@@ -106,6 +107,8 @@ function Page({ tab }: { tab: SidePaneBrowserTab & { url: string } }) {
         data-tab={tab.key}
         className={cn(
           "browser-page",
+          // Over the card's whole width it has both of its lower corners.
+          expanded && "rounded-bl-[calc(var(--radius)-1px)]",
           !visible && (working ? "browser-page-behind" : "browser-page-away"),
         )}
         inert={!visible}

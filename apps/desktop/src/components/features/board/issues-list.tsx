@@ -39,6 +39,7 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { ScrollArea } from "#/components/ui/scroll-area";
+import { useCovered } from "#/hooks/use-covered";
 import {
   checklistProgress,
   columnOf,
@@ -408,9 +409,10 @@ export function IssuesList() {
   useLayoutEffect(() => {
     keys.current = { entries, current, go };
   });
+  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || covered()) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const down = event.key === "j" || event.key === "ArrowDown";
       const up = event.key === "k" || event.key === "ArrowUp";
@@ -436,7 +438,7 @@ export function IssuesList() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [covered]);
 
   // The selected row is kept in view as j/k walk past the edge. `nearest`
   // leaves the scroll alone whenever the row is already on screen.

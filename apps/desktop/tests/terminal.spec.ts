@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-// The terminal panel end to end, with real shells in the real pty host
+// The side pane's terminals end to end, with real shells in the real pty host
 // (FE-19 V2). What these pin is the reason the host exists: a shell outlives
-// every view of it — a hidden panel, another project, a reloaded window.
+// every view of it — a closed pane, another project, a reloaded window.
 import {
   appendFile,
   mkdir,
@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   type ElectronApplication,
   expect,
@@ -181,10 +181,10 @@ async function switchTo(page: Page, name: string) {
   ).toBeVisible();
 }
 
-/** + in the panel's header, then one of the kinds it offers. */
-async function newTab(page: Page, kind: "Terminal" | "Claude" | "Codex") {
-  await panel(page).getByRole("button", { name: "New terminal" }).click();
-  await page.getByRole("menuitem", { name: kind }).click();
+/** The side pane's +, then Terminal, which takes the new tab's place. */
+async function newTab(page: Page) {
+  await sidePane(page).getByRole("button", { name: "New tab" }).click();
+  await page.getByTestId("side-pane-tile-terminal").click();
 }
 
 /**
@@ -264,13 +264,13 @@ async function menu(app: ElectronApplication, id: string) {
 }
 
 const panel = (page: Page) => page.getByRole("region", { name: "Terminal" });
-const bottomPanel = (page: Page) => page.getByTestId("bottom-terminal-panel");
 const screen = (page: Page) => panel(page).locator(".xterm-rows");
-const tabs = (page: Page) =>
-  panel(page).getByRole("list", { name: "Terminals" }).getByRole("listitem");
 // By role: the test id is also on the column it slides in, which stays.
 const sidePane = (page: Page) =>
   page.getByRole("complementary", { name: /^Side panel/ });
+/** The side pane's terminal tabs. */
+const tabs = (page: Page) =>
+  sidePane(page).locator('[data-tab^="terminal:"]').getByRole("tab");
 
 /** The ids of the shells the host runs for a project. */
 const shells = (page: Page, project = "ws-alpha") =>
@@ -286,14 +286,16 @@ const shells = (page: Page, project = "ws-alpha") =>
     project,
   );
 
-/**
- * Bring the bottom panel up, with a tab for each terminal, when the project
- * already has a bottom-panel shell (FE-266).
- */
-async function reopenTerminalPanel(app: ElectronApplication, page: Page) {
+/** ⌘`, with a shell running: the pane, with a tab for each terminal. */
+async function reopenTerminals(app: ElectronApplication, page: Page) {
   await menu(app, "terminal-toggle");
   await expect(tabs(page).first()).toBeVisible();
 }
+
+const closePane = async (page: Page) => {
+  await sidePane(page).getByRole("button", { name: "Close panel" }).click();
+  await expect(sidePane(page)).toHaveCount(0);
+};
 
 /** Type a command at the prompt and press Enter. */
 async function run(page: Page, command: string) {
@@ -374,41 +376,33 @@ test("⌘` opens a terminal in the project's folder, and closing or hiding it ke
     await expect(screen(page)).toContainText(repo);
     const pid = await shellPid(page, "before");
 
-    // The side panel closed: off the screen, the shell still running, no
-    // bottom panel.
-    await sidePane(page).getByRole("button", { name: "Close panel" }).click();
-    await expect(sidePane(page)).toHaveCount(0);
-    await expect(bottomPanel(page)).toHaveCount(0);
+    // The side panel closed: off the screen, the shell still running.
+    await closePane(page);
     expect(await shells(page)).toHaveLength(1);
 
-    // ⌘` again brings the same shell back in the side pane, one shell only,
-    // no bottom panel.
+    // ⌘` again brings the same shell back, one shell only.
     await menu(app, "terminal-toggle");
     await expect(sidePane(page).getByRole("tab")).toHaveText("sh");
-    await expect(bottomPanel(page)).toHaveCount(0);
     await expect(screen(page)).toContainText("ok-42");
     expect(await shellPid(page, "after")).toBe(pid);
     expect(await shells(page)).toHaveLength(1);
 
-    // A shell started with ⌃⇧` lives in the bottom panel: hiding it keeps the
-    // shell, and ⌘` brings the bottom panel back with the same pid.
-    await sidePane(page).getByRole("button", { name: "Close panel" }).click();
-    await expect(sidePane(page)).toHaveCount(0);
+    // New Terminal (⌃⇧`) with the panel closed: a second tab beside the
+    // first, whose shell ran on, and in front.
+    await closePane(page);
     await menu(app, "terminal-new");
-    await expect(tabs(page)).toHaveCount(1);
-    // The shell, then where it runs — a folder mark, no "·" (read out as
-    // "in" to a screen reader).
-    await expect(
-      tabs(page).first().getByRole("button").first(),
-    ).toHaveAccessibleName(`sh in ${basename(repo)}`);
-    const panelPid = await shellPid(page, "panel");
-    await bottomPanel(page)
-      .getByRole("button", { name: "Hide terminal" })
-      .click();
-    await expect(bottomPanel(page)).toHaveCount(0);
-    await reopenTerminalPanel(app, page);
-    await expect(tabs(page)).toHaveCount(1);
-    expect(await shellPid(page, "hidden")).toBe(panelPid);
+    await expect(tabs(page)).toHaveCount(2);
+    await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+    // In the project's own folder, a tab says the shell's name alone.
+    await expect(tabs(page).nth(1)).toHaveAccessibleName("sh");
+    await run(page, "pwd");
+    await expect(screen(page)).toContainText(repo);
+    const added = await shellPid(page, "added");
+    expect(added).not.toBe(pid);
+    await closePane(page);
+    await reopenTerminals(app, page);
+    await expect(tabs(page)).toHaveCount(2);
+    expect(await shellPid(page, "hidden")).toBe(added);
   } finally {
     await app.close();
     await plane.close();
@@ -433,8 +427,8 @@ test("switching projects keeps a running shell running, and coming back shows it
 
     await switchTo(page, "Beta");
     // Beta has its own tabs — none — and switching starts nothing: there is
-    // no empty panel.
-    await expect(panel(page)).toHaveCount(0);
+    // no empty pane.
+    await expect(sidePane(page)).toHaveCount(0);
     expect(await shells(page, "ws-beta")).toEqual([]);
     await page.waitForTimeout(2_500);
 
@@ -450,7 +444,7 @@ test("switching projects keeps a running shell running, and coming back shows it
   }
 });
 
-test("FE-266: a side-pane terminal stays in the side pane across a project switch, pane close, and tab switch", async () => {
+test("FE-302: closing the pane keeps its terminals and drops its other tabs, across a project switch too", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   plane.setBoard("ws-beta", board);
@@ -461,7 +455,6 @@ test("FE-266: a side-pane terminal stays in the side pane across a project switc
     await switchTo(page, "Alpha");
     await menu(app, "terminal-toggle");
     await expect(sidePane(page).getByRole("tab")).toHaveText("sh");
-    await expect(bottomPanel(page)).toHaveCount(0);
 
     const paneScreen = sidePane(page).locator(".xterm-rows");
     await expect(paneScreen).toContainText("$");
@@ -470,25 +463,26 @@ test("FE-266: a side-pane terminal stays in the side pane across a project switc
     await page.keyboard.press("Enter");
     await expect(paneScreen).toContainText("pane-alpha-42");
 
-    // Switching to Beta hides Alpha's side pane and never drops its shell to
-    // the bottom panel.
+    // Switching to Beta hides Alpha's side pane.
     await switchTo(page, "Beta");
     await expect(sidePane(page)).toHaveCount(0);
-    await expect(bottomPanel(page)).toHaveCount(0);
 
-    // Coming back to Alpha restores the side pane on its terminal tab, with
-    // the bottom panel still closed.
+    // Coming back to Alpha restores the side pane on its terminal tab.
     await switchTo(page, "Alpha");
     await expect(sidePane(page).getByRole("tab")).toHaveText("sh");
     await expect(paneScreen).toContainText("pane-alpha-42");
-    await expect(bottomPanel(page)).toHaveCount(0);
 
-    // Picking another tab or closing the side pane keeps the bottom panel closed.
+    // Closed with another kind of tab in front: opened again (⌘T), the
+    // terminal is there, the other tab is not.
     await sidePane(page).getByRole("button", { name: "New tab" }).click();
-    await expect(bottomPanel(page)).toHaveCount(0);
-    await sidePane(page).getByRole("button", { name: "Close panel" }).click();
-    await expect(sidePane(page)).toHaveCount(0);
-    await expect(bottomPanel(page)).toHaveCount(0);
+    await page.getByTestId("side-pane-tile-changes").click();
+    await expect(sidePane(page).getByRole("tab")).toHaveText(["sh", "Changes"]);
+    await closePane(page);
+    expect(await shells(page)).toHaveLength(1);
+    await page.locator("body").press("ControlOrMeta+t");
+    await expect(sidePane(page).getByRole("tab")).toHaveText(["sh", "New tab"]);
+    await tabs(page).click();
+    await expect(paneScreen).toContainText("pane-alpha-42");
   } finally {
     await app.close();
     await plane.close();
@@ -496,7 +490,7 @@ test("FE-266: a side-pane terminal stays in the side pane across a project switc
   }
 });
 
-test("FE-266: ⌘` restores and focuses whichever terminal exists (side pane or bottom panel)", async () => {
+test("FE-266: ⌘` restores and focuses the terminal in front, and starts no other", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   plane.setBoard("ws-beta", board);
@@ -520,7 +514,6 @@ test("FE-266: ⌘` restores and focuses whichever terminal exists (side pane or 
       sidePane(page).locator(".xterm-helper-textarea"),
     ).toBeFocused();
     expect(await shells(page)).toHaveLength(1);
-    await expect(bottomPanel(page)).toHaveCount(0);
 
     // Two shells in the side pane, second in front: ⌘` stays on the second
     // and spawns no third shell.
@@ -547,31 +540,15 @@ test("FE-266: ⌘` restores and focuses whichever terminal exists (side pane or 
     ).toBeFocused();
     expect(await shells(page)).toHaveLength(2);
 
-    // Bottom-panel shell: hiding it and pressing ⌘` shows and focuses the
-    // bottom panel; pressing ⌘` while already showing focuses it again.
-    await menu(app, "terminal-new");
-    await expect(bottomPanel(page)).toBeVisible();
-    await bottomPanel(page)
-      .getByRole("button", { name: "Hide terminal" })
-      .click();
-    await expect(bottomPanel(page)).toHaveCount(0);
-
+    // Another kind of tab in front: ⌘` goes to a terminal's.
+    await sidePane(page).getByRole("button", { name: "New tab" }).click();
+    await expect(sidePane(page).getByRole("tab")).toHaveCount(3);
     await menu(app, "terminal-toggle");
-    await expect(bottomPanel(page)).toBeVisible();
+    await expect(tabs(page).first()).toHaveAttribute("aria-selected", "true");
     await expect(
-      bottomPanel(page).locator(".xterm-helper-textarea"),
+      sidePane(page).locator(".xterm-helper-textarea"),
     ).toBeFocused();
-
-    await page
-      .getByRole("button", { name: "Switch project — currently Alpha" })
-      .focus();
-    await expect(
-      bottomPanel(page).locator(".xterm-helper-textarea"),
-    ).not.toBeFocused();
-    await menu(app, "terminal-toggle");
-    await expect(
-      bottomPanel(page).locator(".xterm-helper-textarea"),
-    ).toBeFocused();
+    expect(await shells(page)).toHaveLength(2);
   } finally {
     await app.close();
     await plane.close();
@@ -591,16 +568,130 @@ test("a reloaded window finds its terminals again", async () => {
     await menu(app, "terminal-new");
     const pid = await shellPid(page, "before");
     await run(page, "echo written-before-reload");
+    await newTab(page);
+    await expect(tabs(page)).toHaveCount(2);
+    const other = await shellPid(page, "other");
+    await tabs(page).first().click();
 
+    const reload = async () => {
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "Switch project — currently Alpha" }),
+      ).toBeVisible();
+    };
+    // The pane was open: it is again, with the shells it had, not new ones,
+    // and the same one in front.
+    await reload();
+    await expect(tabs(page)).toHaveCount(2);
+    await expect(tabs(page).first()).toHaveAttribute("aria-selected", "true");
+    await expect(screen(page)).toContainText("written-before-reload");
+    expect(await shellPid(page, "after")).toBe(pid);
+    await tabs(page).nth(1).click();
+    expect(await shellPid(page, "second")).toBe(other);
+
+    // Closed before the reload, it stays closed; opened, both are there.
+    await closePane(page);
+    await reload();
+    await expect.poll(() => shells(page)).toHaveLength(2);
+    await expect(sidePane(page)).toHaveCount(0);
+    await page.locator("body").press("ControlOrMeta+t");
+    await expect(tabs(page)).toHaveCount(2);
+    // ⌘` at once after a reload finds a running shell: it starts no third.
+    await closePane(page);
+    await reload();
+    await reopenTerminals(app, page);
+    await expect(tabs(page)).toHaveCount(2);
+    expect(await shells(page)).toHaveLength(2);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("FE-302: a terminal started before a reloaded window has its list hides none already running", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home } = await seedProfile(plane.origin);
+  const app = await boot(profile, home, plane.origin);
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    await menu(app, "terminal-new");
+    await expect(tabs(page)).toHaveCount(1);
+    const before = await shells(page);
+
+    // Every list is answered late, as it was when it was asked for.
+    await app.evaluate(({ ipcMain }) => {
+      const list = (
+        ipcMain as unknown as {
+          _invokeHandlers: Map<string, (...args: unknown[]) => unknown>;
+        }
+      )._invokeHandlers.get("terminal:list");
+      const held = new Promise<void>((resolve) => {
+        (globalThis as { answerLists?: () => void }).answerLists = resolve;
+      });
+      ipcMain.removeHandler("terminal:list");
+      ipcMain.handle("terminal:list", async (...args) => {
+        const answer = await list?.(...args);
+        await held;
+        return answer;
+      });
+    });
     await page.reload();
     await expect(
       page.getByRole("button", { name: "Switch project — currently Alpha" }),
     ).toBeVisible();
-    await reopenTerminalPanel(app, page);
-    // The one it had, not a new one.
+    await menu(app, "terminal-new");
     await expect(tabs(page)).toHaveCount(1);
-    await expect(screen(page)).toContainText("written-before-reload");
-    expect(await shellPid(page, "after")).toBe(pid);
+    await app.evaluate(() =>
+      (globalThis as { answerLists?: () => void }).answerLists?.(),
+    );
+
+    await expect(tabs(page)).toHaveCount(2);
+    const after = await shells(page);
+    expect(after).toHaveLength(2);
+    expect(after).toEqual(expect.arrayContaining(before));
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("FE-302: a project's open pane comes back after two reloads, though only another was looked at between", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home } = await seedProfile(plane.origin);
+  const app = await boot(profile, home, plane.origin);
+  try {
+    const page = await app.firstWindow();
+    for (const name of ["Alpha", "Beta"]) {
+      await switchTo(page, name);
+      await menu(app, "terminal-new");
+      await expect(tabs(page)).toHaveCount(1);
+    }
+    for (let count = 0; count < 2; count += 1) {
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "Switch project — currently Beta" }),
+      ).toBeVisible();
+      await expect(tabs(page)).toHaveCount(1);
+    }
+    await switchTo(page, "Alpha");
+    await expect(tabs(page)).toHaveCount(1);
+    await expect(screen(page)).toContainText("$");
+
+    // Closed since, it stays closed.
+    await closePane(page);
+    await switchTo(page, "Beta");
+    await page.reload();
+    await expect(tabs(page)).toHaveCount(1);
+    await switchTo(page, "Alpha");
+    await expect.poll(() => shells(page)).toHaveLength(1);
+    await expect(sidePane(page)).toHaveCount(0);
   } finally {
     await app.close();
     await plane.close();
@@ -621,12 +712,13 @@ test("a closed tab stops its shell, and + starts another", async () => {
     await expect(tabs(page)).toHaveCount(1);
     const first = await shellPid(page, "first");
 
-    await newTab(page, "Terminal");
+    await newTab(page);
     await expect(tabs(page)).toHaveCount(2);
     const second = await shellPid(page, "second");
     expect(second).not.toBe(first);
 
-    await panel(page).getByRole("button", { name: "Close terminal 2" }).click();
+    const close = sidePane(page).getByRole("button", { name: "Close sh" });
+    await close.nth(1).click();
     await expect(tabs(page)).toHaveCount(1);
     await expect(panel(page)).toBeVisible();
     // The shell is gone, not merely hidden.
@@ -643,9 +735,9 @@ test("a closed tab stops its shell, and + starts another", async () => {
     // And the first one is shown again, still the same shell.
     expect(await shellPid(page, "still")).toBe(first);
 
-    // Closing the last one folds the panel away: no empty panel, no shell.
-    await panel(page).getByRole("button", { name: "Close terminal 1" }).click();
-    await expect(panel(page)).toHaveCount(0);
+    // Closing the last one closes the pane: no empty pane, no shell.
+    await close.click();
+    await expect(sidePane(page)).toHaveCount(0);
     await expect.poll(() => shells(page)).toEqual([]);
     // And New Terminal (⌃⇧`) starts a fresh one.
     await menu(app, "terminal-new");
@@ -736,11 +828,7 @@ test("⇧↩ sends a new line without submitting, and a dropped file is typed as
 });
 
 async function dragTab(page: Page, from: number, to: number) {
-  const start = await tabs(page)
-    .nth(from)
-    .getByRole("button")
-    .first()
-    .boundingBox();
+  const start = await tabs(page).nth(from).boundingBox();
   const target = await tabs(page).nth(to).boundingBox();
   if (!start || !target) throw new Error("no tab to drag");
   const y = start.y + start.height / 2;
@@ -764,18 +852,17 @@ test("dragging a tab moves it, leaves the shown one alone, and outlives a reload
     await menu(app, "terminal-new");
     await expect(tabs(page)).toHaveCount(1);
     const first = await shellPid(page, "first");
-    await newTab(page, "Terminal");
+    await newTab(page);
     await expect(tabs(page)).toHaveCount(2);
     const second = await shellPid(page, "second");
-    const current = (index: number) =>
-      tabs(page).nth(index).getByRole("button").first();
+    const current = (index: number) => tabs(page).nth(index);
 
     // The first tab — not the one shown — dragged past the second.
     await dragTab(page, 0, 1);
     // The shown shell is still the second one, and now it is the first tab:
     // the drop was not also a click on the tab that was dragged.
-    await expect(current(0)).toHaveAttribute("aria-current", "true");
-    await expect(current(1)).not.toHaveAttribute("aria-current", "true");
+    await expect(current(0)).toHaveAttribute("aria-selected", "true");
+    await expect(current(1)).toHaveAttribute("aria-selected", "false");
     expect(await shellPid(page, "shown")).toBe(second);
     await current(1).click();
     expect(await shellPid(page, "moved")).toBe(first);
@@ -785,7 +872,6 @@ test("dragging a tab moves it, leaves the shown one alone, and outlives a reload
     await expect(
       page.getByRole("button", { name: "Switch project — currently Alpha" }),
     ).toBeVisible();
-    await reopenTerminalPanel(app, page);
     await expect(tabs(page)).toHaveCount(2);
     await current(0).click();
     expect(await shellPid(page, "reloaded-0")).toBe(second);
@@ -806,7 +892,7 @@ test("dragging a tab moves it, leaves the shown one alone, and outlives a reload
   }
 });
 
-test("the Sessions + opens a new conversation, and a new agent opens in the main view — never as a panel tab", async () => {
+test("the Sessions + opens a new conversation, and a new agent opens in the main view — never as a side pane tab", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   plane.setBoard("ws-beta", board);
@@ -821,15 +907,11 @@ test("the Sessions + opens a new conversation, and a new agent opens in the main
     const page = await app.firstWindow();
     await switchTo(page, "Alpha");
 
-    // The panel's + is shells only now (FE-26/D3).
     await menu(app, "terminal-new");
     await expect(tabs(page)).toHaveCount(1);
-    await panel(page).getByRole("button", { name: "New terminal" }).click();
-    await expect(page.getByRole("menuitem")).toHaveText([/^Terminal\s*⌃⇧`$/]);
-    await page.keyboard.press("Escape");
 
     // The Sessions group has a folder to run in, so it shows — with its +,
-    // which opens a new conversation's page (FE-98), not a panel tab.
+    // which opens a new conversation's page (FE-98), not a tab.
     await sessions(page)
       .getByRole("button", { name: "New conversation" })
       .click();
@@ -846,14 +928,13 @@ test("the Sessions + opens a new conversation, and a new agent opens in the main
     // drawn there.
     await expect(titlebar(page)).toContainText("New Claude session");
     await openSessions(page);
-    // Its own row, in Sessions, marked as the one on screen — and no tab
-    // in the terminal panel, which still has the one shell (it is hidden by
-    // the page load `newAgent` makes).
+    // Its own row, in Sessions, marked as the one on screen — and no tab in
+    // the side pane, which still has the one shell after the page load
+    // `newAgent` makes.
     await expect(
       sessions(page).getByRole("button", { name: "Open new Claude session" }),
     ).toHaveAttribute("aria-current", "page");
-    await reopenTerminalPanel(app, page);
-    await expect(tabs(page)).toHaveCount(1);
+    await expect(sidePane(page).getByRole("tab")).toHaveText("sh");
   } finally {
     await app.close();
     await plane.close();
@@ -1128,13 +1209,11 @@ test("an Agents row resumes its conversation in the main view, which outlives le
     await expect(liveDot(codexRow)).toHaveCount(0);
     const first = page.url();
 
-    // The terminal panel is its own: no agent tab in it, and a shell opened
-    // there leaves the agent where it was (FE-26).
+    // The side pane's shells are their own: no agent tab among them, and one
+    // opened there leaves the agent where it was (FE-26).
     await menu(app, "terminal-new");
-    await expect(tabs(page)).toHaveCount(1);
-    await expect(
-      tabs(page).first().getByRole("button").first(),
-    ).toHaveAccessibleName(/^(sh|zsh|bash) in /);
+    await expect(sidePane(page).getByRole("tab")).toHaveCount(1);
+    await expect(tabs(page)).toHaveAccessibleName(/^(sh|zsh|bash)$/);
     await expect(claude).toBeVisible();
 
     await codexRow.click({ button: "right" });
@@ -2466,80 +2545,177 @@ test("FE-294: a background task opens in the side pane beside its chat, one tab 
   }
 });
 
-/** Drag the terminal's handle by `dy` pixels (up is negative). */
-async function dragHandle(page: Page, dy: number) {
-  const box = await page
-    .getByRole("separator", { name: "Resize terminal" })
-    .boundingBox();
-  if (!box) throw new Error("no terminal handle");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y + dy, { steps: 8 });
-  await page.mouse.up();
-}
+test("FE-302: Open in Terminal starts a tab in that folder, which it names, and a shell that ended says so", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home, repo } = await seedProfile(plane.origin);
+  execFileSync("git", ["init", "-q", repo]);
+  await mkdir(join(repo, "src"));
+  await writeFile(join(repo, "src", "a.ts"), "");
+  const app = await boot(profile, home, plane.origin);
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    await page.goto("app://lanework/w/alpha/files");
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Open in Terminal" }).click();
+    await expect(tabs(page)).toHaveAccessibleName("sh in src");
+    await expect(page).toHaveURL(/\/w\/alpha\/files/);
+    await run(page, "pwd");
+    await expect(screen(page)).toContainText(join(repo, "src"));
 
-const height = async (page: Page) =>
-  (await panel(page).boundingBox())?.height ?? 0;
+    // It ends while the pane is closed: the tab is still there, and says so.
+    await run(page, "sleep 1; exit 3");
+    await closePane(page);
+    await page.waitForTimeout(1_500);
+    await page.locator("body").press("ControlOrMeta+t");
+    await expect(tabs(page)).toHaveAccessibleName("sh in src exited");
+    await sidePane(page).getByRole("button", { name: "Close sh" }).click();
+    await expect(tabs(page)).toHaveCount(0);
+    await expect.poll(() => shells(page)).toEqual([]);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
 
-test("the panel opens tall, and at the height it was dragged to — after a hide and a relaunch too", async () => {
+test("FE-302: a ninth terminal is refused on the island, with no terminal on screen to say it in", async () => {
   const plane = await startStubPlane({ projects });
   plane.setBoard("ws-alpha", board);
   plane.setBoard("ws-beta", board);
   const { profile, home } = await seedProfile(plane.origin);
-  let app = await boot(profile, home, plane.origin);
+  const app = await boot(profile, home, plane.origin);
   try {
-    let page = await app.firstWindow();
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    for (let count = 1; count <= 8; count += 1) {
+      await menu(app, "terminal-new");
+      await expect(tabs(page)).toHaveCount(count);
+    }
+    await closePane(page);
+    await menu(app, "terminal-new");
+    await expect(page.locator('[data-island="notify"]')).toContainText(
+      "At most 8 terminals",
+    );
+    expect(await shells(page)).toHaveLength(8);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("FE-302: an agent tab that cannot come back at launch leaves a shell in the side pane", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home } = await seedProfile(plane.origin);
+  await writeFile(
+    join(home, "agent-tabs.json"),
+    JSON.stringify({
+      version: 1,
+      savedAt: Date.now(),
+      tabs: [
+        {
+          project: "ws-alpha",
+          agent: "claude",
+          resume: "00000000-0000-4000-8000-000000000302",
+          folder: null,
+        },
+      ],
+    }),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: join(profile, "agent-home"),
+    LANEWORK_TERMINAL_AGENTS: "claude",
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole("button", { name: "Reopen", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await switchTo(page, "Alpha");
+    await expect(tabs(page)).toHaveAccessibleName("sh");
+    await expect(screen(page)).toContainText("$");
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("FE-302: the pane expands over the page, and Esc, its button or a page picked in the rail puts it back", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  plane.setBoard("ws-beta", board);
+  const { profile, home } = await seedProfile(plane.origin);
+  const app = await boot(profile, home, plane.origin);
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.setContentSize(900, 560),
+    );
     await switchTo(page, "Alpha");
     await menu(app, "terminal-new");
-    await expect(tabs(page)).toHaveCount(1);
-    // The first time: 40% of the column, not the 96px minimum. The column is
-    // the page's card, the page and the panel in it: not the window's whole
-    // height.
-    const column =
-      (await page.locator('[id="lanework:terminal"]').boundingBox())?.height ??
-      0;
-    const opened = await height(page);
-    expect(opened / column).toBeGreaterThan(0.36);
-    expect(opened / column).toBeLessThan(0.44);
+    const pid = await shellPid(page, "narrow");
+    const width = async (of: Locator) => (await of.boundingBox())?.width ?? 0;
+    const card = page.locator('[id="lanework:content-split"]');
+    const full = async () =>
+      (await width(card)) - (await width(sidePane(page)));
+    const outlet = page.locator("#outlet > div > div");
+    expect(await full()).toBeGreaterThan(200);
+    const narrow = await width(sidePane(page));
 
-    await dragHandle(page, -120);
-    await expect.poll(() => height(page)).toBeGreaterThan(opened + 80);
-    const dragged = await height(page);
-    const near = async () => {
-      await expect.poll(() => height(page)).toBeGreaterThan(dragged - 8);
-      expect(await height(page)).toBeLessThan(dragged + 8);
-    };
+    const expand = sidePane(page).getByRole("button", { name: "Expand panel" });
+    const shrink = sidePane(page).getByRole("button", { name: "Shrink panel" });
+    await expand.click();
+    await expect.poll(full).toBe(0);
+    await expect(shrink).toBeFocused();
+    // The page under it takes no key and no press.
+    await expect(outlet).toHaveAttribute("inert", "");
+    // The same view of the same shell, refitted. The shell hears its new size
+    // a moment later, and draws its prompt again then.
+    await page.waitForTimeout(500);
+    expect(await shellPid(page, "wide")).toBe(pid);
 
-    // Hidden, then shown again: the dragged height.
-    await panel(page).getByRole("button", { name: "Hide terminal" }).click();
-    await expect(panel(page)).toHaveCount(0);
-    await reopenTerminalPanel(app, page);
-    await near();
+    // Esc in the terminal is the shell's.
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    await expect(shrink).toBeVisible();
+    // Anywhere else it puts the pane back, at the width it had.
+    await shrink.focus();
+    await page.keyboard.press("Escape");
+    await expect(expand).toBeVisible();
+    await expect.poll(() => width(sidePane(page))).toBe(narrow);
+    await expect(outlet).not.toHaveAttribute("inert", "");
 
-    // ⚠️ Hidden BEFORE the relaunch. A panel that starts collapsed has no size
-    // of its own to go back to, and this is where it used to open at 96px.
-    await panel(page).getByRole("button", { name: "Hide terminal" }).click();
-    await expect(panel(page)).toHaveCount(0);
-    await app.close();
+    // Esc in a menu over it closes the menu alone.
+    await expand.click();
+    await page
+      .getByRole("button", { name: "Switch project — currently Alpha" })
+      .click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    await expect(shrink).toBeVisible();
 
-    app = await boot(profile, home, plane.origin);
-    page = await app.firstWindow();
-    await expect(
-      page.getByRole("button", { name: "Switch project — currently Alpha" }),
-    ).toBeVisible();
-    await menu(app, "terminal-new");
-    await expect(tabs(page)).toHaveCount(1);
-    await near();
+    // A page asked for in the rail is seen: another, and the one under it.
+    const rail = page.getByRole("navigation", { name: "Project" });
+    const files = rail.getByRole("link", { name: "Files", exact: true });
+    await files.click();
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await files.click();
+    await expect(expand).toBeVisible();
 
-    // Dragged shut past its minimum: a hide, not a close — and the height it
-    // had is still the one it opens at.
-    await dragHandle(page, dragged + 80);
-    await expect(panel(page)).toHaveCount(0);
-    expect(await shells(page)).toHaveLength(1);
-    await reopenTerminalPanel(app, page);
-    await near();
+    // Closed expanded, it opens at its own width.
+    await expand.click();
+    await closePane(page);
+    await expect(outlet).not.toHaveAttribute("inert", "");
+    await reopenTerminals(app, page);
+    await expect(expand).toBeVisible();
   } finally {
     await app.close();
     await plane.close();

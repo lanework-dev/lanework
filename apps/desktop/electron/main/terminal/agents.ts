@@ -1,5 +1,5 @@
-// Which agent CLIs this machine has (FE-19): what the terminal's + menu offers
-// beside a plain shell. Runs in the pty host, next to the shells it predicts.
+// Which agent CLIs this machine has (FE-19). Runs in the pty host, next to the
+// shells it predicts.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";

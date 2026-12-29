@@ -10,17 +10,20 @@ import {
 } from "@dnd-kit/core";
 import {
   Add01Icon,
+  ArrowExpand01Icon,
+  ArrowShrink01Icon,
   BubbleChatIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
   CursorPointer01Icon,
+  Folder01Icon,
   Folder02Icon,
   GitCommitIcon,
   Globe02Icon,
   Robot02Icon,
   SidebarRight01Icon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +32,7 @@ import type { AgentSession, TerminalSession } from "#/../shared/terminal";
 import { ShellTaskView } from "#/components/features/agents/shell-task-view";
 import { BrowserTab } from "#/components/features/browser/browser-tab";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
+import { TerminalView } from "#/components/features/terminal/terminal-view";
 import {
   TASK_KIND_ICONS,
   taskLabel,
@@ -43,13 +47,14 @@ import {
 } from "#/components/shared/conversation/embedded-conversation";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { FilesLayout, GitLayout } from "#/components/shared/repo/embedded-repo";
-import { TerminalPanel } from "#/components/shared/terminal/embedded-terminal";
+import { Badge } from "#/components/ui/badge";
 import { Kbd, KbdGroup } from "#/components/ui/kbd";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { useProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { pageHost, useBrowser } from "#/stores/browser";
@@ -61,6 +66,7 @@ import { SidePaneFile, useFileTabs } from "./side-pane.files";
 import { closeSidePaneTab } from "./side-pane.keys";
 import { SidePaneTabChip } from "./side-pane.tab";
 import { TaskTabsWatch, unreadTaskChats } from "./side-pane.tasks";
+import { saveTerminalOrder } from "./side-pane.terminal";
 
 function tabIcon(tab: SidePaneTab) {
   switch (tab.kind) {
@@ -157,6 +163,42 @@ function isTabWorking(
   return false;
 }
 
+/**
+ * Beside a shell's name: the folder it started in when that is not the
+ * project's own, and that it has ended.
+ */
+function ShellMarks({
+  shell,
+  elsewhere,
+}: {
+  shell: TerminalSession;
+  elsewhere: boolean;
+}) {
+  const folder = shell.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? "~";
+  return (
+    <>
+      {elsewhere && (
+        // A long folder gives way before the shell's own short name does.
+        <span className="text-muted-foreground flex min-w-10 shrink-[999] items-center gap-1">
+          <HugeiconsIcon
+            icon={Folder01Icon}
+            className="size-3 shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span className="sr-only">in</span>
+          <span className="truncate">{folder}</span>
+        </span>
+      )}
+      {shell.exit && (
+        <Badge variant="secondary" className="h-4 px-1.5">
+          exited
+        </Badge>
+      )}
+    </>
+  );
+}
+
 /** The strip's `gap-1.5`. */
 const TAB_GAP_PX = 6;
 
@@ -182,6 +224,15 @@ function SidePaneTabs({
 
   const pages = useBrowser((state) => state.pages);
   const agents = useBrowser((state) => state.agents);
+  const shells = useTerminal((state) =>
+    project ? state.sessions[project] : undefined,
+  );
+  const roots = useProjectRoots(shells?.length ? project : null);
+  const move = (tab: SidePaneTab, to: number) => {
+    moveTab(tab.key, to);
+    if (tab.kind === "terminal" && project)
+      saveTerminalOrder(tab.slug, project);
+  };
 
   // A tab opened from the chat may land past the strip's edge.
   const strip = useRef<HTMLDivElement>(null);
@@ -214,7 +265,8 @@ function SidePaneTabs({
   };
   const onDragEnd = (event: DragEndEvent) => {
     const to = indexOf(event.over?.id);
-    if (to >= 0) moveTab(String(event.active.id), to);
+    const tab = tabs[indexOf(event.active.id)];
+    if (tab && to >= 0) move(tab, to);
     setDragging(null);
   };
   // Along the strip and inside it, as a terminal's tab.
@@ -254,6 +306,10 @@ function SidePaneTabs({
             const page = tab.kind === "browser" ? pages[tab.key] : undefined;
             const agent = agents[tab.key];
             const isFile = tab.kind === "file" || tab.kind === "session-file";
+            const shell =
+              tab.kind === "terminal"
+                ? shells?.find((entry) => entry.id === tab.sessionId)
+                : undefined;
             return (
               <SidePaneTabChip
                 key={tab.key}
@@ -267,7 +323,7 @@ function SidePaneTabs({
                       ? `Used by ${agent.title}`
                       : page
                         ? (page.file?.path ?? pageHost(page.url))
-                        : title
+                        : (shell?.cwd ?? title)
                 }
                 icon={
                   isTabWorking(tab, sessions) ||
@@ -298,8 +354,19 @@ function SidePaneTabs({
                 shift={shiftFor(index, dragging)}
                 onSelect={() => selectTab(tab.key)}
                 onClose={() => closeSidePaneTab(tab)}
-                onMove={(delta) => moveTab(tab.key, index + delta)}
-              />
+                onMove={(delta) => move(tab, index + delta)}
+              >
+                {shell && (
+                  <ShellMarks
+                    shell={shell}
+                    // Not known yet: no folder shows, then goes.
+                    elsewhere={
+                      roots !== null &&
+                      (!shell.cwd || shell.cwd !== roots.primary)
+                    }
+                  />
+                )}
+              </SidePaneTabChip>
             );
           })}
         </motion.div>
@@ -332,6 +399,65 @@ function SidePaneTabs({
   );
 }
 
+function PanelButton({
+  label,
+  icon,
+  testId,
+  onClick,
+}: {
+  label: string;
+  icon: IconSvgElement;
+  testId: string;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            onClick={onClick}
+            aria-label={label}
+            data-testid={testId}
+            className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
+          />
+        }
+      >
+        <HugeiconsIcon
+          icon={icon}
+          className="size-3.5"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The panel's own two: its whole width and back, and closed. */
+function PanelButtons() {
+  const expanded = useSidePane((state) => state.expanded);
+  const setExpanded = useSidePane((state) => state.setExpanded);
+  const closeAll = useSidePane((state) => state.closeAll);
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <PanelButton
+        label={expanded ? "Shrink panel" : "Expand panel"}
+        icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon}
+        testId="side-pane-expand"
+        onClick={() => setExpanded(!expanded)}
+      />
+      <PanelButton
+        label="Close panel"
+        icon={Cancel01Icon}
+        testId="side-pane-close"
+        onClick={closeAll}
+      />
+    </div>
+  );
+}
+
 function SidePaneContent({
   tabs,
   activeTab,
@@ -339,7 +465,6 @@ function SidePaneContent({
   tabs: SidePaneTab[];
   activeTab: SidePaneTab;
 }) {
-  const closeAll = useSidePane((state) => state.closeAll);
   const project = useProjectKey(activeTab.slug);
   const sessions = useAgentSessions((state) =>
     project ? state.byProject[project] : undefined,
@@ -381,29 +506,12 @@ function SidePaneContent({
       data-testid="side-pane"
       className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <header className="window-drag-region flex h-11 min-w-0 shrink-0 items-center gap-2 px-2.5">
+      <header
+        data-slot="side-pane-header"
+        className="window-drag-region flex h-11 min-w-0 shrink-0 items-center gap-2 px-2.5"
+      >
         <SidePaneTabs tabs={tabs} activeTab={activeTab} nameOf={nameOf} />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={closeAll}
-                aria-label="Close panel"
-                data-testid="side-pane-close"
-                className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
-              />
-            }
-          >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              className="size-3.5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </TooltipTrigger>
-          <TooltipContent>Close panel</TooltipContent>
-        </Tooltip>
+        <PanelButtons />
       </header>
 
       {project &&
@@ -490,7 +598,7 @@ function SidePaneContent({
           <BrowserTab key={activeTab.key} tab={activeTab} />
         )}
         {activeTab.kind === "terminal" && project && (
-          <TerminalPanel
+          <TerminalView
             key={activeTab.key}
             project={project}
             sessionId={activeTab.sessionId}
@@ -499,45 +607,6 @@ function SidePaneContent({
       </div>
     </aside>
   );
-}
-
-/**
- * Opens an existing side-pane or unlocated terminal session or spawns a new
- * shell in the right side pane, opening the pane and focusing the tab.
- */
-export function openSidePaneTerminal(
-  slug: string,
-  project: string,
-  replaceKey?: string,
-  onReady?: () => void,
-) {
-  const terminal = useTerminal.getState();
-  const existing = terminal.sessions[project] ?? [];
-  const openIds = new Set(
-    useSidePane
-      .getState()
-      .tabs.filter(
-        (tab): tab is Extract<SidePaneTab, { kind: "terminal" }> =>
-          tab.kind === "terminal" && tab.slug === slug,
-      )
-      .map((tab) => tab.sessionId),
-  );
-  const available = existing.find(
-    (session) =>
-      !openIds.has(session.id) && terminal.locations[session.id] !== "panel",
-  );
-  if (available) {
-    terminal.setLocation(project, available.id, "pane");
-    useSidePane.getState().openTerminal(slug, available.id, replaceKey);
-    onReady?.();
-    return;
-  }
-  void terminal.spawn(project, "shell", undefined, "pane").then((spawned) => {
-    if (!spawned) return;
-    const pane = useSidePane.getState();
-    pane.openTerminal(slug, spawned.id, replaceKey);
-    if (pane.slug === slug) onReady?.();
-  });
 }
 
 function SidePaneLauncherBody({
@@ -551,6 +620,7 @@ function SidePaneLauncherBody({
   const openChanges = useSidePane((state) => state.openChanges);
   const openFiles = useSidePane((state) => state.openFiles);
   const openBrowser = useSidePane((state) => state.openBrowser);
+  const startTerminal = useTerminal((state) => state.start);
   const project = useProjectKey(slug);
 
   const tiles = [
@@ -576,7 +646,7 @@ function SidePaneLauncherBody({
       keys: ["⌘", "`"],
       keysLabel: "Command backtick",
       onClick: () => {
-        if (project) openSidePaneTerminal(slug, project, replaceKey);
+        if (project) void startTerminal(slug, project, { replaceKey });
       },
     },
     {
@@ -646,15 +716,16 @@ function SidePaneLauncherBody({
 }
 
 function SidePaneLauncher({ slug }: { slug: string }) {
-  const closeAll = useSidePane((state) => state.closeAll);
-
   return (
     <aside
       aria-label="Side panel launcher"
       data-testid="side-pane"
       className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <header className="window-drag-region border-border flex h-11 min-w-0 shrink-0 items-center gap-2 border-b px-3">
+      <header
+        data-slot="side-pane-header"
+        className="window-drag-region border-border flex h-11 min-w-0 shrink-0 items-center gap-2 border-b px-3"
+      >
         <HugeiconsIcon
           icon={SidebarRight01Icon}
           className="text-muted-foreground size-3.5 shrink-0"
@@ -664,27 +735,7 @@ function SidePaneLauncher({ slug }: { slug: string }) {
         <h2 className="text-foreground min-w-0 flex-1 truncate text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold">
           Side panel
         </h2>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={closeAll}
-                aria-label="Close panel"
-                data-testid="side-pane-close"
-                className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
-              />
-            }
-          >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              className="size-3.5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </TooltipTrigger>
-          <TooltipContent>Close panel</TooltipContent>
-        </Tooltip>
+        <PanelButtons />
       </header>
       <SidePaneLauncherBody slug={slug} />
     </aside>

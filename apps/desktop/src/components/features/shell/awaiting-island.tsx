@@ -25,6 +25,7 @@ import {
   useIslandFoldOutside,
   useIslandShowing,
 } from "#/stores/island";
+import { useSidePane } from "#/stores/side-pane";
 
 /** How long the island stays open before it folds into its pill (FE-97/D2a). */
 const OPEN_MS = 5000;
@@ -53,15 +54,16 @@ function headline(entry: Waiting): string {
  * first.
  *
  * On screen is its chat open in this window, or the terminal tab resuming
- * it: the question is already in front of the person there. A conversation
- * whose project the window does not know yet is left out, since there is no
- * page to open for it.
+ * it: the question is already in front of the person there, unless an
+ * expanded side pane covers it. A conversation whose project the window does
+ * not know yet is left out, since there is no page to open for it.
  */
 export function useAwaitingElsewhere(): Waiting[] {
   const byKey = useAwaiting((state) => state.byKey);
   const projects = useBoard((state) => state.projects);
   const sessions = useAgentSessions((state) => state.byProject);
   const terminals = useAgentTerminals((state) => state.sessions);
+  const covered = useSidePane((state) => state.expanded);
   const {
     slug: viewingSlug,
     conversation: viewing,
@@ -80,7 +82,7 @@ export function useAwaitingElsewhere(): Waiting[] {
         (item) => (item.id ?? item.slug) === entry.project,
       );
       if (!project) continue;
-      if (project.slug === viewingSlug) {
+      if (project.slug === viewingSlug && !covered) {
         if (viewing === entry.conversation && !sub) continue;
         const tab = terminalId
           ? terminals[entry.project]?.find((item) => item.id === terminalId)
@@ -111,6 +113,7 @@ export function useAwaitingElsewhere(): Waiting[] {
     projects,
     sessions,
     terminals,
+    covered,
     viewingSlug,
     viewing,
     sub,
