@@ -10,7 +10,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { Project } from "#/../shared/projects";
 import { ConductorsNav } from "#/components/features/conductors/conductors-nav";
 import { NotificationBell } from "#/components/features/inbox/notification-center";
@@ -36,6 +36,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { useGitReads } from "#/hooks/use-git-reads";
 import { useProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
@@ -220,15 +221,13 @@ export function AppSidebar() {
 
   // Read with the board, not when Changes is opened: the badge is the reason
   // to open Changes, so it cannot wait for it. `git status` only (the patch
-  // stays the Changes screen's to read), on project change and on focus,
-  // never on a timer.
-  useEffect(() => {
-    if (!slug) return;
-    void peek(slug);
-    const onFocus = () => void peek(slug);
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+  // stays the Changes screen's to read), on project change, on focus and when
+  // an agent ends a turn, never on a timer.
+  const peekGit = useCallback(() => {
+    if (slug) void peek(slug);
   }, [peek, slug]);
+  useEffect(peekGit, [peekGit]);
+  useGitReads(slug, peekGit);
 
   // ⌘N is free on macOS: Electron's default menu binds ⌘W and ⌘Q, never ⌘N,
   // so nothing native swallows this before the window sees it.

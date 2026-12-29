@@ -28,10 +28,10 @@ import {
 /**
  * The local repository's Changes and History screens.
  *
- * Refreshed on entry, on window focus, after every action and on request.
- * Never on a timer and never by a file watcher (FE-22/D10): a folder edited in
- * another app changes when the person comes back to this one, which is when
- * the focus refresh runs.
+ * Refreshed on entry, on window focus, when an agent of the project ends a
+ * turn, after every action and on request. Never on a timer and never by a
+ * file watcher (FE-22/D10): a folder edited in another app changes when the
+ * person comes back to this one, which is when the focus refresh runs.
  */
 
 const SYNC_LOADING: Record<SyncAction, string> = {

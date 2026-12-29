@@ -1574,6 +1574,48 @@ test("FE-311: the details of a chat list the files it edited, an Antigravity one
   }
 });
 
+test("git's line counts are read again when an agent ends its turn", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
+  const transcript = await seedChat(agentHome, repo);
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+    LANEWORK_CLAUDE_BIN: await claudeStandIn(
+      profile,
+      transcript,
+      join(profile, "claude-args.log"),
+    ),
+  });
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    const box = chat.getByRole("textbox", { name: "Message Claude" });
+    await box.fill("ping");
+    const commits = page.getByRole("link", { name: /^Commits/ });
+    const before = await commits.innerText();
+
+    // Nothing watches the folder: a file alone changes no count.
+    await writeFile(join(repo, "made-by-the-turn.txt"), "one\ntwo\n");
+    await page.waitForTimeout(1_000);
+    expect(await commits.innerText()).toBe(before);
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(chat.getByText("pong", { exact: true })).toBeVisible();
+    await expect(commits).toContainText("+2");
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
 test("V6: a long conversation stays responsive", async () => {
   test.setTimeout(90_000);
   const PROMPTS = 300;

@@ -25,6 +25,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "#/components/ui/resizable";
+import { useGitReads } from "#/hooks/use-git-reads";
 import { usePersistedLayout } from "#/hooks/use-persisted-layout";
 import type { HistoryFile } from "#/lib/history-search";
 import { cn } from "#/lib/utils";
@@ -224,11 +225,7 @@ export function GitLayout({
     void open(slug);
   }, [open, slug]);
 
-  useEffect(() => {
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refresh]);
+  useGitReads(slug, refresh);
 
   // History's search. Kept here, not in the list, because the box sits in
   // the column's header with the tabs, as Inbox's does; keyed by the
