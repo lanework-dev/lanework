@@ -378,7 +378,7 @@ test("at its narrowest the rail keeps every label on one line, and a ghost butto
     expect((search?.x ?? 0) + (search?.width ?? 999)).toBeLessThanOrEqual(
       await width(page),
     );
-    // A row keeps its 30px.
+    // A row keeps its 28px.
     for (const name of ["Issues", "Settings"]) {
       const row = page.getByRole("link", { name: new RegExp(`^${name}`) });
       expect((await row.boundingBox())?.height ?? 99, name).toBeLessThan(32);

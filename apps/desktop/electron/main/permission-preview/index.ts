@@ -1,12 +1,15 @@
-// FE-235: the preview behind a Bash permission card's Files block.
+// FE-235: the preview behind a Bash permission card's Files block. A file
+// tool's own is in `edit.ts` (FE-293).
 //
-// Read-only. For each plain `git add` step of the card's command it runs, with
+// Read-only. For each plain `git add` step of the card's command, and each
+// `git commit` that names paths (FE-311, as `git add -u` does), it runs, with
 // a fixed argv through `git/runner.ts` (no shell, `--literal-pathspecs`, no
 // hooks, no optional locks, 1.5 s each):
 //   git diff --no-ext-diff --no-textconv --relative --numstat -z HEAD [-- <paths>]
 //   git ls-files --others --exclude-standard -z [-- <paths>]   (not for `-u`)
 //   git rev-parse --show-prefix                                (for `-A`)
-// in the card's own folder. Any failure answers nothing for that step and the
+// in the card's own folder, or the one the command's leading `cd` names when
+// it lies in a folder of the project. Any failure answers nothing for that step and the
 // card shows its plain path list; it never delays or changes Allow and Deny.
 //
 // NOTE: A repository with no HEAD (before its first commit) makes the diff
@@ -15,13 +18,16 @@
 // NOTE: Not in `permissions/`: this decides nothing. The paths come from the
 // card's own command, which main re-parses here with the shared parser, never
 // from the page.
+import { homedir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   type AddTarget,
+  countsNow,
   displayCommand,
 } from "../../../shared/command-display";
 import {
   type AddPreview,
+  type EditPreview,
   type PermissionPreview,
   type PreviewFile,
   permissionPreviewChannels,
@@ -31,6 +37,9 @@ import { gitRead } from "../git/runner";
 import { trustState } from "../git/trust-gate";
 import { handle } from "../ipc";
 import { arity, id } from "../ipc-args";
+import { projectFolders } from "../projects/session";
+import { editOfCard } from "./edit";
+import { readableFolder } from "./folder";
 
 export interface PermissionPreviewDeps {
   /** A card a conversation shows now (`conversation.pendingPermission`). */
@@ -170,13 +179,18 @@ async function previewOf(
 /**
  * What a pending card's `git add` steps would stage, by the step's offset in
  * the command; null for a card that is no Claude Bash card, has no plain
- * `git add`, or whose folder git settings could run a program.
+ * `git add`, or whose folder git settings could run a program, or that a
+ * leading `cd` takes out of the project's folders.
  *
  * NOTE: One body for the page's IPC and the mobile gateway, so a phone sees
  * what the Mac shows and neither names a path.
+ *
+ * @param commits Also the paths a `git commit` names (FE-311). Not for the
+ *   phone: its contract says each entry is a `git add`.
  */
 export async function addsOfCard(
   card: PendingPermissionCard | null,
+  commits = false,
 ): Promise<PermissionPreview | null> {
   if (card?.agent !== "claude" || card.request.tool !== "Bash") return null;
   let command: unknown;
@@ -188,8 +202,32 @@ export async function addsOfCard(
   if (typeof command !== "string") return null;
   const shown = displayCommand(command);
   if (!shown.ok) return null;
-  const adds = shown.steps.filter((step) => step.add);
-  if (!adds.length) return null;
+  const { steps } = shown;
+  const targets = steps.flatMap((step, index) => {
+    // The step's own field only: the parser leaves it off a step after any
+    // `cd` but the leading one, whose paths are not this folder's. Never
+    // re-derive it from text.
+    const target =
+      step.add ?? (commits && countsNow(steps, index) ? step.only : undefined);
+    return target ? [{ start: step.start, target }] : [];
+  });
+  if (!targets.length) return null;
+  // The card's folder, or the one its command moves to first. The command is
+  // the agent's own words: a folder it names is read only inside those the
+  // user linked to the project.
+  const folder =
+    shown.folder === undefined
+      ? card.folder
+      : await readableFolder(
+          shown.folder,
+          card.folder,
+          [
+            card.folder,
+            ...(await projectFolders(card.project).catch(() => [])),
+          ],
+          homedir(),
+        );
+  if (folder === null) return null;
   // NOTE: Load-bearing, not redundant with `gitRead`'s own flags.
   // `git diff HEAD` runs a `filter.<name>.clean` command that
   // `.gitattributes` names, and `--no-ext-diff --no-textconv` do not stop
@@ -197,18 +235,14 @@ export async function addsOfCard(
   // risky here, so such a repo gets no preview. A folder whose git
   // settings could run a program is not read without the user's say-so;
   // this never asks.
-  const trust = await trustState(card.folder);
+  const trust = await trustState(folder);
   if (trust.state !== "safe" && trust.state !== "allowed") return null;
   const out: PermissionPreview = {};
   await Promise.all(
-    adds.map(async (step) => {
-      // `step.add` only: the parser leaves it off a step after a `cd`,
-      // whose paths are not this folder's. Never re-derive it from text.
-      const target = step.add;
-      if (!target) return;
+    targets.map(async ({ start, target }) => {
       try {
-        const preview = await previewOf(card.folder, target);
-        if (preview) out[step.start] = preview;
+        const preview = await previewOf(folder, target);
+        if (preview) out[start] = preview;
       } catch {
         // No preview for this step: its plain path list shows.
       }
@@ -231,6 +265,21 @@ export function registerPermissionPreview(
         "A project, a conversation and a request are required",
       );
       return addsOfCard(
+        await deps.pendingPermission(project, conversation, id(requestId)),
+        true,
+      );
+    },
+  );
+  handle(
+    permissionPreviewChannels.edit,
+    devUrl,
+    async (args): Promise<EditPreview | null> => {
+      const [project, conversation, requestId] = arity(
+        args,
+        3,
+        "A project, a conversation and a request are required",
+      );
+      return editOfCard(
         await deps.pendingPermission(project, conversation, id(requestId)),
       );
     },

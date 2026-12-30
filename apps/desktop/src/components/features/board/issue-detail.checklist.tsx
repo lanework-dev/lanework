@@ -20,13 +20,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import { IssueStreams, StreamKey } from "./issue-streams";
 
 /** One box in the checklist's card: the control, then its words. */
 const ROW =
-  "flex items-start gap-3 px-3.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed transition-colors duration-500 motion-reduce:transition-none";
+  "flex items-start gap-3 px-3 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed transition-colors duration-500 motion-reduce:transition-none";
 
 /** How long the rows a move was refused over stay marked (FE-119/D3). */
 const FLASH_MS = 2400;
@@ -157,7 +158,7 @@ function ItemProof({
         </span>
       ) : (
         agent && (
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="text-amber-700 dark:text-amber-400">
             No evidence
           </span>
         )
@@ -178,7 +179,7 @@ function ChangedMark({ stale }: { stale: StaleVerifyItem }) {
     <Tooltip>
       <TooltipTrigger
         render={<span />}
-        className="flex shrink-0 cursor-default items-center gap-1 text-amber-600 dark:text-amber-400"
+        className="flex shrink-0 cursor-default items-center gap-1 text-amber-700 dark:text-amber-400"
       >
         <HugeiconsIcon
           icon={Alert02Icon}
@@ -306,13 +307,7 @@ export function Checklist({ card }: { card: BoardCard }) {
     const row = list.current?.querySelector<HTMLElement>(
       `[data-checklist-key="${CSS.escape(first)}"]`,
     );
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    row?.scrollIntoView({
-      block: "center",
-      behavior: reduced ? "auto" : "smooth",
-    });
+    row?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     row
       ?.querySelector<HTMLElement>("button, input")
       ?.focus({ preventScroll: true });
@@ -387,7 +382,7 @@ export function Checklist({ card }: { card: BoardCard }) {
                       tell everyone that ticking one unticks the rest. */}
                   <span
                     aria-hidden="true"
-                    className="text-muted-foreground px-3.5 pt-1 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium"
+                    className="text-muted-foreground px-3 pt-1 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium"
                   >
                     Pick one
                   </span>

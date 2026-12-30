@@ -15,6 +15,8 @@ export interface SentMessage {
   since: string | null;
   /** User turns after `since` at which the transcript has this message; null in queue. */
   expect: number | null;
+  /** Sent into a running turn: the agent reads it at its next step. */
+  queued?: boolean;
 }
 
 /** User turns after `since`; all of them when it is null or read past. */
@@ -67,6 +69,30 @@ const newComposerStore = (draftKey?: string) =>
     error: null,
   }));
 
+/**
+ * Tell main whether `store` holds something unsent, now and as it changes:
+ * main never moves a conductor's chat under a draft (BE-80).
+ */
+function tellTyping(
+  store: ReturnType<typeof newComposerStore>,
+  project: string,
+  conversation: string,
+) {
+  // NOTE: The first answer is always told, an empty one too: main may still
+  // hold a draft from before this window was loaded again.
+  let told: boolean | null = null;
+  const tell = ({ text, attachments }: ComposerState) => {
+    const typing = Boolean(text.trim()) || attachments.length > 0;
+    if (typing === told) return;
+    told = typing;
+    void window.desktop?.conversation
+      .setTyping(project, conversation, typing)
+      .catch(() => undefined);
+  };
+  tell(store.getState());
+  store.subscribe(tell);
+}
+
 function sendStore(key: string) {
   let store = sends.get(key);
   if (!store) {
@@ -108,6 +134,9 @@ export function useComposerDraft(project: string, draftKey?: string) {
     if (!found) {
       found = newComposerStore(draftKey);
       drafts.set(key, found);
+      // A draft with no conversation yet (`new:`, `conductor:`, `side-chat:`)
+      // is no chat's: a conversation's key is its id alone.
+      if (!draftKey.includes(":")) tellTyping(found, project, draftKey);
     }
     return found;
   }, [project, draftKey, local]);

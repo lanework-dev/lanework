@@ -1,69 +1,23 @@
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { useContext } from "react";
+import { type ReactNode, useContext } from "react";
+import type { Exchange } from "#/../shared/exchanges";
 import { MessengerContext } from "#/components/features/conversation/turn-view.context";
 import { FileOpenerProvider } from "#/components/shared/conversation/file-opener";
-import { toneOf } from "#/components/shared/conversation/turn-view.peer.utils";
+import {
+  PEER_LINE,
+  toneOf,
+} from "#/components/shared/conversation/turn-view.peer.utils";
 import { ScrollArea } from "#/components/ui/scroll-area";
 import { useProjectKey } from "#/hooks/use-project-key";
-import { clock } from "#/lib/conversation-format";
 import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
+import { type PeerTurn, peerSummary } from "../../../../shared/conversation";
+import { ExchangeLine } from "./turn-view.exchange";
 import {
-  type PeerTurn,
-  peerSummary,
-  readCrossSession,
-  type Turn,
-} from "../../../../shared/conversation";
-import { PeerAvatar, PeerTurnView, usePeerSender } from "./turn-view.peer";
-
-/**
- * A user turn that is a message from another conversation (PD-06), read as
- * the peer turn Claude's transcript gives one; null for anything else.
- */
-function peerOfUserTurn(turn: Turn): PeerTurn | null {
-  if (turn.role !== "user") return null;
-  const read = readCrossSession(turn.text);
-  if (!read) return null;
-  return {
-    role: "peer",
-    id: turn.id,
-    from: read.from,
-    name: read.name,
-    mode: read.mode,
-    pid: null,
-    sender: read.from.startsWith("lanework:")
-      ? { conversation: read.from.slice(9), title: null }
-      : null,
-    text: read.text,
-    at: turn.at,
-  };
-}
-
-/** What the chat draws in a turn's place: itself, or a fold of messages. */
-export type TurnRow =
-  | { kind: "turn"; turn: Turn; index: number }
-  | { kind: "peers"; turns: PeerTurn[]; index: number };
-
-/**
- * The turns as rows: each run of consecutive messages from other
- * conversations (a conductor's report, a brief) becomes one row.
- *
- * Any other turn ends the run: a user turn, an Assistant reply (a question
- * it asked among them), so a fold never sits between a question and its
- * answer. `index` is the place of the row's first turn in `turns`.
- */
-export function foldPeers(turns: readonly Turn[]): TurnRow[] {
-  const rows: TurnRow[] = [];
-  turns.forEach((turn, index) => {
-    const previous = rows[rows.length - 1];
-    const peer = turn.role === "peer" ? turn : peerOfUserTurn(turn);
-    if (!peer) rows.push({ kind: "turn", turn, index });
-    else if (previous?.kind === "peers") previous.turns.push(peer);
-    else rows.push({ kind: "peers", turns: [peer], index });
-  });
-  return rows;
-}
+  PeerAvatar,
+  PeerLine,
+  PeerTurnView,
+  usePeerSender,
+} from "./turn-view.peer";
 
 /** One sender's messages in a row, oldest first. */
 interface Sender {
@@ -106,7 +60,6 @@ function SenderLine({ group, slug }: { group: Sender; slug: string }) {
   const tone = toneOf(lead?.id ?? toneKey);
   const many = turns.length > 1;
   const noun = last.report ? "reports" : "messages";
-  const time = clock(last.at);
   return (
     <button
       type="button"
@@ -115,32 +68,15 @@ function SenderLine({ group, slug }: { group: Sender; slug: string }) {
           ? openConversation({ slug, id: sender, title: name })
           : openReports(slug, name, turns)
       }
-      className="group/peer-line focus-visible:ring-accent-brand flex w-full min-w-0 cursor-pointer items-center gap-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-5 outline-none focus-visible:rounded-sm focus-visible:ring-2"
+      className={PEER_LINE}
     >
       <PeerAvatar lead={lead} name={name} toneKey={toneKey} size="sm" />
-      <span className="min-w-0 flex-1 truncate">
-        <span className={cn("mr-2 font-medium", tone.name)}>
-          {many ? `${name}, ${turns.length} ${noun}` : name}
-        </span>
-        <span className="text-muted-foreground decoration-foreground/30 underline-offset-2 group-hover/peer-line:text-foreground group-hover/peer-line:underline group-focus-visible/peer-line:text-foreground group-focus-visible/peer-line:underline">
-          {last.report?.summary ?? peerSummary(last.text)}
-        </span>
-      </span>
-      {!many && last.report?.card && (
-        <span className="bg-foreground/[0.06] text-muted-foreground shrink-0 rounded-md px-1.5 text-[length:calc(11px*var(--lw-font-scale,1))]">
-          {last.report.card}
-        </span>
-      )}
-      {time && (
-        <span className="text-muted-foreground/80 group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground shrink-0 text-xs tabular-nums">
-          {time}
-        </span>
-      )}
-      <HugeiconsIcon
-        icon={ArrowRight01Icon}
-        className="text-muted-foreground/80 group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground size-4 shrink-0"
-        strokeWidth={1.8}
-        aria-hidden="true"
+      <PeerLine
+        name={many ? `${name}, ${turns.length} ${noun}` : name}
+        tone={tone.name}
+        text={last.report?.summary ?? peerSummary(last.text)}
+        card={many ? null : last.report?.card}
+        at={last.at}
       />
     </button>
   );
@@ -174,11 +110,62 @@ export function ReportsView({
 }
 
 /**
+ * A row of folded messages at its place in the chat. In the Assistant's
+ * messenger it is as wide as a bubble and starts where one does, after the
+ * mark's column.
+ */
+function FoldedRow({
+  turn,
+  label,
+  compacted,
+  children,
+}: {
+  /** The turn it stands for, when it stands for one. */
+  turn?: string;
+  label: string;
+  /** Before the latest compaction: dimmed, as the turns around it. */
+  compacted: boolean;
+  children: ReactNode;
+}) {
+  const messenger = useContext(MessengerContext) !== null;
+  return (
+    <section
+      data-turn={turn}
+      aria-label={label}
+      className={cn(
+        messenger && "flex min-w-0 items-start gap-2",
+        compacted &&
+          "opacity-60 transition-opacity focus-within:opacity-100 hover:opacity-100 motion-reduce:transition-none",
+      )}
+    >
+      {messenger && <span aria-hidden="true" className="size-7 shrink-0" />}
+      <div className={cn("min-w-0", messenger && "w-full max-w-[78%]")}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/** An exchange with another project that a message from there began. */
+export function ExchangeBlock({
+  exchange,
+  compacted,
+}: {
+  exchange: Exchange;
+  compacted: boolean;
+}) {
+  return (
+    <FoldedRow label="Messages with another project" compacted={compacted}>
+      <ExchangeLine exchange={exchange} />
+    </FoldedRow>
+  );
+}
+
+/**
  * Messages from other conversations that arrived back to back (FE-244/D6),
  * folded: one line per sender, each opening the sender in the side panel. The
  * block keeps the place of its first message, so a later one joins it without
- * moving it. In the Assistant's messenger the line is as wide as a bubble and
- * starts where one does, after the mark's column.
+ * moving it.
  */
 export function PeerBlock({
   turns,
@@ -190,40 +177,25 @@ export function PeerBlock({
   /** Before the latest compaction: dimmed, as the turns around it. */
   compacted: boolean;
 }) {
-  const messenger = useContext(MessengerContext) !== null;
   const first = turns[0];
   if (!first) return null;
-  const groups = bySender(turns);
-  const lines = (
-    <ul
-      className={cn(
-        "flex min-w-0 flex-col gap-1.5",
-        messenger && "w-full max-w-[78%]",
-      )}
-    >
-      {groups.map((group) => (
-        <li key={group.key} className="min-w-0">
-          <SenderLine group={group} slug={slug} />
-        </li>
-      ))}
-    </ul>
-  );
   return (
-    <section
-      data-turn={first.id}
-      aria-label={
+    <FoldedRow
+      turn={first.id}
+      label={
         turns.length === 1
           ? "Message from another conversation"
           : `${turns.length} messages from other conversations`
       }
-      className={cn(
-        messenger && "flex min-w-0 items-start gap-2",
-        compacted &&
-          "opacity-60 transition-opacity focus-within:opacity-100 hover:opacity-100 motion-reduce:transition-none",
-      )}
+      compacted={compacted}
     >
-      {messenger && <span aria-hidden="true" className="size-7 shrink-0" />}
-      {lines}
-    </section>
+      <ul className="flex min-w-0 flex-col gap-1.5">
+        {bySender(turns).map((group) => (
+          <li key={group.key} className="min-w-0">
+            <SenderLine group={group} slug={slug} />
+          </li>
+        ))}
+      </ul>
+    </FoldedRow>
   );
 }

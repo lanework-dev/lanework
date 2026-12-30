@@ -11,6 +11,7 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { mentionsAsNames, splitSummary } from "../../../shared/conversation";
+import { pickWords } from "../../../shared/pick";
 import {
   type AgentCard,
   type AgentSession,
@@ -97,7 +98,7 @@ export function typed(text: unknown): string | null {
     const start = clean.lastIndexOf("<user_request>\n");
     const end = clean.lastIndexOf("\n</user_request>");
     if (start === -1 || end < start) return null;
-    const request = clean.slice(start + 15, end).trim();
+    const request = pickWords(clean.slice(start + 15, end).trim());
     if (!request) return null;
     return tidy(
       orchestrate ? `/orchestrate ${request}` : mentionsAsNames(request),
@@ -109,7 +110,7 @@ export function typed(text: unknown): string | null {
   const summed = splitSummary(clean);
   if (summed) return tidy(mentionsAsNames(summed.summary));
   if (clean.startsWith("<")) return null;
-  return tidy(mentionsAsNames(clean));
+  return tidy(mentionsAsNames(pickWords(clean)));
 }
 
 /** A conversation's key across both CLIs: ids are only unique per agent. */

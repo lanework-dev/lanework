@@ -68,14 +68,14 @@ function splitAddress(text: string): { address: string; port: number } | null {
   return { address: text.slice(0, at), port };
 }
 
-/** This user's TCP listeners, one per pid, port and address. */
-async function listeners(uid: number): Promise<Listener[]> {
+/** This user's TCP listeners, one per pid, port and address; `only` one port. */
+async function listeners(uid: number, only?: number): Promise<Listener[]> {
   const out = await lsof([
     "-nP",
     "-a",
     "-u",
     String(uid),
-    "-iTCP",
+    only === undefined ? "-iTCP" : `-iTCP:${only}`,
     "-sTCP:LISTEN",
     "-F",
     "pcn",
@@ -140,6 +140,21 @@ function startedAt(start: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** What says whose a listener is: its process, its folder, and `folders`. */
+async function placesOf(folders: string[], found: Listener[]) {
+  const [real, procs, cwd] = await Promise.all([
+    Promise.all(folders.map((folder) => realpath(folder).catch(() => null))),
+    processTable(),
+    workingFolders([...new Set(found.map((row) => row.pid))]),
+  ]);
+  return {
+    real: real.filter((folder): folder is string => folder !== null),
+    procs,
+    byPid: new Map(procs.map((proc) => [proc.pid, proc])),
+    cwd,
+  };
+}
+
 interface Scan {
   ports: ListeningPort[];
   procs: Proc[];
@@ -154,14 +169,8 @@ interface Scan {
  */
 async function scan(folders: string[], terminals: number[]): Promise<Scan> {
   const uid = ownUid();
-  const real = (
-    await Promise.all(
-      folders.map((folder) => realpath(folder).catch(() => null)),
-    )
-  ).filter((folder): folder is string => folder !== null);
-  const [found, procs] = await Promise.all([listeners(uid), processTable()]);
-  const byPid = new Map(procs.map((proc) => [proc.pid, proc]));
-  const cwd = await workingFolders([...new Set(found.map((row) => row.pid))]);
+  const found = await listeners(uid);
+  const { real, procs, byPid, cwd } = await placesOf(folders, found);
   const roots = new Set(terminals);
   const rows = new Map<string, ListeningPort>();
   for (const row of found) {
@@ -212,6 +221,74 @@ export async function listPorts(
 ): Promise<ListeningPort[]> {
   if (process.platform === "win32") return [];
   return (await scan(folders, terminals)).ports;
+}
+
+/** Whose a port is (BE-77): who listens there, asked at that moment. */
+export type PortOwner = "project" | "other" | "lanework" | "none";
+
+/** Programs Lanework runs that may listen: agents' own services, and lwk. */
+const SERVICES = new Set([
+  "claude",
+  "codex",
+  "opencode",
+  "agy",
+  "antigravity",
+  "lwk",
+  "lanework",
+]);
+
+/**
+ * Whether a process is Lanework or a service it runs, of this copy or of
+ * another: a project may be Lanework itself, run from its own folder.
+ *
+ * NOTE: Any program inside a Lanework or a bare Electron bundle counts, so a
+ * page another Electron app serves is refused too. A dev server of Lanework
+ * (`vite`, run by Node) is not one of these: it only serves the source.
+ */
+export function isLaneworkProcess(name: string, args: string): boolean {
+  if (/\/(?:Lanework[^/]*|Electron)\.app\/Contents\//i.test(args)) return true;
+  if (/\/electron\/dist\/electron(?:\s|$)/i.test(args)) return true;
+  // `node …/bin/opencode serve`: the script names it.
+  const words = args.split(/\s+/).slice(0, 2);
+  return [name, ...words].some((word) =>
+    SERVICES.has(basename(word).toLowerCase()),
+  );
+}
+
+/**
+ * Whose `port` is, for an agent that would open it.
+ *
+ * `project` only when EVERY process that listens on it is the project's, as
+ * {@link listPorts} reads it: `localhost` is two addresses, and a second
+ * process on the other one could be anyone's.
+ *
+ * @param own pids of this app's own processes.
+ */
+export async function portOwner(
+  folders: string[],
+  terminals: number[],
+  port: number,
+  own: ReadonlySet<number>,
+): Promise<PortOwner> {
+  if (process.platform === "win32") return "none";
+  const uid = ownUid();
+  const found = await listeners(uid, port);
+  if (!found.length) return "none";
+  const { real, byPid, cwd } = await placesOf(folders, found);
+  const roots = new Set(terminals);
+  let owner: PortOwner = "project";
+  for (const { pid, name } of found) {
+    const proc = byPid.get(pid);
+    if (own.has(pid) || (proc && isLaneworkProcess(name, proc.args)))
+      return "lanework";
+    const folder = cwd.get(pid);
+    if (
+      !proc ||
+      !((folder && inside(folder, real)) || under(pid, roots, byPid))
+    )
+      owner = "other";
+  }
+  return owner;
 }
 
 /** `pid` and every process under it. */

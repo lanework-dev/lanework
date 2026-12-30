@@ -3,6 +3,7 @@ import {
   Clock01Icon,
   SquareUnlock02Icon,
   StopCircleIcon,
+  StopIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -18,7 +19,7 @@ import { AGENT_LABELS, modelName } from "#/../shared/conversation";
 import {
   PERMISSION_CARD,
   PERMISSION_PILL,
-} from "#/components/shared/conversation/permission-card";
+} from "#/components/shared/conversation/permission-card.shell";
 import { WorkingMark } from "#/components/shared/terminal/working-mark";
 import {
   AlertDialog,
@@ -237,7 +238,7 @@ function ChainRow({
         <PaidStepApproval chain={chain} project={project} />
       )}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>Stop “{chain.title}”?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -250,8 +251,6 @@ function ChainRow({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
               onClick={() => {
                 setConfirming(false);
                 stop();

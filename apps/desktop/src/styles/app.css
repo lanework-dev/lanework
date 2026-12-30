@@ -14,6 +14,10 @@
 @source "../**/*.{ts,tsx}";
 
 @custom-variant dark (&:is(.dark *));
+/* While the Browser tab shows a web page (`BrowserPages` marks the root). Its
+   colours are not the theme's, so the glass goes denser over it
+   (`menu-surface.ts`). NOTE: After `dark`, which it must win over. */
+@custom-variant over-page (&:is([data-web-page] *));
 
 .startup-loading-titlebar {
   app-region: drag;
@@ -48,11 +52,10 @@
 }
 
 /* NOTE: Unlayered to beat the global border reset, so it also beats any border
-   colour utility on the element. On a filled button set `--spinner-color`. */
+   colour utility on the element. */
 .startup-loading-spinner {
-  --spinner: var(--spinner-color, var(--foreground));
-  border-color: color-mix(in oklab, var(--spinner) 20%, transparent);
-  border-top-color: color-mix(in oklab, var(--spinner) 75%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+  border-top-color: color-mix(in oklab, var(--foreground) 75%, transparent);
 }
 
 /* Keep a complete logo and a distinct static ring for reduced motion. */
@@ -61,30 +64,92 @@
     mask-image: none;
   }
   .startup-loading-spinner {
-    border-top-color: var(--spinner);
+    border-top-color: var(--foreground);
     opacity: 0.75;
   }
 }
 
-/* The rail's "working" mark (OrbitSpinner): one light going round a 3×3
-   grid, brightest where it is, fading behind it. 8 cells × 100ms. */
-@keyframes orbit-spinner {
+/* The app's spinner (Spinner): a 3×3 grid of dots, a motion per kind of
+   work. Dot and gap are 23% and 8% of its size, which leaves the margin an
+   icon has in its box, so it stands no taller than the label beside it. Each
+   is rounded to half a pixel, or the dots land between pixels and come out
+   unequal; `spinner.tsx` holds each dot's turn. */
+[data-spinner] {
+  grid-template: repeat(3, round(23%, 0.5px)) / repeat(3, round(23%, 0.5px));
+  gap: round(8%, 0.5px);
+}
+
+[data-spinner] > span {
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+/* One step is 100ms, held until the next (`step-end`): a dot goes through
+   its levels, then stays faint for the rest of the cycle. */
+@keyframes spinner-thinking {
   0% {
-    opacity: 1;
+    opacity: 0.6;
   }
   12.5% {
-    opacity: 0.65;
-  }
-  37.5% {
-    opacity: 0.2;
-  }
-  100% {
-    opacity: 0.15;
+    opacity: 0.1;
   }
 }
 
-.orbit-spinner [data-orbit] {
-  opacity: 0.45;
+@keyframes spinner-scanning {
+  0% {
+    opacity: 1;
+  }
+  22.2222% {
+    opacity: 0.65;
+  }
+  33.3333% {
+    opacity: 0.3;
+  }
+  44.4444% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-reading {
+  0% {
+    opacity: 1;
+  }
+  15.3846% {
+    opacity: 0.65;
+  }
+  23.0769% {
+    opacity: 0.3;
+  }
+  30.7692% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-sending {
+  0% {
+    opacity: 1;
+  }
+  28.5714% {
+    opacity: 0.65;
+  }
+  42.8571% {
+    opacity: 0.3;
+  }
+  57.1429% {
+    opacity: 0.1;
+  }
+}
+
+@keyframes spinner-searching {
+  0% {
+    opacity: 1;
+  }
+  23.0769% {
+    opacity: 0.65;
+  }
+  30.7692% {
+    opacity: 0.1;
+  }
 }
 
 /* The error screen's mark, drifting a few pixels (route-error.tsx). */
@@ -98,7 +163,7 @@
   }
 }
 
-/* A working agent's title (with OrbitSpinner): a band of the full ink
+/* A working agent's title (with Spinner): a band of the full ink
    sweeping through muted text. Only with motion allowed: reduced motion
    keeps the text as it is, readable, rather than a still gradient. */
 /* A working row in a list (the rail, the Sessions panel, job capsules): its
@@ -138,8 +203,20 @@
     color: transparent;
     animation: text-shimmer 2s linear infinite;
   }
-  .orbit-spinner [data-orbit] {
-    animation: orbit-spinner 0.8s linear infinite;
+  [data-spinner="thinking"] > span:not([data-lit]) {
+    animation: spinner-thinking 0.8s step-end infinite;
+  }
+  [data-spinner="scanning"] > span:not([data-lit]) {
+    animation: spinner-scanning 0.9s step-end infinite;
+  }
+  [data-spinner="reading"] > span:not([data-lit]) {
+    animation: spinner-reading 1.3s step-end infinite;
+  }
+  [data-spinner="sending"] > span:not([data-lit]) {
+    animation: spinner-sending 0.7s step-end infinite;
+  }
+  [data-spinner="searching"] > span:not([data-lit]) {
+    animation: spinner-searching 1.3s step-end infinite;
   }
   .text-breathe {
     animation: text-breathe 1.6s ease-in-out infinite;
@@ -159,7 +236,7 @@
 html[data-window-inactive]
 :is(
   .text-shimmer,
-  .orbit-spinner [data-orbit],
+  [data-spinner] > span,
   .animate-ping,
   .animate-spin,
   .animate-pulse
@@ -172,6 +249,13 @@ html[data-window-inactive]
    at the window's side. */
 .rail-row:focus-visible {
   outline-offset: -2px;
+}
+
+/* The open row while the hover background (`RailHover`) is under it: only what
+   that leaves of `--rail-active`, so the two do not add up to a darker tint
+   its quiet text cannot be read on. */
+[data-hovering="true"] .rail-row.bg-rail-active:hover {
+  background-color: var(--rail-active-rest);
 }
 
 /* A paused shimmer holds a bright band mid-word: behind another window the
@@ -217,11 +301,17 @@ html[data-window-inactive] .text-shimmer {
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  /* Quiet text at 4.5:1 on the darkest ground it is drawn on, an open rail
+     row under any accent (4.58). */
+  --muted-foreground: oklch(0.5 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  /* Red text, on its own 10% tint as well ("Failed"): 5.6:1 there. */
+  --destructive: oklch(0.495 0.205 27.5);
   --destructive-foreground: oklch(0.985 0 0);
+  /* A confirmation's action: a filled surface under white text (4.8:1), so,
+     like `--primary`, one value for both themes. */
+  --destructive-solid: oklch(0.577 0.245 27.325);
   /* FE-216: the Assistant chat's Black bubble. */
   --bubble-black: #000;
   --border: oklch(0.944 0 0);
@@ -256,6 +346,8 @@ html[data-window-inactive] .text-shimmer {
      the ground, so they follow the accent picker with no value of their own. */
   --rail-hover: color-mix(in oklab, var(--primary) 7%, transparent);
   --rail-active: color-mix(in oklab, var(--primary) 13%, transparent);
+  /* 13% with the hover's 7% already laid down. */
+  --rail-active-rest: color-mix(in oklab, var(--primary) 6.45%, transparent);
   /* The edge of the page's card on the window's ground. */
   --panel-edge: var(--border);
 
@@ -295,6 +387,9 @@ html[data-window-inactive] .text-shimmer {
   --tone-emerald: oklch(0.52 0.13 155);
   --tone-teal: oklch(0.52 0.1 185);
   --tone-rose: oklch(0.54 0.2 20);
+  /* How much black a tone takes when it colours text (`text-tone-*`): a tag
+     on its own 15% tint is 4.0:1 with the dot's colour. None in dark mode. */
+  --tone-ink: 12%;
 
   /* Alerts: one template per level (ui/alert). Ground top and bottom, edge,
      icon, title, text. */
@@ -411,6 +506,7 @@ html[data-window-inactive] .text-shimmer {
      ground lifts it less than it darkens a near-white one. */
   --rail-hover: color-mix(in oklab, var(--primary) 12%, transparent);
   --rail-active: color-mix(in oklab, var(--primary) 22%, transparent);
+  --rail-active-rest: color-mix(in oklab, var(--primary) 11.4%, transparent);
   /* NOTE: Opaque, unlike `--sidebar-border`. A panel handle has no surface of
      its own underneath it, only the window, so white 10% there is composited
      over whatever the window is painted with and reads as a bright stripe
@@ -441,6 +537,7 @@ html[data-window-inactive] .text-shimmer {
   --tone-emerald: oklch(0.72 0.13 155);
   --tone-teal: oklch(0.72 0.1 185);
   --tone-rose: oklch(0.71 0.17 20);
+  --tone-ink: 0%;
 
   /* Alerts, dark: deep tone ground, light text. */
   --alert-danger-top: oklch(0.34 0.085 22);
@@ -503,6 +600,22 @@ html[data-window-inactive] .text-shimmer {
   --diffs-font-family: var(--code-font);
   --diffs-font-size: calc(13px * var(--lw-font-scale, 1));
   --diffs-line-height: calc(20px * var(--lw-font-scale, 1));
+  /* The numbers of changed lines, in the counts' own green and red: the
+     library writes them in the line's tint, 2.9:1 on it in light mode. */
+  --diffs-fg-number-addition-override: oklch(0.432 0.095 166.913);
+  --diffs-fg-number-deletion-override: oklch(0.514 0.222 16.935);
+}
+.dark {
+  --diffs-fg-number-addition-override: oklch(0.765 0.177 163.223);
+  --diffs-fg-number-deletion-override: oklch(0.712 0.194 13.428);
+}
+
+/* NOTE: Tailwind's `outline-none` also sets the style its width utilities
+   read, so `outline-none focus-visible:outline-2` drew no ring at all. This
+   gives that style back; at rest there is still no outline. */
+@utility outline-none {
+  --tw-outline-style: solid;
+  outline-style: none;
 }
 
 /* A strip that scrolls sideways without a bar: editor tabs, toolbars. The
@@ -561,6 +674,7 @@ html[data-window-inactive] .text-shimmer {
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-solid: var(--destructive-solid);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -594,6 +708,47 @@ html[data-window-inactive] .text-shimmer {
   --color-tone-emerald: var(--tone-emerald);
   --color-tone-teal: var(--tone-teal);
   --color-tone-rose: var(--tone-rose);
+  /* Read by `text-*` alone, ahead of `--color-*`: dots and tints keep theirs. */
+  --text-color-tone-neutral: color-mix(
+    in oklch,
+    var(--tone-neutral),
+    black var(--tone-ink)
+  );
+  --text-color-tone-violet: color-mix(
+    in oklch,
+    var(--tone-violet),
+    black var(--tone-ink)
+  );
+  --text-color-tone-amber: color-mix(
+    in oklch,
+    var(--tone-amber),
+    black var(--tone-ink)
+  );
+  --text-color-tone-blue: color-mix(
+    in oklch,
+    var(--tone-blue),
+    black var(--tone-ink)
+  );
+  --text-color-tone-sky: color-mix(
+    in oklch,
+    var(--tone-sky),
+    black var(--tone-ink)
+  );
+  --text-color-tone-emerald: color-mix(
+    in oklch,
+    var(--tone-emerald),
+    black var(--tone-ink)
+  );
+  --text-color-tone-teal: color-mix(
+    in oklch,
+    var(--tone-teal),
+    black var(--tone-ink)
+  );
+  --text-color-tone-rose: color-mix(
+    in oklch,
+    var(--tone-rose),
+    black var(--tone-ink)
+  );
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
@@ -685,9 +840,9 @@ html[data-window-inactive] .text-shimmer {
      same popups carry (layers reverse for important rules: an earlier one
      wins). That utility is what removes the registry's own zoom in and out. */
   /* Transform only, never opacity. The glass is a `backdrop-filter` on the
-     popup's `::before`, and an ancestor below full opacity cuts it off from
-     what is behind: for the length of a fade the menu drew with no glass at
-     all, then snapped to it at the end. */
+     popup, and anything below full opacity cuts it off from what is behind:
+     for the length of a fade the menu drew with no glass at all, then
+     snapped to it at the end. */
   @keyframes menu-pop {
     from {
       transform: translate(var(--menu-pop-x, 0), var(--menu-pop-y, -4px))
@@ -789,6 +944,61 @@ html[data-window-inactive] .text-shimmer {
     [data-side-gliding] > [data-panel] {
       transition: none;
     }
+  }
+  /* Expanded, the panel lies over the page: a header under it, taller than the
+     panel's own, must not drag the window from what the panel shows there. */
+  html[data-vibrancy="true"]
+    [data-side-expanded]
+    > #outlet
+    .window-drag-region {
+    app-region: no-drag;
+  }
+  /* A web page of the side panel (`BrowserPages`, FE-286). It lives at the
+     root, so nothing that moves in the panel ends it, and lies over the place
+     its tab keeps for it. White under it, as in any browser: a page that
+     names no background expects that. Under the resize handle (z-40) and
+     every menu, dialog and tooltip (z-50). */
+  .browser-slot {
+    anchor-name: --browser-slot;
+  }
+  .browser-page,
+  .browser-cursor {
+    position: fixed;
+    position-anchor: --browser-slot;
+    top: anchor(top);
+    left: anchor(left);
+    z-index: 1;
+    width: anchor-size(width);
+    height: anchor-size(height);
+    /* The content card's own corner. */
+    border-bottom-right-radius: calc(var(--radius) - 1px);
+  }
+  .browser-page {
+    background: white;
+  }
+  /* An agent's cursor over its page (FE-287): cut at the page's edge, and
+     nothing to a press, which goes to the page. */
+  .browser-cursor {
+    /* One orange in both themes: it is over a page, not on the app. */
+    --agent-cursor: oklch(0.61 0.18 38);
+    z-index: 2;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  /* Kept, not drawn: `display: none` stops its frames and its timers slow. */
+  .browser-page-away {
+    display: none;
+  }
+  /* An agent works in it where nobody looks (BE-77): drawn, so its picture can
+     be taken, at the size of a small window, clear and under everything. */
+  .browser-page-behind {
+    top: 0;
+    left: 0;
+    z-index: -1;
+    width: 1024px;
+    height: 768px;
+    opacity: 0;
+    pointer-events: none;
   }
   /* The window's title bar (`WindowTitlebarHost`): one row across the whole
      window whatever the rail is doing. The window controls, back, forward
@@ -945,8 +1155,8 @@ html[data-window-inactive] .text-shimmer {
 /* Clear the window's buttons. When the rail is hidden on macOS, the fixed
    sidebar toggle and back/forward buttons sit over the top-left of the content
    card, so the row there starts after them, with a 12px gap: a page's header,
-   a chat's, or a list column's (`SourceHeader`, or the first row of a column
-   marked `data-list-head`). Not a header in a column beside a list
+   a chat's, a list column's (`SourceHeader`, or the first row of a column
+   marked `data-list-head`), or the expanded side panel's. Not a header in a column beside a list
    (`data-list-column`), where the buttons are not over it, unless that list is
    collapsed (`data-collapsed`, dragged shut or by focus mode) and the column
    starts at the card's edge again.
@@ -961,12 +1171,35 @@ html[data-window-inactive] .text-shimmer {
 [data-list-column] {
   container: list-column / inline-size;
 }
+/* One column at a time (`ListDetail`): the one shown takes the whole width, the
+   other none, whatever the split between them is. The panels keep their place
+   in the row, which the library reads their order from. Unlayered and
+   important over the sizes it writes inline. */
+[data-stacked] > [data-panel] {
+  /* biome-ignore lint/complexity/noImportantStyles: as said above. */
+  flex-grow: 1 !important;
+}
+[data-stacked] > [data-panel][data-away] {
+  /* biome-ignore lint/complexity/noImportantStyles: as said above. */
+  flex-grow: 0 !important;
+}
+[data-stacked] > [data-away] > * {
+  display: none;
+}
+[data-stacked] > [data-separator] {
+  visibility: hidden;
+  width: 0;
+}
 html[data-vibrancy="true"][data-rail-hidden="true"]
   :is(
-    [data-slot="page-header"],
-    [data-slot="conversation-header"],
-    [data-slot="list-header"],
-    [data-list-head] > :first-child
+    /* Not one inside the side panel, which has its own header over it. */
+    :is(
+      [data-slot="page-header"],
+      [data-slot="conversation-header"],
+      [data-slot="list-header"],
+      [data-list-head] > :first-child
+    ):not(.side-pane-slot *),
+    [data-side-expanded] [data-slot="side-pane-header"]
   ):not([data-list-column]:not([data-collapsed]) ~ * *) {
   padding-inline-start: calc(
     var(--sidebar-nav-left) +
@@ -996,7 +1229,9 @@ html[data-vibrancy="true"][data-rail-hidden="true"] [data-slot="page-header"] {
       [data-slot="page-header"],
       [data-slot="list-header"],
       [data-list-head] > :first-child
-    ):not([data-list-column]:not([data-collapsed]) ~ * *) {
+    ):not(.side-pane-slot *):not(
+      [data-list-column]:not([data-collapsed]) ~ * *
+    ) {
     padding-inline-start: revert-layer;
     margin-top: calc(var(--sidebar-toggle-top, 10px) + 24px);
   }

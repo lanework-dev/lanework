@@ -23,6 +23,7 @@ import { useMemo, useState } from "react";
 import { FilterMenu } from "#/components/shared/common/filter-menu";
 import type { MenuField } from "#/components/shared/common/filter-menu.utils";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { UserAvatar } from "#/components/shared/common/user-avatar";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { ListGroupHeader } from "#/components/shared/navigation/list-group-header";
@@ -126,13 +127,14 @@ function reviewMark(
     return {
       label: "Approved",
       icon: CheckmarkCircle02Icon,
-      tone: "text-emerald-600 dark:text-emerald-400",
+      tone: "text-emerald-800 dark:text-emerald-400",
     };
   if (pull.reviewDecision === "CHANGES_REQUESTED")
     return {
       label: "Changes requested",
       icon: AlertCircleIcon,
-      tone: "text-amber-600 dark:text-amber-400",
+      // 800, not 700: on a hovered or open row 700 is under 4.5:1.
+      tone: "text-amber-800 dark:text-amber-400",
     };
   if (pull.reviewRequested && !pull.authored)
     return {
@@ -192,7 +194,7 @@ function Row({
               {maskText(pull.title)}
             </span>
             <span
-              className="text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+              className="text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
               title={relativeTime(pull.updatedAt, now)}
             >
               {shortAge(pull.updatedAt, now)}
@@ -210,13 +212,17 @@ function Row({
                 <span className="max-w-24 truncate">{pull.author.login}</span>
               </span>
             )}
-            <span
-              className="bg-foreground/[0.05] min-w-0 truncate rounded px-1.5 py-px font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))]"
-              title={`${pull.headRef} into ${pull.baseRef}`}
-            >
-              {maskText(pull.headRef)}
+            {/* A branch with no room for a useful length of its name wraps to
+                a second line, which is cut off: hidden, not one letter. */}
+            <span className="flex h-[1.5em] min-w-0 flex-1 flex-wrap items-center overflow-hidden before:h-full before:w-0">
+              <span
+                className="bg-foreground/[0.05] max-w-max min-w-0 grow basis-20 truncate rounded px-1.5 py-px font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))]"
+                title={`${pull.headRef} into ${pull.baseRef}`}
+              >
+                {maskText(pull.headRef)}
+              </span>
             </span>
-            <span className="ml-auto flex shrink-0 items-center gap-2">
+            <span className="flex shrink-0 items-center gap-2">
               {pull.draft && pull.state === "open" && (
                 <span className="border-border rounded border px-1 text-[length:calc(10.5px*var(--lw-font-scale,1))] leading-4">
                   Draft
@@ -237,10 +243,10 @@ function Row({
                 className="font-mono text-[length:calc(10.5px*var(--lw-font-scale,1))] tabular-nums"
                 title={`${pull.changedFiles} ${pull.changedFiles === 1 ? "file" : "files"} changed`}
               >
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-emerald-800 dark:text-emerald-400">
                   +{pull.additions}
                 </span>{" "}
-                <span className="text-rose-600 dark:text-rose-400">
+                <span className="text-rose-700 dark:text-rose-400">
                   −{pull.deletions}
                 </span>
               </span>
@@ -349,15 +355,16 @@ function PullsListControls() {
         }
         className="hover:bg-foreground/[0.06] flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
       >
-        <HugeiconsIcon
-          icon={Refresh01Icon}
-          className={cn(
-            "text-muted-foreground size-3.5",
-            loading && "animate-spin",
-          )}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+        {loading ? (
+          <Spinner kind="scanning" className="text-muted-foreground size-3.5" />
+        ) : (
+          <HugeiconsIcon
+            icon={Refresh01Icon}
+            className="text-muted-foreground size-3.5"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        )}
       </button>
     </>
   );

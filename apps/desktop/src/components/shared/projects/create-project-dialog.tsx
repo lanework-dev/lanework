@@ -326,7 +326,7 @@ export function CreateProjectDialog({
                     type="button"
                     variant="link"
                     size="xs"
-                    className="h-auto p-0"
+                    className="h-auto p-0 [line-height:calc(18px*var(--lw-font-scale,1))]"
                     onClick={origins.retry}
                   >
                     Try again
@@ -346,7 +346,7 @@ export function CreateProjectDialog({
                     type="button"
                     variant="link"
                     size="xs"
-                    className="h-auto p-0"
+                    className="h-auto p-0 [line-height:calc(18px*var(--lw-font-scale,1))]"
                     onClick={origins.retry}
                   >
                     Read again

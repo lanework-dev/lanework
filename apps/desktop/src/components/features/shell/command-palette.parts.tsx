@@ -14,6 +14,7 @@ import type { BoardCard } from "#/../shared/projects";
 import { StatusIcon } from "#/components/shared/board/glyphs";
 import { RAIL_SPRING } from "#/components/shared/navigation/rail-hover.constants";
 import { Kbd } from "#/components/ui/kbd";
+import { CHIP_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -102,7 +103,7 @@ export function PaletteInput({
         // biome-ignore lint/a11y/noAutofocus: the field is what the palette opens for
         autoFocus
         ref={inputRef}
-        className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[length:calc(14px*var(--lw-font-scale,1))] outline-none"
+        className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[length:calc(14px*var(--lw-font-scale,1))] leading-6 outline-none"
         {...input}
       />
       {trailing}
@@ -287,10 +288,6 @@ export function PaletteList({
   );
 }
 
-/** The look of a pill floating over the list, in both themes. */
-export const BAR_SURFACE =
-  "bg-popover text-popover-foreground ring-1 ring-foreground/10 shadow-[0_6px_18px_-6px_rgb(0_0_0/0.25)]";
-
 /**
  * The bar floating over the bottom of the list, after Raycast's launcher:
  * something on the left, and on the right a pill with what Enter does.
@@ -328,13 +325,13 @@ export function EnterPill({
 }) {
   return (
     <div
-      className={`${BAR_SURFACE} pointer-events-auto flex h-9 shrink-0 items-center gap-1 rounded-full px-1.5`}
+      className={`${CHIP_SURFACE} pointer-events-auto flex h-9 shrink-0 items-center gap-1 rounded-full px-1.5`}
     >
       <button
         type="button"
         tabIndex={-1}
         onClick={onClick}
-        className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+        className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 outline-none"
       >
         {label}
         <Kbd className="h-5 rounded-md">↵</Kbd>

@@ -11,7 +11,7 @@
 import type { ContextUsage } from "./context-usage";
 import { type PullRef, parsePullUrl } from "./git";
 import type { TeamLead } from "./orchestration";
-import type { AgentCard, SessionLauncher } from "./terminal";
+import type { AgentCard, AgentFileOp, SessionLauncher } from "./terminal";
 
 // ─── Composer settings ──────────────────────────────────────────────────────
 
@@ -695,10 +695,85 @@ export type Block =
   /** The agent asked to use a tool and is waiting for an answer (D1). */
   | { type: "permission"; request: PermissionRequest };
 
+/**
+ * One file a turn edited (FE-284), by the agent's own recorded edits and its
+ * sub-agents': never git's word, and never a file changed through the shell.
+ */
+export interface TurnFile {
+  /**
+   * Relative to the folder the conversation runs in; a file outside it by
+   * its whole path, from `~` when under the home folder.
+   */
+  path: string;
+  /** The path it had when the turn began, when the turn renamed it. */
+  from?: string;
+  op: AgentFileOp;
+  /**
+   * The lines the turn added and removed, net: a file edited twice counts
+   * once. Null when the transcript does not say enough to count.
+   */
+  added: number | null;
+  removed: number | null;
+}
+
+/** One {@link TurnFile}'s diff, as `turnDiff` reads it back. */
+export interface TurnFileDiff {
+  /** A unified patch of the turn's net change; empty when none is recorded. */
+  patch: string;
+  /** Whether its line numbers are the file's: some transcripts keep none. */
+  numbered: boolean;
+  /** The transcript holds only a part of the change, or none of it. */
+  partial: boolean;
+  /** Longer than the page is sent: `patch` is its start. */
+  cut: boolean;
+  /** The file's real path on this machine, for finding it in Changes. */
+  file: string;
+}
+
+/** One file a whole session edited (FE-309), net of all of its turns. */
+export interface SessionFile extends Omit<TurnFile, "path"> {
+  /** What `sessionFileDiff` is asked by: the path a turn's card names it by. */
+  id: string;
+  /** From its {@link SessionFolder}. */
+  path: string;
+  /** Another number after every edit of it: its counts may stay the same. */
+  rev: number;
+}
+
+/** A folder a session edited files in: a checkout, or where they lie. */
+export interface SessionFolder {
+  /** Whole, as the session wrote it. */
+  path: string;
+  /** The same folder with every link in its path followed. */
+  real: string;
+  /** Its last part. */
+  name: string;
+  /** Linked to the project, a worktree of its checkout, or any other. */
+  kind: "project" | "worktree" | "other";
+  /** The one edited last first. */
+  files: SessionFile[];
+}
+
+/** The files a session edited, by its own recorded edits. */
+export interface SessionFiles {
+  /** The one edited last first; none when it edited no file. */
+  folders: SessionFolder[];
+}
+
+/** A sub-agent whose own files are asked for, by its ids. */
+export interface SessionFilesSub {
+  agent: ConversationAgent;
+  id: string;
+  /** The workflow run it is an agent of, or null. */
+  run: string | null;
+}
+
 /** One turn's numbers, for the Usage tooltip (FE-62/D7). */
 export interface TurnUsage {
   /** Uncached input tokens: `input_tokens + cache_creation_input_tokens`. */
   input: number;
+  /** The part of `input` written to the cache; absent when the CLI does not say. */
+  cacheWrite?: number;
   output: number;
   /** `cache_read_input_tokens`. */
   cached: number;
@@ -768,6 +843,8 @@ export interface AssistantTurn {
    * otherwise, and for an agent that does not say.
    */
   said?: true;
+  /** The files it edited (FE-284), once it ended; absent for none. */
+  files?: TurnFile[];
   /** The session of a thread it came from ({@link TurnSession}). */
   session?: TurnSession;
 }
@@ -839,6 +916,11 @@ export interface HandoffTurn {
   at: string;
   /** What the context block carried. */
   carried: HandoffCarried;
+  /**
+   * Lanework moved a conductor's full chat to a fresh session by itself
+   * (BE-80), on the same agent: the handoff the old session wrote.
+   */
+  rolled?: { handoff: string };
   session?: TurnSession;
 }
 
@@ -851,10 +933,22 @@ export interface PeerTurn {
   role: "peer";
   /** The transcript line's uuid. */
   id: string;
-  /** The sender's socket, `uds:/tmp/cc-socks/<pid>.sock`. */
+  /**
+   * The sender's socket, `uds:/tmp/cc-socks/<pid>.sock`; `lanework:<head>`
+   * for a conversation of this project the app delivered for, and
+   * `lanework-project:<project>/<head>` for one of another (BE-73).
+   */
   from: string;
-  /** The name the sender gave itself, when it did. */
+  /**
+   * The name the sender gave itself, when it did; "<name> in <project>" when
+   * it writes from another project (BE-73).
+   */
   name: string | null;
+  /**
+   * The other project it was sent from (BE-73): its id, and its name then.
+   * Absent for a message from this one.
+   */
+  project?: { id: string; name: string };
   /** The sender's permission mode (`bypass`, `default`…), when said. */
   mode: string | null;
   /** The sender's process id, as Claude verified it; null when not said. */
@@ -901,6 +995,9 @@ export type Turn =
 const CROSS_SESSION =
   /<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>/;
 
+/** A sender in another project: its project's id, then its conversation's. */
+const PROJECT_SENDER = /^lanework-project:(.+)\/[^/]*$/;
+
 /** What comes before the tag: nothing, or the line Claude or Lanework adds. */
 const CROSS_SESSION_LEAD =
   /^\s*(?:Another (?:Claude session|Lanework conversation) sent a message:\s*)?$/;
@@ -928,6 +1025,7 @@ export function readCrossSession(
 ): {
   from: string;
   name: string | null;
+  project?: { id: string; name: string };
   mode: string | null;
   text: string;
 } | null {
@@ -938,9 +1036,15 @@ export function readCrossSession(
   const attrs = match[1] ?? "";
   const attr = (name: string) =>
     new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1] ?? null;
+  const name = attr("from-name");
+  // BE-73: a sender of another project is always shown with that project.
+  const project = attr("from-project");
+  const from = attr("from") ?? "";
+  const id = PROJECT_SENDER.exec(from)?.[1];
   return {
-    from: attr("from") ?? "",
-    name: attr("from-name"),
+    from,
+    name: name && project ? `${name} in ${project}` : name,
+    ...(id && project ? { project: { id, name: project } } : {}),
     mode: attr("from-mode"),
     text: (match[2] ?? "")
       .replace(/&lt;(?=\/cross-session-message)/gi, "<")
@@ -990,7 +1094,8 @@ export interface Conversation {
    * How many turns come before `turns`: `read` sends only the newest
    * ({@link windowStart}), and `readBefore` pages back through the rest.
    * 0 or absent: `turns` is all main holds (still `truncated` past
-   * {@link CONVERSATION_READ_MAX}).
+   * {@link CONVERSATION_READ_MAX}). In a thread whose oldest sessions were
+   * left unread (BE-80) it is only a place, larger than the count.
    */
   earlier?: number;
   /**
@@ -1025,6 +1130,11 @@ export interface ConversationSummary {
    * conductor rules: its next turn sends them again.
    */
   compactedSinceRules: boolean;
+  /**
+   * When it was last sent its whole conductor rules (`lastRulesAt`, BE-79),
+   * or null: the ledger sent with them again lists what ended since.
+   */
+  rulesAt: number | null;
   /** The model its last answer came from, or null. */
   model: string | null;
   /** The proposals planned before the window, oldest first (FE-134). */
@@ -1119,6 +1229,8 @@ export function turnBytes(turn: Turn): number {
   if (turn.role === "peer")
     return FIELD * 8 + turn.text.length + turn.from.length;
   let bytes = FIELD * 8 + (turn.model?.length ?? 0);
+  for (const file of turn.files ?? [])
+    bytes += FIELD * 2 + file.path.length + (file.from?.length ?? 0);
   for (const block of turn.blocks) {
     if (block.type === "text") bytes += FIELD + block.text.length;
     else if (block.type === "tools")
@@ -1281,6 +1393,29 @@ export function commandLabel(value: string): string {
     .join(" ");
 }
 
+/** Claude Code's own commands that work without its terminal (`/` offers them). */
+export const CLAUDE_COMMANDS = {
+  "/compact": "Compact the conversation, keeping a summary",
+  "/context": "Show what fills the context window",
+  "/cost": "Show this session's cost and duration",
+  "/init": "Write a CLAUDE.md for this codebase",
+  "/review": "Review a pull request",
+  "/security-review": "Security review of the pending changes",
+  "/pr-comments": "Get comments from a GitHub pull request",
+  "/release-notes": "Show the release notes",
+} as const;
+
+/**
+ * Whether `text` is one of {@link CLAUDE_COMMANDS}, with or without
+ * arguments. The CLI knows a command only by the message's first character.
+ */
+export function isClaudeCommand(text: string): boolean {
+  return Object.hasOwn(
+    CLAUDE_COMMANDS,
+    text.trimStart().split(/\s/, 1)[0] ?? "",
+  );
+}
+
 export interface SendRequest {
   project: string;
   conversation: string;
@@ -1352,6 +1487,8 @@ export interface Awaiting {
     id: string;
     tool: string;
     summary: string;
+    /** As {@link PermissionRequest.input}: what the island reads its words from. */
+    input: string;
     /** `AskUserQuestion`'s first question; null for a tool's permission. */
     question: string | null;
   }[];
@@ -1445,7 +1582,12 @@ export interface EngineRetry {
 export type EngineState =
   | ({ state: "idle" } & EngineQueue)
   | ({ state: "starting" } & EngineQueue)
-  | ({ state: "running"; retry?: EngineRetry } & EngineQueue)
+  | ({
+      state: "running";
+      retry?: EngineRetry;
+      /** Since when the CLI compacts the context, ISO; Claude says so. */
+      compacting?: string;
+    } & EngineQueue)
   | { state: "terminal"; terminalId: string }
   | ({ state: "error"; message: string } & EngineQueue);
 
@@ -1742,6 +1884,12 @@ export interface ConversationHandoff {
    * `turns` how many there were, for when the id is not found.
    */
   forked?: { from: string; lastTurn: string | null; turns: number };
+  /**
+   * Made by a conductor's roll-over (BE-80), not by `switchAgent`: the
+   * handoff `from` wrote, and the proposals planned in it, so a read of the
+   * thread's end needs none of its earlier transcripts.
+   */
+  rolled?: { handoff: string; proposals: EarlierProposal[] };
 }
 
 /**
@@ -1960,6 +2108,89 @@ export function isFaviconUrl(value: unknown): value is string {
 
 // ─── IPC ────────────────────────────────────────────────────────────────────
 
+/** A live agent of any project, as the bottom bar counts it (FE-277). */
+export interface RunningChat {
+  project: string;
+  /** Its thread's id, as the page names it. */
+  conversation: string;
+  agent: ConversationAgent;
+  /** A conductor's name, else the conversation's title; null with neither. */
+  title: string | null;
+  /** `needs-you`: its turn waits for the user's answer. */
+  state: "needs-you" | "working" | "idle";
+  /** Epoch ms its running turn started, or its last one ended. */
+  since: number;
+  /** Set to Keep running (FE-126). */
+  kept: boolean;
+  /** A background task it started still runs. */
+  background: boolean;
+  /** Idle, and not a worker, which only its run ends. */
+  stoppable: boolean;
+  /** The card its agent last named to the Lanework MCP, while it works. */
+  card: AgentCard | null;
+}
+
+/**
+ * What an agent does at this moment, told by its engine's events (FE-299).
+ *
+ * Between two tool calls it is `thinking`, or `writing` while its text
+ * streams. {@link AgentStep.detail} is what the words name: a file (never its
+ * path), a pattern, a command or its description, a sub-agent's title. One
+ * line, cut in main at {@link STEP_DETAIL_MAX}; empty when there is none.
+ */
+export interface AgentStep {
+  kind: ToolKind | "thinking" | "writing" | "compacting";
+  /** The tool as its CLI names it; null when no call runs. */
+  tool: string | null;
+  detail: string;
+}
+
+/** The longest {@link AgentStep.detail} and sub-agent title sent. */
+export const STEP_DETAIL_MAX = 120;
+
+/** A sub-agent a running turn waits for, or left going in the background. */
+export interface SubagentActivity {
+  /** The call that started it. */
+  id: string;
+  /** Its transcript's id, once the stream names it; null before. */
+  agent: string | null;
+  title: string;
+  /** Its kind as the CLI names it (`Explore`), or null. */
+  type: string | null;
+  /** Epoch ms it started. */
+  since: number;
+  /** Null when its engine does not say. */
+  step: AgentStep | null;
+}
+
+/** One running turn as a row shows it: what it does, and its sub-agents. */
+export interface ChatActivity {
+  project: string;
+  /** Its thread's id, as the page names it. */
+  conversation: string;
+  /** Epoch ms its turn began. */
+  since: number;
+  /** Null when its engine does not say. */
+  step: AgentStep | null;
+  subagents: SubagentActivity[];
+}
+
+/** Main → a window that follows: the turns that changed, and those that ended. */
+export interface ChatActivityChange {
+  changed: ChatActivity[];
+  ended: Pick<ChatActivity, "project" | "conversation">[];
+}
+
+/** A window that follows hears of the running turns at most this often. */
+export const CHAT_ACTIVITY_MS = 1000;
+
+/** What one agent's process tree holds in memory (FE-277). */
+export interface RunningChatMemory {
+  project: string;
+  conversation: string;
+  bytes: number;
+}
+
 /** The idle limits Settings → Power saver offers, in minutes (FE-126). */
 export const POWER_MINUTES = [15, 30, 60, 120] as const;
 export type PowerMinutes = (typeof POWER_MINUTES)[number];
@@ -1985,6 +2216,11 @@ export interface PowerSettings {
    * own `TeamLead.compactWindow` wins over it.
    */
   compactWindow: CompactWindow;
+  /**
+   * Move a conductor's Claude chat to a fresh session by itself before it
+   * compacts (BE-80), while it is idle.
+   */
+  rollOver: boolean;
   /**
    * What the app's environment sets for each CLI's compact variable, as main
    * read it (FE-258/D6): it wins over both settings. Answered by main only,
@@ -2101,6 +2337,7 @@ const DEFAULT_POWER_SETTINGS: PowerSettings = {
   warmCap: 3,
   lwkMode: "always",
   compactWindow: "200k",
+  rollOver: true,
 };
 
 /** Whatever was on disk or sent, with anything unknown at its default. */
@@ -2129,6 +2366,10 @@ export function checkPowerSettings(value: unknown): PowerSettings {
     compactWindow: isCompactWindow(saved.compactWindow)
       ? saved.compactWindow
       : DEFAULT_POWER_SETTINGS.compactWindow,
+    rollOver:
+      typeof saved.rollOver === "boolean"
+        ? saved.rollOver
+        : DEFAULT_POWER_SETTINGS.rollOver,
   };
 }
 
@@ -2542,10 +2783,20 @@ export const conversationChannels = {
   readBefore: "conversation:read-before",
   /** Only the tool calls with some names, from every turn (a summary). */
   readToolCalls: "conversation:read-tool-calls",
+  /** Whether a project exchanges messages with other projects (FE-301). */
+  projectMessages: "conversation:project-messages",
+  setProjectMessages: "conversation:set-project-messages",
   /** Small facts of the whole conversation (its web pages), not its turns. */
   summary: "conversation:summary",
   /** One tool call's whole result, when the read sent only its start. */
   toolOutput: "conversation:tool-output",
+  sentImage: "conversation:sent-image",
+  /** What one turn changed in one file (FE-284), when its row is unfolded. */
+  turnDiff: "conversation:turn-diff",
+  /** The files the whole session edited, and one's diff (FE-309). */
+  sessionFiles: "conversation:session-files",
+  dropSessionFiles: "conversation:drop-session-files",
+  sessionFileDiff: "conversation:session-file-diff",
   /** Only the id of the latest proposal that waits on the user (FE-95/D4). */
   latestProposal: "conversation:latest-proposal",
   /** Start a NEW conversation with its first message; answers its id. */
@@ -2580,9 +2831,26 @@ export const conversationChannels = {
   keep: "conversation:keep",
   /** A project's conversations kept running past the idle limit (FE-126). */
   kept: "conversation:kept",
+  /** Every live agent of every project (FE-277). */
+  runningChats: "conversation:running-chats",
+  /** What each of them holds in memory now. */
+  runningMemory: "conversation:running-memory",
+  /** End one agent, only while it is idle. */
+  stopIdle: "conversation:stop-idle",
+  /** End every idle agent that may go. */
+  stopAllIdle: "conversation:stop-all-idle",
+  /** Main → renderer: an agent's process ended with no `state` event. */
+  runningChanged: "conversation:running-changed",
+  /** Follow what every running turn does (FE-299); answers how they stand. */
+  followActivity: "conversation:follow-activity",
+  unfollowActivity: "conversation:unfollow-activity",
+  /** Main → a window that follows: a {@link ChatActivityChange}. */
+  activityChanged: "conversation:activity-changed",
   /** Settings → Power saver (FE-126). */
   powerGet: "conversation:power-get",
   powerSet: "conversation:power-set",
+  /** Whether a conversation's composer holds something unsent (BE-80). */
+  typing: "conversation:typing",
   engineState: "conversation:engine-state",
   /** What fills a Claude conversation's window, by its CLI (FE-224). */
   contextUsage: "conversation:context-usage",
@@ -2712,6 +2980,56 @@ export interface DesktopConversationApi {
     call: string,
   ) => Promise<ToolOutput>;
   /**
+   * Image `index` among the attachments of the user's turn `turn`, as a
+   * `data:` URL; null when it is not in the transcript any more. Claude's
+   * conversations only: no other CLI keeps a pasted image.
+   */
+  sentImage: (
+    project: string,
+    conversation: string,
+    turn: string,
+    index: number,
+  ) => Promise<string | null>;
+  /**
+   * What turn `turn` changed in `path`, one of its {@link TurnFile}s.
+   *
+   * @throws When the turn, or the file in it, is not the conversation's.
+   */
+  turnDiff: (
+    project: string,
+    conversation: string,
+    turn: string,
+    path: string,
+  ) => Promise<TurnFileDiff>;
+  /**
+   * The files the conversation edited, its whole thread's and its sub-agents'
+   * edits together; with `sub`, those of that sub-agent alone.
+   *
+   * @param ask A number of the page's own for {@link dropSessionFiles}.
+   */
+  sessionFiles: (
+    project: string,
+    conversation: string,
+    sub: SessionFilesSub | null,
+    ask: number,
+  ) => Promise<SessionFiles>;
+  /**
+   * Nobody waits for `ask` any more: main stops reading for it, and it
+   * answers no folders. One that was answered is passed over.
+   */
+  dropSessionFiles: (ask: number) => Promise<void>;
+  /**
+   * What it changed in `file`, the id of one of its {@link SessionFile}s.
+   *
+   * @throws When it edited no such file.
+   */
+  sessionFileDiff: (
+    project: string,
+    conversation: string,
+    sub: SessionFilesSub | null,
+    file: string,
+  ) => Promise<TurnFileDiff>;
+  /**
    * The id of the conversation's latest proposal when it is ready and waits
    * on the user, else null: what `deriveProposals` answers of `read`'s turns
    * with no turn running, `leads` finding the lead each envelope names.
@@ -2764,6 +3082,18 @@ export interface DesktopConversationApi {
   takeOver: (project: string, conversation: string) => Promise<EngineState>;
   release: (project: string, conversation: string) => Promise<void>;
   /**
+   * Whether `project`'s conductors send messages to other projects and take
+   * theirs (FE-301): on until the user turns it off.
+   */
+  projectMessages: (project: string) => Promise<boolean>;
+  /**
+   * Turn them on or off. Off also forgets every "always allow" to and from
+   * `project`.
+   *
+   * @throws When it could not be saved: it then holds until Lanework quits.
+   */
+  setProjectMessages: (project: string, on: boolean) => Promise<void>;
+  /**
    * FE-245: the MCP servers a Claude session got: state, tool count and each
    * server's Instructions. Read-only; main strips every token, header and
    * env value before the answer leaves it.
@@ -2779,9 +3109,55 @@ export interface DesktopConversationApi {
   keep: (project: string, conversation: string, on: boolean) => Promise<void>;
   /** A project's conversations exempt from the idle limit (FE-126). */
   kept: (project: string) => Promise<string[]>;
+  /** Every live agent of every project (FE-277). */
+  runningChats: () => Promise<RunningChat[]>;
+  /**
+   * What each agent's processes (the CLI and its MCP helpers) hold in memory,
+   * read once with `ps`; null where there is none (Windows). An OpenCode chat
+   * is left out: its server is shared.
+   */
+  runningMemory: () => Promise<RunningChatMemory[] | null>;
+  /**
+   * End one agent, checked in main to be idle at that moment. The next
+   * message resumes the conversation.
+   *
+   * @returns False when it was not idle any more, and so was left alone.
+   */
+  stopIdle: (project: string, conversation: string) => Promise<boolean>;
+  /**
+   * End every idle agent, conductors too, except a chat set to Keep running,
+   * one waiting for an answer and one with a background task.
+   *
+   * @returns How many ended.
+   */
+  stopAllIdle: () => Promise<number>;
+  /** An agent's process ended with no `state` event: read them again. */
+  onRunningChanged: (listener: () => void) => () => void;
+  /**
+   * Send this window what every running turn does, until `unfollowActivity`:
+   * a change at most every {@link CHAT_ACTIVITY_MS}, only what changed.
+   *
+   * NOTE: Followed only while a view shows it. Main keeps it from the
+   * engines' events and reads no transcript for it.
+   */
+  followActivity: () => Promise<ChatActivity[]>;
+  unfollowActivity: () => Promise<void>;
+  onActivityChanged: (
+    listener: (change: ChatActivityChange) => void,
+  ) => () => void;
   /** Settings → Power saver (FE-126). */
   power: () => Promise<PowerSettings>;
   setPower: (settings: PowerSettings) => Promise<PowerSettings>;
+  /**
+   * Say that a conversation's composer holds text or files not sent yet, or
+   * no longer does: its chat is not moved to a fresh session meanwhile
+   * (BE-80). Never what was typed.
+   */
+  setTyping: (
+    project: string,
+    conversation: string,
+    typing: boolean,
+  ) => Promise<void>;
   engineState: (project: string, conversation: string) => Promise<EngineState>;
   /**
    * What fills the window, as Claude's CLI counts it (FE-224): the running

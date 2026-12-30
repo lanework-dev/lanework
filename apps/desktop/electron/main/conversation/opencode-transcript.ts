@@ -30,9 +30,11 @@ import {
   type Turn,
   type TurnUsage,
 } from "../../../shared/conversation";
+import { shownDenial } from "../../../shared/permission-words";
 import { isAgentSessionIdOf } from "../../../shared/terminal";
 import { tidy } from "../transcripts/jsonl";
 import { cut, inputText } from "./transcript";
+import { OPENCODE_EDIT_TOOLS } from "./turn-edits";
 
 type Json = Record<string, unknown>;
 
@@ -174,7 +176,7 @@ export function opencodeToolCall(part: Json, folder: string): ToolCall {
     kind,
     summary: tidy(summary.split("\n")[0] ?? ""),
     input: inputText(state.input ?? {}),
-    output: output === null ? null : cut(output),
+    output: output === null ? null : cut(failed ? shownDenial(output) : output),
     error: failed,
     filePath,
     subagent: null,
@@ -281,6 +283,47 @@ export interface OpenCodeMessage {
   data: Json;
 }
 
+/**
+ * The tool parts of a turn that edited files, or set a sub-agent to work,
+ * with when each was issued (FE-284).
+ *
+ * NOTE: Kept on the turn under a symbol: a copy of the turn keeps it, and a
+ * turn sent to the page does not. They are read only for the turns a read
+ * sends (`opencode-turn-files.ts`).
+ */
+export interface EditParts {
+  folder: string;
+  parts: { at: number; part: Json }[];
+}
+export const EDIT_PARTS = Symbol("edit parts");
+
+/** The session a `task` part ran its sub-agent in; null for any other part. */
+export function taskSession(part: Json): string | null {
+  const state = record(part.state);
+  const session = str(record(state.metadata).sessionId);
+  return isAgentSessionIdOf("opencode", session) ? session : null;
+}
+
+function keepEdits(
+  turn: AssistantTurn,
+  part: Json,
+  folder: string,
+  at: number,
+) {
+  if (part.type !== "tool") return;
+  const tool = (str(part.name) ?? str(part.tool) ?? "").toLowerCase();
+  if (!OPENCODE_EDIT_TOOLS.has(tool) && !taskSession(part)) return;
+  const kept = turn as AssistantTurn & { [EDIT_PARTS]?: EditParts };
+  kept[EDIT_PARTS] ??= { folder, parts: [] };
+  kept[EDIT_PARTS].parts.push({
+    at:
+      stampMs(record(part.time).created) ??
+      stampMs(record(record(part.state).time).start) ??
+      at,
+    part,
+  });
+}
+
 /** An assistant turn being built, with what it needs before it is whole. */
 interface Building {
   turn: AssistantTurn;
@@ -348,8 +391,11 @@ export function buildOpenCodeTurns(
     now.turn.model = modelName(data.model) ?? now.turn.model;
     const tokens = stepTokens(data.tokens);
     if (tokens) now.steps.push(tokens);
-    for (const entry of Array.isArray(data.content) ? data.content : [])
-      addPart(now.turn.blocks, record(entry), folder);
+    for (const entry of Array.isArray(data.content) ? data.content : []) {
+      const part = record(entry);
+      addPart(now.turn.blocks, part, folder);
+      keepEdits(now.turn, part, folder, created);
+    }
     const failed = errorText(data.error);
     if (failed)
       now.turn.blocks.push({

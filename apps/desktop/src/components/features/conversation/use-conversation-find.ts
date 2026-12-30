@@ -10,15 +10,24 @@ import {
   splitHandoffText,
   splitSummary,
   type Turn,
+  type UserTurn,
   withoutAttachmentPlaceholders,
 } from "#/../shared/conversation";
+import {
+  type ExchangeMessage,
+  foldPeers,
+  type TurnPart,
+} from "#/../shared/exchanges";
+import { pickLines } from "#/../shared/pick";
 import { withoutEnvelopes } from "#/lib/conversation-format";
 import { type Block, type Inline, parseMarkdown } from "#/lib/markdown";
 import {
   placeAttachments,
   shouldRenderPromptMarkdown,
 } from "#/lib/prompt-markdown";
+import { placePicks } from "#/lib/prompt-picks";
 import { splitQuotes } from "#/lib/quote";
+import { foldHolding } from "./turn-view.utils";
 
 const FIND_HIGHLIGHT = "lw-chat-find";
 const FIND_ACTIVE_HIGHLIGHT = "lw-chat-find-active";
@@ -61,7 +70,10 @@ const BLOCK_TAGS = new Set([
 ]);
 
 export interface ChatFindMatch {
+  /** The turn it is in, or the message of an exchange (FE-301). */
   readonly turnId: string;
+  /** The turn to draw for it: `turnId`, or the reply that sent the message. */
+  readonly within: string;
   readonly occurrence: number;
 }
 
@@ -97,7 +109,8 @@ function ensureHighlightStyles(): void {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
-const searchCache = new WeakMap<Turn, readonly string[]>();
+/** What a turn, a block of a reply or a message of an exchange says. */
+const searchCache = new WeakMap<object, readonly string[]>();
 
 function inlinePlainText(spans: readonly Inline[]): string {
   let out = "";
@@ -156,40 +169,110 @@ function pushRenderedBlocks(blocks: readonly Block[], parts: string[]): void {
   }
 }
 
-function turnSearchLowerTexts(turn: Turn): readonly string[] {
+/** A user turn's text, as its bubble draws it. */
+function userLowerTexts(turn: UserTurn): readonly string[] {
   const cached = searchCache.get(turn);
   if (cached) return cached;
   const parts: string[] = [];
-  if (turn.role === "user") {
-    const clean = withoutAttachmentPlaceholders(turn.text, turn.attachments);
-    const raw = splitHandoffText(clean)?.message ?? clean;
-    const titled = splitSummary(raw);
-    const { rest } = splitQuotes(titled?.text ?? raw);
-    if (titled?.summary) parts.push(titled.summary.toLocaleLowerCase());
-    const body = rest.trim();
-    if (body) {
-      const placement = placeAttachments(body, turn.attachments);
-      if (shouldRenderPromptMarkdown(body, placement.at.size > 0)) {
-        pushRenderedBlocks(parseMarkdown(body, { links: true }), parts);
-      } else {
-        parts.push(body.toLocaleLowerCase());
-      }
-    }
-  } else if (turn.role === "assistant") {
-    for (const block of turn.blocks) {
-      if (block.type !== "text") continue;
-      const text = block.text.includes("<lanework_")
-        ? withoutEnvelopes(block.text, false)
-        : block.text;
-      if (text.trim()) {
-        pushRenderedBlocks(parseMarkdown(text, { links: true }), parts);
-      }
+  const raw = splitHandoffText(turn.text)?.message ?? turn.text;
+  const titled = splitSummary(raw);
+  const { rest } = splitQuotes(titled?.text ?? raw);
+  if (titled?.summary) parts.push(titled.summary.toLocaleLowerCase());
+  // As the bubble draws it: a picked element's two lines, then the words.
+  const { words, picks, attachments } = placePicks(
+    rest.trim(),
+    turn.attachments,
+  );
+  for (const { hints } of picks) {
+    const { name, where } = pickLines(hints);
+    parts.push(name.toLocaleLowerCase());
+    if (where) parts.push(where.toLocaleLowerCase());
+  }
+  const body = withoutAttachmentPlaceholders(words, attachments).trim();
+  if (body) {
+    const placement = placeAttachments(body, attachments);
+    if (shouldRenderPromptMarkdown(body, placement.at.size > 0)) {
+      pushRenderedBlocks(parseMarkdown(body, { links: true }), parts);
+    } else {
+      parts.push(body.toLocaleLowerCase());
     }
   }
-  if (!(turn.role === "assistant" && turn.open)) {
-    searchCache.set(turn, parts);
-  }
+  searchCache.set(turn, parts);
   return parts;
+}
+
+/** A block of a reply's text; `open`, one still being written. */
+function textLowerTexts(
+  block: { text: string },
+  open: boolean,
+): readonly string[] {
+  const cached = searchCache.get(block);
+  if (cached) return cached;
+  const parts: string[] = [];
+  const text = block.text.includes("<lanework_")
+    ? withoutEnvelopes(block.text, false)
+    : block.text;
+  if (text.trim())
+    pushRenderedBlocks(parseMarkdown(text, { links: true }), parts);
+  if (!open) searchCache.set(block, parts);
+  return parts;
+}
+
+/** A message of an exchange, as `PeerBody` draws it. */
+function messageLowerTexts(text: string): readonly string[] {
+  const titled = splitSummary(text);
+  const parts = titled ? [titled.summary.toLocaleLowerCase()] : [];
+  pushRenderedBlocks(
+    parseMarkdown(titled?.text ?? text, { links: true }),
+    parts,
+  );
+  return parts;
+}
+
+/** One piece of the chat's text, in the order the chat draws them. */
+interface FindText {
+  readonly turnId: string;
+  readonly within: string;
+  readonly texts: () => readonly string[];
+}
+
+/**
+ * All the chat draws that find looks in. An exchange with another project is
+ * in it folded too; messages between this project's conductors are not.
+ */
+function findTexts(turns: readonly Turn[]): FindText[] {
+  const messages = (entries: readonly ExchangeMessage[]): FindText[] =>
+    entries.map((message) => {
+      let read: readonly string[] | null = null;
+      return {
+        turnId: message.id,
+        within: message.turn,
+        texts: () => {
+          read ??= messageLowerTexts(message.text);
+          return read;
+        },
+      };
+    });
+  return foldPeers(turns).flatMap((row): FindText[] => {
+    if (row.kind === "peers") return [];
+    if (row.kind === "exchange") return messages(row.exchange.messages);
+    const { turn } = row;
+    const own = (texts: () => readonly string[]): FindText => ({
+      turnId: turn.id,
+      within: turn.id,
+      texts,
+    });
+    if (turn.role === "user") return [own(() => userLowerTexts(turn))];
+    if (turn.role !== "assistant") return [];
+    const parts: readonly TurnPart[] = row.parts ?? turn.blocks;
+    return parts.flatMap((part) =>
+      part.type === "text"
+        ? [own(() => textLowerTexts(part, turn.open))]
+        : part.type === "exchange"
+          ? messages(part.exchange.messages)
+          : [],
+    );
+  });
 }
 
 function countOccurrences(haystackLower: string, needleLower: string): number {
@@ -276,6 +359,8 @@ function collectTurnRanges(
   let occurrence = 0;
   for (const scope of turnEl.querySelectorAll(FIND_TEXT_SELECTOR)) {
     if (scope.parentElement?.closest(FIND_TEXT_SELECTOR)) continue;
+    // Of a message unfolded inside this reply (FE-301): that one's own.
+    if (scope.closest("[data-turn]") !== turnEl) continue;
     for (const run of collectRuns(scope)) {
       const lower = run.text.toLocaleLowerCase();
       let at = 0;
@@ -513,22 +598,29 @@ export function useConversationFind({
     [isOpen, debouncedQuery],
   );
 
+  const texts = useMemo(
+    () => (isOpen ? findTexts(allTurns) : []),
+    [isOpen, allTurns],
+  );
+
   const matches = useMemo<ChatFindMatch[]>(() => {
     if (!needleLower) return [];
     const found: ChatFindMatch[] = [];
-    for (const turn of allTurns) {
-      const parts = turnSearchLowerTexts(turn);
-      let occ = 0;
-      for (const part of parts) {
+    // A reply's text may be in several pieces: counted through them all.
+    const occurrences = new Map<string, number>();
+    for (const { turnId, within, texts: read } of texts) {
+      let occ = occurrences.get(turnId) ?? 0;
+      for (const part of read()) {
         const count = countOccurrences(part, needleLower);
         for (let i = 0; i < count; i++) {
-          found.push({ turnId: turn.id, occurrence: occ });
+          found.push({ turnId, within, occurrence: occ });
           occ++;
         }
       }
+      occurrences.set(turnId, occ);
     }
     return found;
-  }, [allTurns, needleLower]);
+  }, [texts, needleLower]);
 
   const clampedIndex =
     matches.length === 0 ? 0 : Math.min(activeIndex, matches.length - 1);
@@ -592,7 +684,10 @@ export function useConversationFind({
       `[data-turn="${CSS.escape(match.turnId)}"]`,
     );
     if (!turnEl) {
-      onRevealRef.current(match.turnId);
+      // In a folded line: unfolded, which draws it. Else its turn is drawn.
+      const fold = foldHolding(container, match.turnId);
+      if (fold) fold.dispatchEvent(new Event("beforematch"));
+      else onRevealRef.current(match.within);
       return;
     }
 

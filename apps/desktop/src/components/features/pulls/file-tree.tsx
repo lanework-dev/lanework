@@ -17,7 +17,7 @@ import { PathMenu, rowPath } from "#/components/shared/repo/path-menu";
 import { ContextMenu, ContextMenuTrigger } from "#/components/ui/context-menu";
 import { useDark } from "#/hooks/use-dark";
 import { diffSource, usePulls } from "#/stores/pulls";
-import type { PullFile, PullFileStatus } from "../../../../shared/git";
+import { type PullFileStatus, pullPermalink } from "../../../../shared/git";
 
 /**
  * The files in the open pull request, as a tree, in a panel of its own.
@@ -56,10 +56,16 @@ function toGitStatus(status: PullFileStatus): GitStatus | null {
   }
 }
 
-function Tree({ files }: { files: PullFile[] }) {
+/** What the tree lists, and the commits it is read at. */
+type Source = NonNullable<ReturnType<typeof diffSource>>;
+
+function Tree({ source }: { source: Source }) {
+  const { files } = source;
   const dark = useDark();
   const [query, setQuery] = useState("");
-  const [menuPath, setMenuPath] = useState<string | null>(null);
+  // An object, so that a second right click on one row asks again.
+  const [menu, setMenu] = useState<{ path: string } | null>(null);
+  const menuPath = menu?.path ?? null;
   // Where `locate` found the row: the project-relative path the worktree
   // calls take, or null while asking or when it is not in this checkout.
   const [located, setLocated] = useState<string | null>(null);
@@ -99,10 +105,10 @@ function Tree({ files }: { files: PullFile[] }) {
   useEffect(() => {
     setLocated(null);
     const surface = window.desktop?.worktree;
-    if (!menuPath || !sameRepo || !slug || !surface) return;
+    if (!menu || !sameRepo || !slug || !surface) return;
     let cancelled = false;
     void surface
-      .locate(slug, menuPath.replace(/\/+$/, ""))
+      .locate(slug, menu.path.replace(/\/+$/, ""))
       .then((found) => {
         if (!cancelled) setLocated(found);
       })
@@ -112,7 +118,7 @@ function Tree({ files }: { files: PullFile[] }) {
     return () => {
       cancelled = true;
     };
-  }, [menuPath, sameRepo, slug]);
+  }, [menu, sameRepo, slug]);
 
   const gitStatus = useMemo<GitStatusEntry[]>(() => {
     const entries: GitStatusEntry[] = [];
@@ -200,11 +206,11 @@ function Tree({ files }: { files: PullFile[] }) {
             if (!path) {
               event.preventDefault();
               event.stopPropagation();
-              setMenuPath(null);
+              setMenu(null);
               return;
             }
             setLocated(null);
-            setMenuPath(path);
+            setMenu({ path });
           }}
         >
           <FileTree
@@ -222,6 +228,12 @@ function Tree({ files }: { files: PullFile[] }) {
             root={root}
             slug={slug}
             exists={sameRepo && located !== null}
+            // The pull request's own path: git's name for the file, where
+            // `located` may be another file that ends the same.
+            pull={{
+              path: sameRepo ? menuPath : null,
+              permalink: prRepo && pullPermalink(prRepo, source, menuPath),
+            }}
           />
         )}
       </ContextMenu>
@@ -252,7 +264,7 @@ export function FilesPanel() {
           fed new paths afterwards, but its expansion and selection belong to
           the old list; carried into another commit's files they leave
           folders open that are no longer there. */}
-      <Tree key={commit ?? "pull"} files={source.files} />
+      <Tree key={commit ?? "pull"} source={source} />
     </aside>
   );
 }

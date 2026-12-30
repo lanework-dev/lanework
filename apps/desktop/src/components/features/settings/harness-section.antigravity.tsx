@@ -1,5 +1,4 @@
-import { Loading03Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   SETTINGS_BUTTON,
   type SettingsRowSpec,
@@ -18,17 +17,6 @@ const TIER_TEXT: Record<AgyTier, string> = {
   "install-script":
     "Using the agy Google's install script put in ~/.local/bin.",
 };
-
-function Spinner() {
-  return (
-    <HugeiconsIcon
-      icon={Loading03Icon}
-      className="text-muted-foreground size-3.5 animate-spin motion-reduce:animate-none"
-      strokeWidth={1.5}
-      aria-hidden="true"
-    />
-  );
-}
 
 /** The install row, with the floor and ceiling notice. */
 function installRows(
@@ -55,7 +43,12 @@ function installRows(
               : "Runs Google's install script, curl -fsSL https://antigravity.google/cli/install.sh | bash. Nothing runs until you press Install.",
       control: (
         <div className="flex items-center gap-3">
-          {install.state === "script-running" && <Spinner />}
+          {install.state === "script-running" && (
+            <Spinner
+              kind="sending"
+              className="text-muted-foreground size-3.5"
+            />
+          )}
           {install.state === "script-running" ? (
             <Button
               size="lg"

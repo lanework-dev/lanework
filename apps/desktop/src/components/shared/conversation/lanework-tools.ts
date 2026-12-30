@@ -431,6 +431,8 @@ export function controlRow(
         line: [verb("to"), id(`${known || shortId(target)}:`), text(line)],
         fields: [
           ...field("To", known ? `${known} (${target})` : target),
+          // BE-73: the other project, by name once the call answered.
+          ...field("Project", obj(result?.project)?.name),
           ...field("Summary", input.summary),
           ...field("Message", message, { block: true }),
           ...field("Status", result?.status),
@@ -809,7 +811,40 @@ export function controlRow(
         ],
       };
     }
+    case "file_history": {
+      const path = str(input.path);
+      if (!path) return null;
+      const commits = Array.isArray(result?.commits)
+        ? result.commits.map(str).filter(Boolean)
+        : null;
+      return {
+        line: [
+          verb("Read history of"),
+          id(path),
+          ...(commits ? [text(plural(commits.length, "commit"))] : []),
+        ],
+        fields: [
+          ...field("File", path, { mono: true }),
+          ...field("Commits", commits?.join("\n"), { block: true }),
+          ...field("Note", result?.note, { block: true }),
+        ],
+      };
+    }
     case "conversations_list": {
+      // BE-73: `project: "all"` answers the other projects themselves.
+      const projects = Array.isArray(result?.projects) ? result.projects : null;
+      if (projects)
+        return {
+          line: [verb("Listed projects"), text(String(projects.length))],
+          fields: field(
+            "Projects",
+            projects
+              .map((entry) => str(obj(entry)?.name))
+              .filter(Boolean)
+              .join("\n"),
+            { block: true },
+          ),
+        };
       const reachable = Array.isArray(result?.reachable)
         ? result.reachable
         : null;
@@ -828,6 +863,7 @@ export function controlRow(
       return {
         line: [verb("Listed conversations"), text(String(reachable.length))],
         fields: [
+          ...field("Project", obj(result?.project)?.name),
           ...field("Conversations", reachable.length),
           ...field("Reachable", who, { block: true }),
         ],

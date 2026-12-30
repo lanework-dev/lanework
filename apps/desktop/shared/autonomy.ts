@@ -81,7 +81,7 @@ export const AUTONOMY_COPY: Record<
   ask: {
     label: "Ask",
     description:
-      "Asks before every command and edit. You approve the card's decisions yourself.",
+      "Asks before every command and edit. You approve the issue's decisions yourself.",
   },
   recommended: {
     label: "Recommended",
@@ -91,12 +91,12 @@ export const AUTONOMY_COPY: Record<
   full: {
     label: "Full",
     description:
-      "No prompts. Commits locally and moves the card to review once it is verified.",
+      "No prompts. Commits locally and moves the issue to review once it is verified.",
   },
   overnight: {
     label: "Overnight",
     description:
-      "As Full, and keeps going until the checklist is done. Keeping going needs the card loop, coming next.",
+      "As Full, and keeps going until the checklist is done. Keeping going needs the issue loop, coming next.",
   },
 };
 

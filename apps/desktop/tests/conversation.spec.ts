@@ -2,6 +2,8 @@
 // transcript Claude wrote, sent to through a headless stand-in CLI that
 // speaks stream-json, handed to a terminal and back — and a long one that
 // stays responsive while it grows.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   appendFile,
   mkdir,
@@ -11,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type ElectronApplication,
   expect,
@@ -24,10 +26,16 @@ import { claudeProjectDir } from "../electron/main/terminal/agent-sessions";
 import {
   CONVERSATION_WINDOW_TURNS,
   conversationChannels,
+  type DesktopConversationApi,
 } from "../shared/conversation";
+import { pickBlock } from "../shared/pick";
 import type { Project } from "../shared/projects";
 import type { DesktopTerminalApi } from "../shared/terminal";
-import { claudeRowName, showSessions } from "./agent-fixtures";
+import {
+  claudeRowName,
+  countSessionFiles,
+  showSessions,
+} from "./agent-fixtures";
 import {
   chooseProject,
   launchEnv,
@@ -120,7 +128,8 @@ async function seedProfile(origin: string) {
  *   then for each stdin user line the replayed user line, two text deltas,
  *   an assistant "pong" and a `result` — and the same user/assistant lines
  *   appended to the transcript, as the real CLI writes them, so a re-read
- *   shows the turn.
+ *   shows the turn. `/compact` comes back as the real one does: a status,
+ *   and nothing more until the compaction is done.
  * - anything else (a terminal's resume): prints `ran-claude-<args>` and waits
  *   for `/exit`, as the other specs' stand-ins do.
  *
@@ -154,6 +163,16 @@ if (!args.includes("-p")) {
   let queue = Promise.resolve();
   const turn = async (message) => {
     const content = message.message.content;
+    if (JSON.stringify(content).includes("/compact")) {
+      out({ type: "system", subtype: "status", status: "compacting", session_id: id });
+      await later(2500);
+      out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: id });
+      const uuid = randomUUID();
+      fs.appendFileSync(TRANSCRIPT, JSON.stringify({ type: "system", subtype: "compact_boundary", uuid, sessionId: id, cwd, timestamp: new Date().toISOString(), compactMetadata: { trigger: "manual", preTokens: 24000, postTokens: 1500 } }) + "\\n");
+      out({ type: "system", subtype: "compact_boundary", uuid, session_id: id, compact_metadata: { trigger: "manual", pre_tokens: 24000, post_tokens: 1500 } });
+      out({ type: "result", subtype: "success", is_error: false, result: "", duration_ms: 2500, num_turns: 0, session_id: id });
+      return;
+    }
     const userLine = { type: "user", uuid: randomUUID(), sessionId: id, cwd, timestamp: new Date().toISOString(), message: { role: "user", content } };
     out({ ...userLine, parent_tool_use_id: null, session_id: id, isReplay: true });
     await later(80);
@@ -680,8 +699,12 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     const tableTurn = page.locator('[data-turn="a-1"]');
     await tableTurn.hover();
     await tableTurn.getByRole("button", { name: "Usage" }).hover();
-    await expect(page.getByText(/Cache hit \d+%/)).toBeVisible();
-    await expect(page.getByText(/input .* output .* cached/)).toBeVisible();
+    const usageTip = page.locator('[data-slot="tooltip-content"]', {
+      hasText: "Total",
+    });
+    await expect(usageTip).toContainText(
+      /Total[\d,]+Input[\d,]+Output[\d,]+Cache read[\d,]+Cache write[\d,]+Cache hit\d+%/,
+    );
     await page.screenshot({ path: join(SHOTS, "usage-tooltip.png") });
     await page.mouse.move(10, 10);
     await setTheme(app, page, "light");
@@ -696,7 +719,7 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     await expect(chat.getByText("pong", { exact: true })).toBeVisible();
     // In the transcript now, read back: the bubble is the transcript's, not
     // the optimistic one, and there is one of each.
-    await expect(chat.getByText("Sending…")).toHaveCount(0);
+    await expect(chat.getByText("Sending")).toHaveCount(0);
     await expect(
       chat.getByText("ping from the composer", { exact: true }),
     ).toHaveCount(1);
@@ -745,6 +768,16 @@ test("V5: a Claude conversation opens as a chat, sends a prompt and switches to 
     // One writer at a time: Chat stopped the tab on the way (FE-62), so the
     // chat takes a message again rather than waiting behind a banner.
     await expect(box).toBeEditable();
+
+    // ─── /compact says it compacts, not that it is still being sent ─────────
+    await box.fill("/compact ");
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    const compacting = chat.getByRole("status").getByText("Compacting");
+    await expect(compacting).toBeVisible();
+    await expect(chat.getByText("Sending")).toHaveCount(0);
+    await page.screenshot({ path: join(SHOTS, "compacting.png") });
+    await expect(chat.getByText("Context compacted")).toBeVisible();
+    await expect(compacting).toHaveCount(0);
   } finally {
     await app.close();
     await plane.close();
@@ -828,6 +861,760 @@ async function openLong(
     },
   };
 }
+
+/**
+ * FE-288: a picked element of an earlier run, read back from the transcript:
+ * the picture's bytes are there, its name is not.
+ */
+test("FE-288: a sent picked element is a card with its picture, its hints on a press", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  const pixel =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const block = pickBlock(
+    {
+      source: "src/components/buy.tsx:42",
+      text: "<b>Buy</b> [now](http://evil.test)",
+      page: "http://localhost:5173/shop",
+    },
+    "element-1.png",
+  );
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        sessionId: CHAT_ID,
+        cwd: repo,
+        type: "user",
+        uuid: "u-pick",
+        timestamp: at(90),
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `[element-1.png] Make this bigger\n\n${block}`,
+            },
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data: pixel },
+            },
+          ],
+        },
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    const bubble = chat
+      .locator("[data-bubble]")
+      .filter({ hasText: "Make this bigger" });
+    const pick = bubble.getByRole("group", { name: "Picked element" });
+    await expect(pick).toContainText("buy.tsx:42");
+    await expect(
+      pick.getByRole("button", { name: "Preview element-1.png" }),
+    ).toBeVisible();
+    // Text only: nothing in a hint is markup or a link.
+    await expect(pick).toContainText("<b>Buy</b> [now](http://evil.test)");
+    await expect(pick.locator("a, b")).toHaveCount(0);
+    await expect(pick.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(bubble).not.toContainText("```");
+    await expect(bubble).not.toContainText("[element-1.png]");
+    const card = pick.getByRole("button", { name: /buy\.tsx:42/ });
+    await card.click();
+    const list = page.getByRole("dialog", { name: "Picked element" });
+    await expect(list).toContainText("src/components/buy.tsx:42");
+    await expect(list).toContainText("http://localhost:5173/shop");
+    await expect(list.locator("a, b, button")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(card).toBeFocused();
+    // Find counts what the bubble shows, not what the list holds.
+    await page.keyboard.press("ControlOrMeta+f");
+    const find = chat.getByRole("searchbox", { name: "Find in chat" });
+    await find.fill("buy.tsx:42");
+    await expect(chat.getByText("1/1", { exact: true })).toBeVisible();
+    await find.fill("src/components/buy");
+    await expect(chat.getByText("0/0", { exact: true })).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+/**
+ * FE-284: the files a finished turn edited, under its reply. The seeded chat's
+ * last turn edits one file; the turns before it edit none.
+ */
+test("FE-284: a finished turn lists the files it edited and unfolds a diff", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  const common = { sessionId: CHAT_ID, cwd: repo };
+  // A turn of four new files, two of one name.
+  const paths = ["src/index.ts", "src/a/index.ts", "src/b.ts", "src/c.ts"];
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        ...common,
+        type: "user",
+        uuid: "u-4",
+        timestamp: at(90),
+        message: { role: "user", content: "Split the module" },
+      },
+      ...paths.flatMap((path, index) => {
+        const file = join(repo, path);
+        const id = `toolu_new_${index}`;
+        const content = "export {};\n// new\n";
+        return [
+          {
+            ...common,
+            type: "assistant",
+            uuid: `a-new-${index}`,
+            timestamp: at(91 + index),
+            message: {
+              id: `msg_new_${index}`,
+              role: "assistant",
+              model: "claude-opus-5-5",
+              stop_reason: "tool_use",
+              content: [
+                {
+                  type: "tool_use",
+                  id,
+                  name: "Write",
+                  input: { file_path: file, content },
+                },
+              ],
+            },
+          },
+          {
+            ...common,
+            type: "user",
+            uuid: `u-new-${index}`,
+            timestamp: at(91 + index),
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content: `File created successfully at: ${file}`,
+                },
+              ],
+            },
+            toolUseResult: {
+              type: "create",
+              filePath: file,
+              content,
+              structuredPatch: [],
+              originalFile: null,
+            },
+          },
+        ];
+      }),
+      {
+        ...common,
+        type: "assistant",
+        uuid: "a-split",
+        timestamp: at(99),
+        message: {
+          id: "msg_split",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "The module is split." }],
+        },
+      },
+      {
+        ...common,
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: at(99),
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    await expect(chat.getByText("The module is split.")).toBeVisible();
+    // Only the two turns that edited files have a card.
+    await expect(chat.locator("[data-turn-edits]")).toHaveCount(2);
+
+    // One file: no total beside the title, the row says it.
+    const one = chat.getByRole("region", { name: "1 file edited" });
+    await expect(one).toBeVisible();
+    await expect(one.getByRole("button")).toHaveCount(1);
+    const row = one.getByRole("button", {
+      name: "What changed in tests/login.spec.ts, 1 line added, 1 line removed",
+    });
+    await expect(row).toHaveAttribute("aria-expanded", "false");
+    await row.click();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    const diff = one.getByRole("region", {
+      name: "What changed in login.spec.ts",
+    });
+    await expect(diff).toContainText("await sleep(500);");
+    await expect(diff).toContainText("page.waitForResponse");
+    // The seeded repository never held the file.
+    await expect(one.getByText("No longer in the project")).toBeVisible();
+
+    // Four files: three rows, and the last behind one more press.
+    const many = chat.getByRole("region", { name: "4 files edited" });
+    await expect(many).toContainText("+8");
+    const rows = many.getByRole("button", { name: /^What changed in / });
+    await expect(rows).toHaveCount(3);
+    await many.getByRole("button", { name: "Show 1 more" }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(
+      many.getByRole("button", {
+        name: "What changed in src/a/index.ts, new file, 2 lines added",
+      }),
+    ).toBeVisible();
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+/**
+ * FE-309: over the chat, the files its session edited in all of its turns: in
+ * the project (the seeded chat's one), a worktree of it and a clone elsewhere,
+ * which main reads by the recorded edits alone. In the side panel only: a chat
+ * on the page has its details panel for them (FE-311).
+ */
+test("FE-309: a line over a chat in the side panel lists the files its session edited, by folder, with their diffs", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  const transcript = await seedChat(agentHome, repo);
+  // The other chat started this one: its card there opens it beside it.
+  const starter = { sessionId: LONG_ID, cwd: repo };
+  await appendFile(
+    await seedLong(agentHome, repo, 3),
+    jsonl([
+      {
+        ...starter,
+        type: "assistant",
+        uuid: "a-start",
+        timestamp: at(40),
+        message: {
+          id: "msg_start",
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_start",
+              name: "Bash",
+              input: { command: "lanework sessions.start" },
+            },
+          ],
+        },
+      },
+      {
+        ...starter,
+        type: "user",
+        uuid: "r-start",
+        timestamp: at(41),
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_start",
+              content: JSON.stringify({
+                ok: true,
+                result: { sessionId: CHAT_ID, title: TITLE, agent: "claude" },
+              }),
+            },
+          ],
+        },
+      },
+      { ...starter, type: "system", subtype: "turn_duration" },
+    ]),
+  );
+  const clone = join(profile, "clone-of-alpha");
+  const worktree = join(profile, "alpha-fix");
+  await mkdir(clone);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd, stdio: "ignore" },
+    );
+  git(repo, "init", "-q");
+  git(repo, "config", "commit.gpgsign", "false");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "Start");
+  git(repo, "worktree", "add", "-q", worktree);
+  git(clone, "init", "-q");
+  // What a git run in the clone would do.
+  const ran = join(profile, "git-ran-in-the-clone");
+  const hook = join(profile, "fsmonitor.sh");
+  await writeFile(hook, `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+  git(clone, "config", "core.fsmonitor", hook);
+  await writeFile(join(clone, "ruler.ts"), "what the disk holds\n");
+
+  const common = { sessionId: CHAT_ID, cwd: repo };
+  const call = (n: number, name: string, input: object, result: object) => [
+    {
+      ...common,
+      type: "assistant",
+      uuid: `a-309-${n}`,
+      timestamp: at(100 + n),
+      message: {
+        id: `msg_309_${n}`,
+        role: "assistant",
+        model: "claude-opus-5-5",
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: `toolu_309_${n}`, name, input }],
+      },
+    },
+    {
+      ...common,
+      type: "user",
+      uuid: `r-309-${n}`,
+      timestamp: at(100 + n),
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: `toolu_309_${n}`,
+            content: "The file has been updated.",
+          },
+        ],
+      },
+      toolUseResult: result,
+    },
+  ];
+  const ruler = join(clone, "ruler.ts");
+  // Another repository inside the project's folder is the project's too.
+  const vendored = join(repo, "vendor", "lib");
+  await mkdir(vendored, { recursive: true });
+  git(vendored, "init", "-q");
+  await writeFile(join(vendored, "util.ts"), "export const util = 2;\n");
+  await appendFile(
+    transcript,
+    jsonl([
+      {
+        ...common,
+        type: "user",
+        uuid: "u-309",
+        timestamp: at(100),
+        message: { role: "user", content: "Try it in a clone too" },
+      },
+      ...call(
+        0,
+        "Edit",
+        {
+          file_path: join(vendored, "util.ts"),
+          old_string: "util = 1",
+          new_string: "util = 2",
+        },
+        {},
+      ),
+      ...call(
+        1,
+        "Write",
+        { file_path: join(worktree, "src/guide.ts"), content: "one\ntwo\n" },
+        { type: "create", content: "one\ntwo\n", structuredPatch: [] },
+      ),
+      // An older CLI's, which kept nothing of the change.
+      ...call(2, "NotebookEdit", { notebook_path: join(clone, "a.ipynb") }, {}),
+      ...call(
+        3,
+        "Edit",
+        { file_path: ruler, old_string: "const a", new_string: "const b" },
+        {
+          structuredPatch: [
+            {
+              oldStart: 4,
+              oldLines: 1,
+              newStart: 4,
+              newLines: 2,
+              lines: [
+                "-const width = 1;",
+                "+const width = 2;",
+                "+const on = 1;",
+              ],
+            },
+          ],
+        },
+      ),
+      {
+        ...common,
+        type: "assistant",
+        uuid: "a-309-end",
+        timestamp: at(110),
+        message: {
+          id: "msg_309_end",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "Tried in the clone." }],
+        },
+      },
+      {
+        ...common,
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: at(110),
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    const open = (title: string) =>
+      page
+        .getByRole("button", { name: claudeRowName(title), exact: true })
+        .click();
+    // On the page: no line, nor its room, and nothing is read for one.
+    const asked = await countSessionFiles(app);
+    await open(TITLE);
+    const main = page.getByRole("main");
+    await expect(main.getByText("Tried in the clone.")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(page.locator("[data-session-files]")).toHaveCount(0);
+    expect(await asked()).toBe(0);
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await main.getByRole("tab", { name: "Activity" }).click();
+    // Its details have the same five, each once: the project's first, as they
+    // were, then every other folder's under its name, which unfold here.
+    const changes = main
+      .getByRole("complementary")
+      .getByRole("region", { name: "Changes", exact: true });
+    const summary = changes.locator("button[aria-controls]").first();
+    await expect(summary.locator("..")).toHaveText(/^Changes\+\d+−\d+5$/);
+    await expect(changes.getByText("util.ts")).toHaveCount(1);
+    await expect(changes.getByText("login.spec.ts")).toHaveCount(1);
+    await expect(changes.getByRole("heading")).toHaveText([
+      /^clone-of-alpha/,
+      /^alpha-fix/,
+    ]);
+    const own = changes.getByRole("button", { name: /^What changed in / });
+    await expect(own).toHaveCount(3);
+    const elsewhere = changes.getByRole("region", {
+      name: "clone-of-alpha",
+      exact: true,
+    });
+    await elsewhere
+      .getByRole("button", { name: /^What changed in ruler\.ts/ })
+      .click();
+    await expect(
+      elsewhere.getByRole("region", { name: "What changed in ruler.ts" }),
+    ).toContainText("const width = 2;");
+    // Folded with the group.
+    await summary.click();
+    await expect(own.first()).toBeHidden();
+    await summary.click();
+    await expect(own.first()).toBeVisible();
+
+    // Closed, it reads nothing more, also when the chat edits again.
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await expect(changes).toHaveCount(0);
+    const before = await asked();
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(1_500);
+    expect(await asked()).toBe(before);
+
+    // A chat that edited nothing has no such group.
+    await open(LONG_TITLE);
+    await main.getByRole("button", { name: "This session's details" }).click();
+    await expect(
+      main
+        .getByRole("complementary")
+        .getByRole("region", { name: "Repository", exact: true }),
+    ).toBeVisible();
+    await expect(changes).toHaveCount(0);
+    await main.getByRole("button", { name: "This session's details" }).click();
+
+    await main.getByRole("button", { name: `Open “${TITLE}”` }).click();
+    const chat = page
+      .getByRole("complementary", { name: /^Side panel/ })
+      .getByRole("region", { name: `Claude — ${TITLE}` });
+    // The folder edited last, and how many more there are.
+    const line = chat.locator("[data-session-files]");
+    await expect(line).toHaveAccessibleName(
+      "5 files edited, 6 added, 3 removed, in clone-of-alpha and 2 more",
+    );
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await line.click();
+    const list = page.getByRole("dialog", {
+      name: "Files this session edited",
+    });
+    await expect(list.getByRole("heading")).toHaveText([
+      /^clone-of-alpha/,
+      /^alpha-fix/,
+      new RegExp(`^${basename(repo)}`),
+    ]);
+    const rows = (folder: string) =>
+      list
+        .getByRole("region", { name: folder, exact: true })
+        .getByRole("button", { name: /^What changed in / });
+    await expect(rows("clone-of-alpha")).toHaveCount(2);
+    await expect(rows("alpha-fix")).toHaveAccessibleName(
+      "What changed in src/guide.ts, new file, 2 lines added",
+    );
+    await expect(rows(basename(repo))).toHaveCount(2);
+    await expect(rows(basename(repo)).nth(1)).toHaveAccessibleName(
+      "What changed in tests/login.spec.ts, 1 line added, 1 line removed",
+    );
+    await expect(list).toContainText(
+      "Files changed through the shell are not listed. The lines of 1 file are not recorded.",
+    );
+
+    // The clone's: the recorded lines, never the file, and no way to it.
+    await rows("clone-of-alpha").first().click();
+    const diff = list.getByRole("region", { name: "What changed in ruler.ts" });
+    await expect(diff).toContainText("const width = 2;");
+    await expect(list.getByText("Outside this project")).toBeVisible();
+    await expect(list).not.toContainText("what the disk holds");
+    await expect(
+      list.getByRole("button", { name: "Open in Files" }),
+    ).toHaveCount(0);
+    await rows(basename(repo)).first().click();
+    // Not committed in the project's own repository.
+    await expect(
+      list.getByRole("button", { name: "Open in Changes" }),
+    ).toBeVisible();
+    // One nothing was recorded of says so.
+    await rows("clone-of-alpha").nth(1).click();
+    await expect(
+      list.getByText(
+        "This conversation did not keep what changed in the file.",
+      ),
+    ).toBeVisible();
+    // The page asks by the ids it was given: no other path is answered.
+    const refused = await page.evaluate(
+      async ({ id, paths }) => {
+        const { conversation } = (
+          window as unknown as {
+            desktop: { conversation: DesktopConversationApi };
+          }
+        ).desktop;
+        return Promise.all(
+          paths.map((path) =>
+            conversation.sessionFileDiff("ws-alpha", id, null, path).then(
+              () => "answered",
+              (reason: Error) => reason.message,
+            ),
+          ),
+        );
+      },
+      {
+        id: CHAT_ID,
+        paths: [hook, "/etc/hosts", "../clone-of-alpha/ruler.ts"],
+      },
+    );
+    for (const reason of refused) expect(reason).toMatch(/did not edit/);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    expect(existsSync(ran)).toBe(false);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+/**
+ * FE-311: a chat's details list what it edited for every kind of chat. One
+ * that worked in its project alone looks as it did; Antigravity, whose edits
+ * only Lanework's own log has, gets the group too.
+ */
+test("FE-311: the details of a chat list the files it edited, an Antigravity one's too", async () => {
+  test.setTimeout(60_000);
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  await seedChat(agentHome, repo);
+  const clone = join(profile, "clone-of-alpha");
+  await mkdir(clone);
+  for (const cwd of [repo, clone])
+    execFileSync("git", ["init", "-q"], { cwd, stdio: "ignore" });
+  const agy = "77777777-2222-4333-8444-555555555555";
+  const logs = join(home, "antigravity", "conversations");
+  await mkdir(logs, { recursive: true });
+  const outside = join(clone, "ruler.ts");
+  await writeFile(
+    join(logs, `${agy}.jsonl`),
+    jsonl([
+      { v: 1, folder: repo, project: "ws-alpha", at: at(0) },
+      {
+        turn: {
+          role: "user",
+          id: "agy-u",
+          text: "Measure it",
+          attachments: [],
+          at: at(1),
+        },
+      },
+      {
+        turn: {
+          role: "assistant",
+          id: "agy-a",
+          blocks: [{ type: "text", text: "Measured in both." }],
+          model: null,
+          usage: null,
+          at: at(2),
+          endedAt: at(3),
+          open: false,
+          files: [
+            { path: "src/size.ts", op: "added", added: 2, removed: 0 },
+            { path: outside, op: "modified", added: 1, removed: 1 },
+          ],
+        },
+        diffs: {
+          "src/size.ts": {
+            patch: "@@ -0,0 +1,2 @@\n+one\n+two\n",
+            numbered: true,
+            partial: false,
+            cut: false,
+            file: join(repo, "src/size.ts"),
+          },
+          [outside]: {
+            patch: "@@ -4,1 +4,1 @@\n-const a = 1;\n+const a = 2;\n",
+            numbered: true,
+            partial: false,
+            cut: false,
+            file: outside,
+          },
+        },
+      },
+    ]),
+  );
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+  });
+  try {
+    const page = await app.firstWindow();
+    await stubLinkPreviews(app);
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    const main = page.getByRole("main");
+    const changes = main
+      .getByRole("complementary")
+      .getByRole("region", { name: "Changes", exact: true });
+    const show = async () => {
+      await main
+        .getByRole("button", { name: "This session's details" })
+        .click();
+      await main.getByRole("tab", { name: "Activity" }).click();
+    };
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    await show();
+    // One file, once, opened as before: no folder's name, nothing unfolds.
+    await expect(changes.getByText("login.spec.ts")).toHaveCount(1);
+    await page.waitForTimeout(1_000);
+    await expect(changes.getByRole("listitem")).toHaveCount(1);
+    await expect(changes.getByRole("heading")).toHaveCount(0);
+    await expect(
+      changes.getByRole("button", { name: /^What changed in / }),
+    ).toHaveCount(0);
+
+    await page.goto(`app://lanework/w/alpha/agents/chat/${agy}`);
+    await expect(main.getByText("Measured in both.")).toBeVisible();
+    await show();
+    await expect(changes.getByRole("listitem")).toHaveCount(2);
+    await expect(
+      changes.getByRole("button", { name: /^What changed in / }).first(),
+    ).toHaveAccessibleName(
+      "What changed in src/size.ts, new file, 2 lines added",
+    );
+    await expect(changes.getByRole("heading")).toHaveText([/^clone-of-alpha/]);
+    await changes
+      .getByRole("button", { name: /^What changed in ruler\.ts/ })
+      .click();
+    await expect(
+      changes.getByRole("region", { name: "What changed in ruler.ts" }),
+    ).toContainText("const a = 2;");
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("git's line counts are read again when an agent ends its turn", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-alpha", board);
+  const { profile, home, repo, agentHome } = await seedProfile(plane.origin);
+  execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
+  const transcript = await seedChat(agentHome, repo);
+  const app = await boot(profile, home, plane.origin, {
+    LANEWORK_TEST_AGENT_HOME: agentHome,
+    LANEWORK_CLAUDE_BIN: await claudeStandIn(
+      profile,
+      transcript,
+      join(profile, "claude-args.log"),
+    ),
+  });
+  try {
+    const page = await app.firstWindow();
+    await switchTo(page, "Alpha");
+    await pullClaude(page);
+    await openSessions(page);
+    await page
+      .getByRole("button", { name: claudeRowName(TITLE), exact: true })
+      .click();
+    const chat = page.getByRole("region", { name: `Claude — ${TITLE}` });
+    const box = chat.getByRole("textbox", { name: "Message Claude" });
+    await box.fill("ping");
+    const commits = page.getByRole("link", { name: /^Commits/ });
+    const before = await commits.innerText();
+
+    // Nothing watches the folder: a file alone changes no count.
+    await writeFile(join(repo, "made-by-the-turn.txt"), "one\ntwo\n");
+    await page.waitForTimeout(1_000);
+    expect(await commits.innerText()).toBe(before);
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(chat.getByText("pong", { exact: true })).toBeVisible();
+    await expect(commits).toContainText("+2");
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
 
 test("V6: a long conversation stays responsive", async () => {
   test.setTimeout(90_000);

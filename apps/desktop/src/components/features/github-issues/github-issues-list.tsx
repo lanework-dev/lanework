@@ -7,6 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { matchesSearch } from "#/../shared/projects";
+import { Spinner } from "#/components/shared/common/spinner";
 import { RailHover } from "#/components/shared/navigation/rail-hover";
 import { SourceHeader } from "#/components/shared/navigation/source-tabs";
 import {
@@ -17,7 +18,6 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { ScrollArea } from "#/components/ui/scroll-area";
-import { cn } from "#/lib/utils";
 import { listOf, useGitHubIssues } from "#/stores/github-issues";
 import { formatRepoRef } from "../../../../shared/git";
 import {
@@ -48,15 +48,16 @@ function RefreshButton({ slug }: { slug: string }) {
       }
       className="hover:bg-foreground/[0.06] flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
     >
-      <HugeiconsIcon
-        icon={Refresh01Icon}
-        className={cn(
-          "text-muted-foreground size-3.5",
-          list.loading && "animate-spin",
-        )}
-        strokeWidth={1.8}
-        aria-hidden="true"
-      />
+      {list.loading ? (
+        <Spinner kind="scanning" className="text-muted-foreground size-3.5" />
+      ) : (
+        <HugeiconsIcon
+          icon={Refresh01Icon}
+          className="text-muted-foreground size-3.5"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      )}
     </button>
   );
 }

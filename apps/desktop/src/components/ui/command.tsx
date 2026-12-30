@@ -77,11 +77,10 @@ function CommandDialog({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        // The ⌘K palette's frame (command-palette.tsx): a frosted page
-        // behind, a wide rounded card high on the screen, the keys below.
-        overlayClassName="bg-background/45 supports-backdrop-filter:backdrop-blur-[3px]"
+        // The ⌘K palette's frame (command-palette.tsx): a wide dialog high on
+        // the screen, the keys below.
         className={cn(
-          "top-[14%] max-w-xl translate-y-0 gap-0 overflow-hidden rounded-2xl! p-0 shadow-[0_24px_60px_-16px_rgb(0_0_0/0.22)] sm:max-w-xl",
+          "top-[14%] max-w-xl translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl",
           className,
         )}
         showCloseButton={showCloseButton}

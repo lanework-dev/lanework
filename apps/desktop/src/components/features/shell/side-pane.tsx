@@ -10,23 +10,37 @@ import {
 } from "@dnd-kit/core";
 import {
   Add01Icon,
+  ArrowExpand01Icon,
+  ArrowShrink01Icon,
   BubbleChatIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
+  CursorPointer01Icon,
+  Flowchart01Icon,
+  Folder01Icon,
   Folder02Icon,
   GitCommitIcon,
+  Globe02Icon,
   Robot02Icon,
   SidebarRight01Icon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useParams } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamLead } from "#/../shared/orchestration";
 import type { AgentSession, TerminalSession } from "#/../shared/terminal";
+import { ShellTaskView } from "#/components/features/agents/shell-task-view";
+import { SubagentView } from "#/components/features/agents/subagent-view";
+import { BrowserTab } from "#/components/features/browser/browser-tab";
+import { RunView } from "#/components/features/orchestration/run-view";
 import { SessionFileView } from "#/components/features/repo/session-file-view";
-import { SubagentView } from "#/components/shared/agents/embedded-subagent";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { TerminalView } from "#/components/features/terminal/terminal-view";
+import {
+  TASK_KIND_ICONS,
+  taskLabel,
+} from "#/components/shared/agents/background-tasks.utils";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
 import { useTeamLeads } from "#/components/shared/conversation/composer";
 import {
@@ -35,27 +49,42 @@ import {
 } from "#/components/shared/conversation/embedded-conversation";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { FilesLayout, GitLayout } from "#/components/shared/repo/embedded-repo";
-import { TerminalPanel } from "#/components/shared/terminal/embedded-terminal";
+import { Badge } from "#/components/ui/badge";
 import { Kbd, KbdGroup } from "#/components/ui/kbd";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { useProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
-import { useAgentSessions } from "#/stores/agent-sessions";
-import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
+import { agentKey, useAgentSessions } from "#/stores/agent-sessions";
+import { pageHost, useBrowser } from "#/stores/browser";
+import { frontTab, type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { useTerminal } from "#/stores/terminal";
 import { shiftFor } from "./project-reorder-list.order";
 import { SideChatView } from "./side-chat";
 import { SidePaneFile, useFileTabs } from "./side-pane.files";
 import { closeSidePaneTab } from "./side-pane.keys";
 import { SidePaneTabChip } from "./side-pane.tab";
+import {
+  isSubagentWorking,
+  RunTabWatch,
+  SubagentTabWatch,
+  TaskTabsWatch,
+  unreadSubagents,
+  unreadTaskChats,
+} from "./side-pane.tasks";
+import { saveTerminalOrder } from "./side-pane.terminal";
 
-function tabIcon(kind: SidePaneTab["kind"]) {
-  switch (kind) {
+function tabIcon(tab: SidePaneTab) {
+  switch (tab.kind) {
     case "subagent":
       return Robot02Icon;
+    case "task":
+      return TASK_KIND_ICONS[tab.task.kind];
+    case "run":
+      return Flowchart01Icon;
     case "conversation":
     case "side-chat":
     case "reports":
@@ -66,6 +95,8 @@ function tabIcon(kind: SidePaneTab["kind"]) {
       return GitCommitIcon;
     case "terminal":
       return ComputerTerminal01Icon;
+    case "browser":
+      return Globe02Icon;
     case "files":
     case "file":
     case "session-file":
@@ -91,6 +122,9 @@ function resolveTabTitle(
   if (tab.kind === "launcher") return tab.title || "New tab";
   if (tab.kind === "reports") return tab.conductor;
   if (tab.kind === "changes") return tab.title || "Changes";
+  if (tab.kind === "task") return taskLabel(tab.task);
+  if (tab.kind === "run") return tab.title || "Run";
+  if (tab.kind === "browser") return "New page";
   if (tab.kind === "terminal") {
     const found = terminals?.find((entry) => entry.id === tab.sessionId)?.shell;
     return found || tab.title || "Terminal";
@@ -125,19 +159,50 @@ interface TabName {
 function isTabWorking(
   tab: SidePaneTab,
   sessions: AgentSession[] | undefined,
+  live: Record<string, boolean>,
 ): boolean {
-  if (!sessions) return false;
-  if (tab.kind === "conversation") {
-    return sessions.find((entry) => entry.id === tab.id)?.working ?? false;
-  }
-  if (tab.kind === "subagent") {
-    return (
-      sessions
-        .find((entry) => entry.id === tab.conversation)
-        ?.subagents.find((entry) => entry.id === tab.sub)?.working ?? false
-    );
-  }
-  return false;
+  if (tab.kind === "task") return tab.task.status === "running";
+  if (tab.kind === "subagent") return isSubagentWorking(tab, sessions, live);
+  if (tab.kind === "run") return tab.working ?? false;
+  if (tab.kind !== "conversation") return false;
+  const session = sessions?.find((entry) => entry.id === tab.id);
+  return session ? (live[agentKey(session)] ?? session.working) : false;
+}
+
+/**
+ * Beside a shell's name: the folder it started in when that is not the
+ * project's own, and that it has ended.
+ */
+function ShellMarks({
+  shell,
+  elsewhere,
+}: {
+  shell: TerminalSession;
+  elsewhere: boolean;
+}) {
+  const folder = shell.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? "~";
+  return (
+    <>
+      {elsewhere && (
+        // A long folder gives way before the shell's own short name does.
+        <span className="text-muted-foreground flex min-w-10 shrink-[999] items-center gap-1">
+          <HugeiconsIcon
+            icon={Folder01Icon}
+            className="size-3 shrink-0"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span className="sr-only">in</span>
+          <span className="truncate">{folder}</span>
+        </span>
+      )}
+      {shell.exit && (
+        <Badge variant="secondary" className="h-4 px-1.5">
+          exited
+        </Badge>
+      )}
+    </>
+  );
 }
 
 /** The strip's `gap-1.5`. */
@@ -162,6 +227,19 @@ function SidePaneTabs({
   const sessions = useAgentSessions((state) =>
     project ? state.byProject[project] : undefined,
   );
+  const live = useAgentSessions((state) => state.live);
+
+  const pages = useBrowser((state) => state.pages);
+  const agents = useBrowser((state) => state.agents);
+  const shells = useTerminal((state) =>
+    project ? state.sessions[project] : undefined,
+  );
+  const roots = useProjectRoots(shells?.length ? project : null);
+  const move = (tab: SidePaneTab, to: number) => {
+    moveTab(tab.key, to);
+    if (tab.kind === "terminal" && project)
+      saveTerminalOrder(tab.slug, project);
+  };
 
   // A tab opened from the chat may land past the strip's edge.
   const strip = useRef<HTMLDivElement>(null);
@@ -194,7 +272,8 @@ function SidePaneTabs({
   };
   const onDragEnd = (event: DragEndEvent) => {
     const to = indexOf(event.over?.id);
-    if (to >= 0) moveTab(String(event.active.id), to);
+    const tab = tabs[indexOf(event.active.id)];
+    if (tab && to >= 0) move(tab, to);
     setDragging(null);
   };
   // Along the strip and inside it, as a terminal's tab.
@@ -231,16 +310,36 @@ function SidePaneTabs({
         >
           {tabs.map((tab, index) => {
             const { title, lead } = nameOf(tab);
+            const page = tab.kind === "browser" ? pages[tab.key] : undefined;
+            const agent = agents[tab.key];
             const isFile = tab.kind === "file" || tab.kind === "session-file";
+            const shell =
+              tab.kind === "terminal"
+                ? shells?.find((entry) => entry.id === tab.sessionId)
+                : undefined;
             return (
               <SidePaneTabChip
                 key={tab.key}
                 id={tab.key}
                 title={title}
-                hint={isFile ? tab.path : title}
+                // A page names itself, so the tooltip says whose it is.
+                hint={
+                  isFile
+                    ? tab.path
+                    : agent
+                      ? `Used by ${agent.title}`
+                      : page
+                        ? (page.file?.path ?? pageHost(page.url))
+                        : (shell?.cwd ?? title)
+                }
                 icon={
-                  isTabWorking(tab, sessions) ? (
-                    <OrbitSpinner className="text-foreground size-3.5" />
+                  isTabWorking(tab, sessions, live) ||
+                  page?.loading ||
+                  agent?.state === "working" ? (
+                    <Spinner
+                      kind={page?.loading ? "reading" : "thinking"}
+                      className="text-foreground size-3.5"
+                    />
                   ) : isFile ? (
                     <FileTypeIcon path={tab.path} className="size-3.5" />
                   ) : lead ? (
@@ -251,7 +350,7 @@ function SidePaneTabs({
                     />
                   ) : (
                     <HugeiconsIcon
-                      icon={tabIcon(tab.kind)}
+                      icon={agent ? CursorPointer01Icon : tabIcon(tab)}
                       className="size-3.5"
                       strokeWidth={1.8}
                       aria-hidden="true"
@@ -262,8 +361,19 @@ function SidePaneTabs({
                 shift={shiftFor(index, dragging)}
                 onSelect={() => selectTab(tab.key)}
                 onClose={() => closeSidePaneTab(tab)}
-                onMove={(delta) => moveTab(tab.key, index + delta)}
-              />
+                onMove={(delta) => move(tab, index + delta)}
+              >
+                {shell && (
+                  <ShellMarks
+                    shell={shell}
+                    // Not known yet: no folder shows, then goes.
+                    elsewhere={
+                      roots !== null &&
+                      (!shell.cwd || shell.cwd !== roots.primary)
+                    }
+                  />
+                )}
+              </SidePaneTabChip>
             );
           })}
         </motion.div>
@@ -296,6 +406,65 @@ function SidePaneTabs({
   );
 }
 
+function PanelButton({
+  label,
+  icon,
+  testId,
+  onClick,
+}: {
+  label: string;
+  icon: IconSvgElement;
+  testId: string;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            onClick={onClick}
+            aria-label={label}
+            data-testid={testId}
+            className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
+          />
+        }
+      >
+        <HugeiconsIcon
+          icon={icon}
+          className="size-3.5"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The panel's own two: its whole width and back, and closed. */
+function PanelButtons() {
+  const expanded = useSidePane((state) => state.expanded);
+  const setExpanded = useSidePane((state) => state.setExpanded);
+  const closeAll = useSidePane((state) => state.closeAll);
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <PanelButton
+        label={expanded ? "Shrink panel" : "Expand panel"}
+        icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon}
+        testId="side-pane-expand"
+        onClick={() => setExpanded(!expanded)}
+      />
+      <PanelButton
+        label="Close panel"
+        icon={Cancel01Icon}
+        testId="side-pane-close"
+        onClick={closeAll}
+      />
+    </div>
+  );
+}
+
 function SidePaneContent({
   tabs,
   activeTab,
@@ -303,7 +472,6 @@ function SidePaneContent({
   tabs: SidePaneTab[];
   activeTab: SidePaneTab;
 }) {
-  const closeAll = useSidePane((state) => state.closeAll);
   const project = useProjectKey(activeTab.slug);
   const sessions = useAgentSessions((state) =>
     project ? state.byProject[project] : undefined,
@@ -316,7 +484,16 @@ function SidePaneContent({
     project,
     tabs.some((tab) => conductorIdOf(tab, sessions) !== null),
   );
+  const pages = useBrowser((state) => state.pages);
   const nameOf = (tab: SidePaneTab): TabName => {
+    if (tab.kind === "browser") {
+      const page = pages[tab.key];
+      const file = page ? page.file : tab.file;
+      const place = file
+        ? file.path.slice(file.path.lastIndexOf("/") + 1)
+        : pageHost(page?.url ?? tab.url);
+      return { title: page?.title || place || "New page", lead: null };
+    }
     // The rail's list says whose chat it is: until then, no name is sure.
     if (tab.kind === "conversation" && !sessions)
       return { title: null, lead: null };
@@ -336,42 +513,69 @@ function SidePaneContent({
       data-testid="side-pane"
       className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <header className="window-drag-region flex h-11 min-w-0 shrink-0 items-center gap-2 px-2.5">
+      <header
+        data-slot="side-pane-header"
+        className="window-drag-region flex h-11 min-w-0 shrink-0 items-center gap-2 px-2.5"
+      >
         <SidePaneTabs tabs={tabs} activeTab={activeTab} nameOf={nameOf} />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={closeAll}
-                aria-label="Close panel"
-                data-testid="side-pane-close"
-                className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
-              />
-            }
-          >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              className="size-3.5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </TooltipTrigger>
-          <TooltipContent>Close panel</TooltipContent>
-        </Tooltip>
+        <PanelButtons />
       </header>
 
+      {project &&
+        unreadTaskChats(tabs, activeTab).map((conversation) => (
+          <TaskTabsWatch
+            key={conversation}
+            slug={activeTab.slug}
+            project={project}
+            conversation={conversation}
+            session={sessions?.find(
+              (entry) => entry.agent === "claude" && entry.id === conversation,
+            )}
+          />
+        ))}
+      {project &&
+        unreadSubagents(tabs, activeTab, sessions).map((tab) => (
+          <SubagentTabWatch
+            key={tab.key}
+            tab={tab}
+            project={project}
+            session={sessions?.find((entry) => entry.id === tab.conversation)}
+          />
+        ))}
+      {project &&
+        tabs.map(
+          (tab) =>
+            tab.kind === "run" &&
+            tab.key !== activeTab.key && (
+              <RunTabWatch key={tab.key} tab={tab} project={project} />
+            ),
+        )}
+
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {activeTab.kind === "task" && (
+          <ShellTaskView
+            key={activeTab.key}
+            slug={activeTab.slug}
+            conversation={activeTab.conversation}
+            last={activeTab.task}
+          />
+        )}
         {activeTab.kind === "subagent" && (
           <SubagentView
             key={activeTab.key}
-            embedded={{
-              slug: activeTab.slug,
-              conversation: activeTab.conversation,
-              sub: activeTab.sub,
-              agent: activeTab.agent,
-              run: activeTab.run ?? null,
-            }}
+            slug={activeTab.slug}
+            conversation={activeTab.conversation}
+            sub={activeTab.sub}
+            agent={activeTab.agent}
+            run={activeTab.run ?? null}
+          />
+        )}
+        {activeTab.kind === "run" && (
+          <RunView
+            key={activeTab.key}
+            slug={activeTab.slug}
+            id={activeTab.id}
+            title={activeTab.title ?? null}
           />
         )}
         {activeTab.kind === "conversation" && (
@@ -420,8 +624,11 @@ function SidePaneContent({
             line={activeTab.line}
           />
         )}
+        {activeTab.kind === "browser" && (
+          <BrowserTab key={activeTab.key} tab={activeTab} />
+        )}
         {activeTab.kind === "terminal" && project && (
-          <TerminalPanel
+          <TerminalView
             key={activeTab.key}
             project={project}
             sessionId={activeTab.sessionId}
@@ -430,45 +637,6 @@ function SidePaneContent({
       </div>
     </aside>
   );
-}
-
-/**
- * Opens an existing side-pane or unlocated terminal session or spawns a new
- * shell in the right side pane, opening the pane and focusing the tab.
- */
-export function openSidePaneTerminal(
-  slug: string,
-  project: string,
-  replaceKey?: string,
-  onReady?: () => void,
-) {
-  const terminal = useTerminal.getState();
-  const existing = terminal.sessions[project] ?? [];
-  const openIds = new Set(
-    useSidePane
-      .getState()
-      .tabs.filter(
-        (tab): tab is Extract<SidePaneTab, { kind: "terminal" }> =>
-          tab.kind === "terminal" && tab.slug === slug,
-      )
-      .map((tab) => tab.sessionId),
-  );
-  const available = existing.find(
-    (session) =>
-      !openIds.has(session.id) && terminal.locations[session.id] !== "panel",
-  );
-  if (available) {
-    terminal.setLocation(project, available.id, "pane");
-    useSidePane.getState().openTerminal(slug, available.id, replaceKey);
-    onReady?.();
-    return;
-  }
-  void terminal.spawn(project, "shell", undefined, "pane").then((spawned) => {
-    if (!spawned) return;
-    const pane = useSidePane.getState();
-    pane.openTerminal(slug, spawned.id, replaceKey);
-    if (pane.slug === slug) onReady?.();
-  });
 }
 
 function SidePaneLauncherBody({
@@ -481,6 +649,8 @@ function SidePaneLauncherBody({
   const openSideChat = useSidePane((state) => state.openSideChat);
   const openChanges = useSidePane((state) => state.openChanges);
   const openFiles = useSidePane((state) => state.openFiles);
+  const openBrowser = useSidePane((state) => state.openBrowser);
+  const startTerminal = useTerminal((state) => state.start);
   const project = useProjectKey(slug);
 
   const tiles = [
@@ -506,7 +676,7 @@ function SidePaneLauncherBody({
       keys: ["⌘", "`"],
       keysLabel: "Command backtick",
       onClick: () => {
-        if (project) openSidePaneTerminal(slug, project, replaceKey);
+        if (project) void startTerminal(slug, project, { replaceKey });
       },
     },
     {
@@ -515,6 +685,13 @@ function SidePaneLauncherBody({
       description: "Browse and edit files in this project.",
       icon: Folder02Icon,
       onClick: () => openFiles(slug, replaceKey),
+    },
+    {
+      id: "browser",
+      label: "Browser",
+      description: "Look at a web page or this project’s dev server.",
+      icon: Globe02Icon,
+      onClick: () => openBrowser(slug, null, replaceKey),
     },
   ];
 
@@ -547,12 +724,12 @@ function SidePaneLauncherBody({
                   {tile.label}
                 </span>
                 {tile.keys ? (
-                  <KbdGroup
-                    aria-label={tile.keysLabel}
-                    className="shrink-0 opacity-70 group-hover/tile:opacity-100"
-                  >
+                  <KbdGroup aria-label={tile.keysLabel} className="shrink-0">
                     {tile.keys.map((key) => (
-                      <Kbd key={key} className="bg-transparent">
+                      <Kbd
+                        key={key}
+                        className="bg-transparent text-[length:calc(12px*var(--lw-font-scale,1))]"
+                      >
                         {key}
                       </Kbd>
                     ))}
@@ -569,15 +746,16 @@ function SidePaneLauncherBody({
 }
 
 function SidePaneLauncher({ slug }: { slug: string }) {
-  const closeAll = useSidePane((state) => state.closeAll);
-
   return (
     <aside
       aria-label="Side panel launcher"
       data-testid="side-pane"
       className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <header className="window-drag-region border-border flex h-11 min-w-0 shrink-0 items-center gap-2 border-b px-3">
+      <header
+        data-slot="side-pane-header"
+        className="window-drag-region border-border flex h-11 min-w-0 shrink-0 items-center gap-2 border-b px-3"
+      >
         <HugeiconsIcon
           icon={SidebarRight01Icon}
           className="text-muted-foreground size-3.5 shrink-0"
@@ -587,27 +765,7 @@ function SidePaneLauncher({ slug }: { slug: string }) {
         <h2 className="text-foreground min-w-0 flex-1 truncate text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold">
           Side panel
         </h2>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={closeAll}
-                aria-label="Close panel"
-                data-testid="side-pane-close"
-                className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
-              />
-            }
-          >
-            <HugeiconsIcon
-              icon={Cancel01Icon}
-              className="size-3.5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </TooltipTrigger>
-          <TooltipContent>Close panel</TooltipContent>
-        </Tooltip>
+        <PanelButtons />
       </header>
       <SidePaneLauncherBody slug={slug} />
     </aside>
@@ -627,8 +785,7 @@ export function SidePane() {
   // Filtered here, not in what is kept: a new array there would never equal
   // the store's, and the check above would set state on every render.
   const own = shown.tabs.filter((tab) => tab.slug === slug);
-  const activeTab =
-    own.find((tab) => tab.key === shown.activeId) ?? own[0] ?? null;
+  const activeTab = frontTab(shown, slug);
   if (!activeTab) {
     return slug ? <SidePaneLauncher slug={slug} /> : null;
   }

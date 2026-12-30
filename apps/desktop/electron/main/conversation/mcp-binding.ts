@@ -10,6 +10,7 @@
 // NOTE: Decided when the agent's process starts, never during a turn. A
 // conversation whose project moves to the cloud picks the new server up the
 // next time its process starts.
+import { parse as parseToml } from "smol-toml";
 import { readText } from "../agent-home";
 import { ensureMcpShim } from "../agent-setup/mcp-entry";
 import { codexConfigPath } from "../handoff/codex";
@@ -100,6 +101,18 @@ export async function claudeLaneworkEntry(
 export async function codexHasDeveloperInstructions(): Promise<boolean> {
   const text = await readText(codexConfigPath()).catch(() => null);
   return !!text && /^\s*developer_instructions\s*=/m.test(text);
+}
+
+/**
+ * The `developer_instructions` at the top level of Codex's config (PD-14),
+ * which an override replaces; null when it sets none there.
+ *
+ * @throws When the config cannot be read or is not TOML.
+ */
+export async function codexOwnInstructions(): Promise<string | null> {
+  const text = await readText(codexConfigPath());
+  const own = text ? parseToml(text).developer_instructions : null;
+  return typeof own === "string" && own.trim() ? own : null;
 }
 
 /**

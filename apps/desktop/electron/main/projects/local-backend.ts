@@ -17,6 +17,7 @@ import {
   type BoardCardPatch,
   type BoardChanges,
   type BoardChecklistDraft,
+  type BoardColumn,
   type BoardGroupPage,
   type BoardPlacement,
   type BoardQuery,
@@ -232,7 +233,8 @@ function droppedTags(requested: string[] | undefined, kept: string[]) {
 
 const cardOf = (card: Card | CardDetail): BoardCard => {
   const parsed = parseCard(card);
-  if (!parsed) throw new Error("The local board holds a card it cannot read.");
+  if (!parsed)
+    throw new Error("The local board holds an issue it cannot read.");
   return parsed;
 };
 
@@ -389,6 +391,26 @@ export class LocalBoard {
     };
   }
 
+  /**
+   * The board's lanes, and every card in a review or an active one with its
+   * checklist: what the menu bar's list is made from (FE-194).
+   */
+  waiting(): { columns: BoardColumn[]; cards: BoardCard[] } {
+    const { columns } = this.#config();
+    const cards = columns.flatMap((column) => {
+      if (column.role !== "review" && column.role !== "active") return [];
+      const listed = this.store.listWorkItems(this.project.id, {
+        column: column.key,
+      });
+      // A review card waits whatever its boxes say; only an active one's
+      // decisions are read.
+      return column.role === "review"
+        ? listed.map(cardOf)
+        : listed.map((card) => this.card(card.id));
+    });
+    return { columns, cards };
+  }
+
   stats(query: BoardQuery): { stats: BoardStats; total: number } {
     return this.#stats(query);
   }
@@ -410,7 +432,7 @@ export class LocalBoard {
     const detail = this.store.getWorkItem(cardId, {
       project: this.project.id,
     });
-    if (!detail) throw new Error("That card is no longer on this board.");
+    if (!detail) throw new Error("That issue is no longer on this board.");
     return cardOf(detail);
   }
 
@@ -473,14 +495,14 @@ export class LocalBoard {
           if (current)
             return {
               kind: "conflict",
-              message: "Someone else changed this card.",
+              message: "Someone else changed this issue.",
               current: cardOf(current),
             };
         }
         if (error.code === "not_found")
           return {
             kind: "error",
-            message: "That card is no longer on this board.",
+            message: "That issue is no longer on this board.",
           };
         return { kind: "error", message: messageOf(error) };
       }
@@ -600,7 +622,7 @@ export class LocalBoard {
         includeDeleted: true,
       });
       if (gone) return;
-      throw new Error("That card is no longer on this board.");
+      throw new Error("That issue is no longer on this board.");
     }
     noting(this.store, () =>
       this.store.deleteWorkItem(live.id, { project: this.project.id }),

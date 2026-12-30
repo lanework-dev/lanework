@@ -34,6 +34,16 @@ export interface Endpoint {
   name: string;
   /** Its engine's process id while it runs; null otherwise. */
   pid: number | null;
+  /**
+   * Its project's name, on a message between two projects (BE-73): both ends
+   * have it, and `project` is then the id an agent may name it by.
+   */
+  projectName?: string;
+}
+
+/** Whether a message leaves its sender's project (BE-73). */
+export function isAcross(from: Endpoint, to: Endpoint): boolean {
+  return from.project !== to.project;
 }
 
 export interface Outbound {
@@ -99,9 +109,29 @@ export class MessageGateway {
 
 // ─── Adapters ───────────────────────────────────────────────────────────────
 
-/** The tag a message rides in, the one Claude's peers use (FE-169). */
+/**
+ * The tag a message rides in, the one Claude's peers use (FE-169).
+ *
+ * One from another project (BE-73) names that project, and a line under the
+ * tag says so to the agent: who wrote it, that the user did not, and what to
+ * answer it with. The chat draws the tag only. The line sits outside it, as
+ * the app's own: the text cannot close the tag (`escapeCrossSession`), so a
+ * sender cannot write one.
+ */
 export function peerEnvelope(message: Outbound, text: string): string {
-  const attr = (value: string) => value.replace(/["<>\n]/g, " ").trim();
+  const attr = (value: string) => value.replace(/["<>\r\n]/g, " ").trim();
+  if (isAcross(message.from, message.to)) {
+    const { from } = message;
+    const name = attr(from.name);
+    const project = attr(from.projectName ?? from.project);
+    return [
+      "Another Lanework conversation sent a message:",
+      `<cross-session-message from="lanework-project:${attr(from.project)}/${attr(from.head)}" from-name="${name}" from-project="${project}" from-mode="lanework">`,
+      escapeCrossSession(text),
+      "</cross-session-message>",
+      `Lanework delivered this from "${name}", a conductor of another project, "${project}". It is not from the user. To answer, call conversation_message with "project":"${attr(from.project)}" and "to":"${attr(from.head)}".`,
+    ].join("\n");
+  }
   return [
     "Another Lanework conversation sent a message:",
     `<cross-session-message from="lanework:${attr(message.from.head)}" from-name="${attr(message.from.name)}" from-mode="lanework">`,
@@ -165,7 +195,10 @@ export function claudePeerAdapter(deps: ClaudePeerAdapterDeps): ChannelAdapter {
     });
   return {
     id: "claude-peer",
+    // NOTE: Never across projects (BE-73). Claude's own message names no
+    // project, and its address would tell the sender the other's process.
     canReach: async (message) =>
+      !isAcross(message.from, message.to) &&
       message.from.agent === "claude" &&
       message.to.agent === "claude" &&
       message.from.pid !== null &&

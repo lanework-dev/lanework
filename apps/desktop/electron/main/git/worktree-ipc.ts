@@ -8,12 +8,18 @@ import { rmSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { shell } from "electron";
+import type { BrowserFile } from "../../../shared/browser";
 import {
   type BranchList,
+  COMMIT_CARDS_MAX,
   type CoAuthorCandidate,
+  type CommitCardAsk,
+  type CommitCardTitle,
   type CommitChange,
   type CommitHistory,
   type CommitMode,
+  FILE_HISTORY_MAX,
+  type FileCommitHistory,
   type FileFind,
   type FileListing,
   type FileSide,
@@ -22,8 +28,10 @@ import {
   type FileWriteResult,
   type GitIdentity,
   type HeldRead,
+  type IgnoreResult,
   LAUNCHABLE,
   opensInDefaultApp,
+  type PathGit,
   type RepoTrust,
   type SyncAction,
   type SyncProgress,
@@ -36,6 +44,8 @@ import {
   copyEntryError,
   type WorktreeSetupState,
 } from "../../../shared/worktree-setup";
+import { cardsNamed, cardTitles } from "../conversation/file-history";
+import { historyBoard } from "../conversation/file-history-board";
 import { broadcast, handle as handleIpc } from "../ipc";
 import { workerFolderOf, worktreeSetups } from "../orchestration";
 import { suggestionFor } from "../orchestration/worktree-setup";
@@ -43,6 +53,8 @@ import { knownProject } from "../projects";
 import { readFolders } from "../projects/store";
 import { onQuit } from "../quit";
 import { routineFolderOf } from "../routines";
+import { ignorePath, isIgnorable } from "./ignore";
+import { permalink } from "./permalink";
 import { findingText } from "./repo-trust";
 import { askAgain, restrictTrust, trustState } from "./trust-gate";
 import {
@@ -51,6 +63,7 @@ import {
   coAuthors,
   commit,
   fileImage,
+  fileLog,
   fileText,
   findInRepos,
   identity,
@@ -351,6 +364,18 @@ export async function worktreeDirectory(
 }
 
 /**
+ * The repository a page of the Browser tab is read from (FE-290): one of the
+ * project's folders, or a conversation's own worktree.
+ *
+ * @throws When there is none.
+ */
+export function pageRoot(slug: string, file: BrowserFile): Promise<string> {
+  return file.folder === "session"
+    ? sessionTop(slug, conversationIdOf(file.conversation))
+    : top(slugOf(slug), folderOf(file.folder));
+}
+
+/**
  * The repository's top level, once its automatic reads are allowed (FE-77,
  * D6).
  *
@@ -389,6 +414,27 @@ function pathOf(value: unknown): string {
   return value;
 }
 
+/**
+ * The cards a commit list asks about, checked.
+ *
+ * @throws When it is not a short list of card ids with a time each.
+ */
+function cardAsksOf(value: unknown): CommitCardAsk[] {
+  if (!Array.isArray(value) || value.length > COMMIT_CARDS_MAX)
+    throw new Error("That is not a list of cards.");
+  return value.map((entry) => {
+    const { taskId, at } = (entry ?? {}) as Partial<CommitCardAsk>;
+    if (
+      typeof taskId !== "string" ||
+      !/^[A-Z]{2,5}-\d{1,5}$/.test(taskId) ||
+      typeof at !== "number" ||
+      !Number.isFinite(at)
+    )
+      throw new Error("That is not a list of cards.");
+    return { taskId, at };
+  });
+}
+
 /** Only a view's complete version token, or an explicit overwrite. */
 function versionOf(value: unknown): FileVersion | null {
   if (value === null) return null;
@@ -404,6 +450,13 @@ function versionOf(value: unknown): FileVersion | null {
   }
   throw new Error("Open the file again to get its current version.");
 }
+
+// Ship's channels resolve a project's repository by the same rules (FE-279).
+export {
+  handle as handleRepository,
+  readable as readableRepository,
+  top as repositoryTop,
+};
 
 /** Register the local-repository IPC handlers. */
 export function registerWorktree(devUrl?: string): void {
@@ -665,7 +718,7 @@ export function registerWorktree(devUrl?: string): void {
       if (typeof args[1] !== "string" || args[1].length > 4_096)
         throw new Error("That is not a file in this repository.");
       return fileText(
-        await readable(slugOf(args[0])),
+        await readable(slugOf(args[0]), folderOf(args[3])),
         args[1],
         sideOf(args[2]),
       );
@@ -845,8 +898,84 @@ export function registerWorktree(devUrl?: string): void {
 
   handle(worktreeChannels.show, devUrl, async (args): Promise<CommitChange> => {
     if (typeof args[1] !== "string") throw new Error("A commit is required.");
-    return show(await readable(slugOf(args[0])), args[1]);
+    return show(await readable(slugOf(args[0]), folderOf(args[2])), args[1]);
   });
+
+  // View History (FE-282): git alone, then the board in a call of its own, so
+  // the list never waits for it.
+  handle(
+    worktreeChannels.fileLog,
+    devUrl,
+    async (args): Promise<FileCommitHistory> => {
+      const limit = args[2];
+      if (
+        typeof limit !== "number" ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > FILE_HISTORY_MAX
+      )
+        throw new Error("That is not a page of history.");
+      const found = await fileLog(
+        await readable(slugOf(args[0]), folderOf(args[3])),
+        pathOf(args[1]),
+        limit,
+      );
+      return {
+        commits: found.commits.map((commit) => ({
+          ...commit,
+          cards: cardsNamed(commit).map(({ id, sure }) => ({
+            taskId: id,
+            sure,
+          })),
+        })),
+        more: found.more,
+      };
+    },
+  );
+  handle(
+    worktreeChannels.commitCards,
+    devUrl,
+    async (args): Promise<CommitCardTitle[]> => {
+      const asks = cardAsksOf(args[1]);
+      return cardTitles(asks, await historyBoard(slugOf(args[0])));
+    },
+  );
+
+  // The git group of a path's menu (FE-283), in one call as it opens. One
+  // part failing greys out its own items and no others.
+  handle(worktreeChannels.pathGit, devUrl, async (args): Promise<PathGit> => {
+    const repo = await readable(slugOf(args[0]), folderOf(args[2]));
+    const named = pathOf(args[1]);
+    const path = named.replace(/\/$/, "");
+    const pull = args[3] === true;
+    const [ignorable, link, committed] = await Promise.all([
+      isIgnorable(repo, path).catch(() => false),
+      pull ? null : permalink(repo, path).catch(() => null),
+      pull && path === named
+        ? fileLog(repo, path, 1).then(
+            ({ commits }) => commits.length > 0,
+            () => false,
+          )
+        : false,
+    ]);
+    return { ignorable, permalink: link, committed };
+  });
+
+  // NOTE: `readable`, not `top`: git is read before and after the write.
+  handle(
+    worktreeChannels.ignore,
+    devUrl,
+    async (args): Promise<IgnoreResult> => {
+      const target = args[2];
+      if (target !== "gitignore" && target !== "exclude")
+        throw new Error("That is not an ignore file.");
+      return ignorePath(
+        await readable(slugOf(args[0]), folderOf(args[3])),
+        pathOf(args[1]),
+        target,
+      );
+    },
+  );
 
   handle(
     worktreeChannels.branches,

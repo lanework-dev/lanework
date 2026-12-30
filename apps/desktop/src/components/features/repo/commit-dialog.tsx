@@ -290,7 +290,7 @@ export function CommitDialog({
               >
                 <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.8} />
               </PopoverTrigger>
-              <PopoverContent variant="menu" align="start" className="w-72">
+              <PopoverContent layout="list" align="start" className="w-72">
                 <Command>
                   <CommandInput placeholder="Search people…" />
                   <CommandList>
@@ -395,9 +395,7 @@ export function CommitDialog({
                 </span>
               </span>
             )}
-            <Kbd className="ml-1 bg-transparent text-current opacity-70">
-              ⌘↩
-            </Kbd>
+            <Kbd className="ml-1 bg-transparent text-current">⌘↩</Kbd>
           </Button>
           <span
             className={cn(

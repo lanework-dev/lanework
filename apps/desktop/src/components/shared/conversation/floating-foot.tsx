@@ -72,7 +72,7 @@ export const FOOT_SPACE = "h-[var(--chat-foot,0px)] shrink-0";
 
 /** The one box of a foot with no composer: a read-only chat's, a file's. */
 export const FOOT_BAR =
-  "bg-card border-border text-muted-foreground flex h-10 items-center rounded-2xl border px-3.5 text-xs";
+  "bg-card border-border text-muted-foreground flex h-10 items-center rounded-2xl border px-3 text-xs";
 
 /**
  * The foot of a side panel tab with only a {@link FOOT_BAR} in it. Its cover

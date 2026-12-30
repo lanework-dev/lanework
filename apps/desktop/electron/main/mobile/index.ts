@@ -28,9 +28,11 @@ import {
 } from "../../../shared/mobile-settings";
 import { settingSlot } from "../app-db/settings";
 import { encryptionAvailable } from "../auth/store";
+import { toldControl } from "../browser/agent";
 import { remoteBridge } from "../conversation";
 import { handle, sendTo, windowContents } from "../ipc";
 import { setMobileRow } from "../menu-bar";
+import { notify as showNotification } from "../notifications";
 import { boardCardForPhone, boardForPhone } from "../projects";
 import { menuBarProjects } from "../projects/session";
 import { onQuit } from "../quit";
@@ -67,6 +69,7 @@ import {
   sweepIdle,
 } from "./expiry";
 import type { HeldView } from "./held";
+import { createHeldBanners } from "./held-banners";
 import { watchStep } from "./interfaces";
 import { createPairing } from "./pairing";
 import { registerPairingIpc } from "./pairing-ipc";
@@ -208,6 +211,7 @@ const rpc = createRpc({
   bridge: remoteBridge,
   device: getDevice,
   projects: async () => gatewayProjectsOf(await menuBarProjects()),
+  pageControl: toldControl,
   board: {
     view: boardForPhone,
     card: boardCardForPhone,
@@ -320,6 +324,35 @@ function notify(): void {
   });
 }
 
+/**
+ * Each waiting prompt's macOS notification (FE-281), while Lanework is not
+ * the app in front. Allow and Deny go through `answerHeldSend` as the
+ * window's do, so the phone and the audit hear the same; one that no longer
+ * waits is left alone.
+ */
+const heldBanners = createHeldBanners(async (send, signal) => {
+  // NOTE: The project's slug, which its mutes and the click's page go by.
+  const project = (await menuBarProjects()).find(
+    (entry) => (entry.id ?? entry.slug) === send.project,
+  );
+  if (!project) return;
+  await showNotification({
+    kind: "input",
+    title: `${send.deviceName} wants to send a prompt`,
+    body: `To ${send.projectName}: ${send.preview}`,
+    target: {
+      kind: "session",
+      slug: project.slug,
+      conversation: send.conversation,
+    },
+    awayOnly: true,
+    signal,
+    respond: async (allow) => {
+      await rpc.answerHeldSend(send.id, allow ? "allow" : "deny");
+    },
+  });
+});
+
 /** Tell every trusted window which prompts wait for Allow or Deny. */
 function tellHeldSends(list: HeldView[]): void {
   const held: MobileHeldSend[] = list.map((entry) => ({ ...entry }));
@@ -327,6 +360,7 @@ function tellHeldSends(list: HeldView[]): void {
     if (isTrustedUrl(contents.getURL(), devUrlSeen))
       sendTo(contents, mobileChannels.heldSendsChanged, held);
   }
+  heldBanners.changed(list);
 }
 
 /** An errno-style code from `error`, else `fallback`. Never its message. */
@@ -579,13 +613,14 @@ function disable(kind: "gateway_disabled" | "kill_switch"): void {
   stopWatcher();
   const current = listener;
   current?.disable();
+  // NOTE: A prompt held for Allow dies with the gateway: nothing is sent
+  // later by a gateway that is off. Before the sockets close, so a phone that
+  // is connected hears `failed` now and not on its next `hello`.
+  rpc.dropHeld(null);
   registry.closeAll(MOBILE_CLOSE_CODES.kill_switch, "disabled");
   keepAwake.release();
   clearTickets();
   pairing.close("disabled");
-  // NOTE: A prompt held for Allow dies with the gateway: nothing is sent
-  // later by a gateway that is off.
-  rpc.dropHeld(null);
   listener = null;
   boundName = null;
   void current?.close();
@@ -621,11 +656,13 @@ function shutdown(): void {
   stopWatcher();
   const current = listener;
   current?.disable();
+  // NOTE: Before the sockets close: what is kept of ended prompts goes with
+  // the app, so this is the phone's only chance to hear `failed`.
+  rpc.dropHeld(null);
   registry.closeAll(MOBILE_CLOSE_CODES.shutdown, "shutting down");
   keepAwake.release();
   clearTickets();
   pairing.close("disabled");
-  rpc.dropHeld(null);
   listener = null;
   void current?.close();
   if (active) pruneAudit();
@@ -685,7 +722,7 @@ export function registerMobile(devUrl?: string): void {
     pairing,
     registry,
     changed: notify,
-    revoked: (id) => rpc.dropHeld(id),
+    revoked: (id) => rpc.forgetHeld(id),
     heldSends: () => rpc.heldSends(),
     answerHeldSend: (id, decision) => rpc.answerHeldSend(id, decision),
     endpoint: () => {

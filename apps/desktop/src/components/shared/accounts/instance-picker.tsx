@@ -1,3 +1,4 @@
+import { UserAccountIcon } from "@hugeicons/core-free-icons";
 import { type ReactNode, useEffect, useState } from "react";
 import { accountName } from "#/components/shared/accounts/instance-picker.utils";
 import {
@@ -102,7 +103,7 @@ export function useInstanceChoice({
       open={asking !== null}
       onOpenChange={(open) => !open && !busy && setAsking(null)}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={UserAccountIcon}>
         <AlertDialogHeader>
           <AlertDialogTitle>
             {asking ? `Run it on the ${accountName(asking)} account?` : ""}

@@ -192,7 +192,7 @@ function FilterChip({
             </button>
           }
         />
-        <PopoverContent variant="menu" align="start">
+        <PopoverContent layout="list" align="start">
           <ValuePicker
             field={field}
             selected={selected ?? option.value}

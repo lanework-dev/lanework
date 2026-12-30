@@ -1,20 +1,37 @@
+import { FileAddIcon, Folder01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { useParams } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   DocumentSkeleton,
   SplitSkeleton,
 } from "#/components/shared/loading/skeletons";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
+import { rowPath } from "#/components/shared/repo/path-menu";
 import {
   HeldReadAction,
   RepoEmpty,
   RepoMessage,
 } from "#/components/shared/repo/repo-empty";
+import { useOpened } from "#/components/shared/repo/use-opened";
+import { Button } from "#/components/ui/button";
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "#/components/ui/empty";
+import { PageContext, useCovered } from "#/hooks/use-covered";
+import { useListDetail } from "#/hooks/use-list-detail";
 import { savedFolder, saveFolder, useFiles } from "#/stores/files";
 import { useWorktree } from "#/stores/worktree";
 import type { PickedFolder } from "../../../../shared/projects";
@@ -35,8 +52,52 @@ import { FolderSwitcher } from "./folder-switcher";
  *   it colours the tree's changed rows (FE-66/D7).
  * - Read on entry and on window focus, never on a timer (FE-22/D10).
  */
+/**
+ * The file pane of a folder with nothing in it. The tree beside it is blank
+ * and says nothing; its own New file starts here too.
+ */
+function FolderEmpty({ onNewFile }: { onNewFile: () => void }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center justify-center">
+      <Empty className="py-16">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.8} />
+          </EmptyMedia>
+          <EmptyTitle>This folder is empty</EmptyTitle>
+          <EmptyDescription>
+            Files made here or by an agent show up in the tree.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" size="sm" onClick={onNewFile}>
+            <HugeiconsIcon
+              icon={FileAddIcon}
+              strokeWidth={1.8}
+              data-icon="inline-start"
+              aria-hidden="true"
+            />
+            New file
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </div>
+  );
+}
+
 /** The last ⌘-click search (FE-215) opened, so a remount does not reopen it. */
 let findsOpened = 0;
+
+/** `path`'s row in the tree, which draws its rows in a shadow root. */
+function treeRow(list: HTMLElement, path: string): HTMLElement | null {
+  for (const host of list.querySelectorAll("*")) {
+    const row = host.shadowRoot?.querySelector<HTMLElement>(
+      `[data-item-path="${CSS.escape(path)}"]`,
+    );
+    if (row) return row;
+  }
+  return null;
+}
 
 export function FilesLayout({
   slug: slugProp,
@@ -79,20 +140,50 @@ export function FilesLayout({
   // `searchFocus` so a second one takes the box again.
   const [searching, setSearching] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
+  /** New file was pressed in the pane; the tree names it, then clears this. */
+  const [newFile, setNewFile] = useState(false);
   // FE-215: ⌘-click a name in the editor searches it.
   const findRequest = useFiles((state) => state.findRequest);
+  const covered = useCovered();
+  const view = useRef<HTMLDivElement>(null);
+  /** Puts the search on screen; set below, where the columns are. */
+  const openSearch = useRef(() => {});
   useEffect(() => {
     // Taken once: back on Files, a closed search stays closed.
-    if (pinned || !findRequest || findRequest.seq <= findsOpened) return;
+    if (pinned || covered()) return;
+    if (!findRequest || findRequest.seq <= findsOpened) return;
     findsOpened = findRequest.seq;
-    setSearching(true);
-    setSearchFocus((was) => was + 1);
-  }, [findRequest, pinned]);
+    openSearch.current();
+  }, [findRequest, pinned, covered]);
 
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:files",
-    ["tree", "file"],
+  // One column at a time in a narrow page or side panel: the tree, then the
+  // file opened from it or by its name (⌘P, a chat's link). The side panel's
+  // Files is opened to see the page's file beside it, so it starts there.
+  const opened = useOpened(
+    useFiles((state) => state.opened),
+    slug,
+    { resumes: !useContext(PageContext) },
   );
+  const control = useListDetail({
+    id: tree ? "lanework:files" : "lanework:file",
+    // The search beside a file standing alone has no width of its own to keep.
+    remembered: tree,
+    panels: ["tree", "file"],
+    size: "280px",
+    open: opened.reading ? active : null,
+    asked: opened.asked,
+    back: "Back to the files",
+    onBack: opened.leave,
+    onRead: opened.read,
+    row: treeRow,
+  });
+  useLayoutEffect(() => {
+    openSearch.current = () => {
+      setSearching(true);
+      setSearchFocus((was) => was + 1);
+      opened.leave();
+    };
+  });
 
   // The project's linked folders, primary first. Null until read: the
   // remembered folder is only known once the list is, and opening the primary
@@ -132,8 +223,9 @@ export function FilesLayout({
     confirmDiscard({
       reason: "switch",
       proceed: () => {
-        setChosen(path);
         saveFolder(slug, path);
+        // Read again by each Files view: the side panel's goes along.
+        useFiles.setState(({ revealSeq }) => ({ revealSeq: revealSeq + 1 }));
       },
     });
   };
@@ -169,11 +261,15 @@ export function FilesLayout({
   // waits on `window` for a page that has none (`side-pane.keys.ts`).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || covered()) return;
       if (!(event.metaKey || event.ctrlKey)) return;
-      const inPinned =
-        event.target instanceof Element &&
-        event.target.closest("[data-pinned-file]") !== null;
-      if (inPinned !== Boolean(pinned)) return;
+      // The page and the side panel may each have a Files view: a key is the
+      // one's it is pressed in, and pressed in neither, the first one's.
+      const pressed =
+        event.target instanceof Element
+          ? event.target.closest("[data-files-view]")
+          : null;
+      if (pressed ? pressed !== view.current : pinned) return;
       // By `code`: with ⌥ held, macOS reports `key` as "ß".
       if (event.code === "KeyS" && !event.shiftKey) {
         event.preventDefault();
@@ -186,8 +282,7 @@ export function FilesLayout({
       if (event.shiftKey) {
         if (key !== "f") return;
         event.preventDefault();
-        setSearching(true);
-        setSearchFocus((was) => was + 1);
+        openSearch.current();
         return;
       }
       // ⌘P is the shell's now: it finds a file from any page (`quick-open`).
@@ -198,7 +293,7 @@ export function FilesLayout({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [active, pinned, requestClose, save, saveAll]);
+  }, [active, pinned, requestClose, save, saveAll, covered]);
 
   const refreshAll = () => {
     void refreshWorktree();
@@ -217,7 +312,7 @@ export function FilesLayout({
 
   const loadingView = (label: string) =>
     tree ? (
-      <SplitSkeleton label={label} />
+      <SplitSkeleton label={label} stacks />
     ) : (
       <DocumentSkeleton label={label} code />
     );
@@ -286,72 +381,84 @@ export function FilesLayout({
       </div>
     );
 
+  const empty = !active && base.paths.length === 0;
+
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col"
-      data-pinned-file={pinned ? "" : undefined}
-    >
+    <div className="flex min-h-0 flex-1 flex-col" ref={view} data-files-view="">
       <div className="flex min-h-0 flex-1 flex-col">
-        <ResizablePanelGroup
-          id={tree ? "lanework:files" : "lanework:file"}
-          defaultLayout={tree ? defaultLayout : undefined}
-          onLayoutChanged={tree ? onLayoutChanged : undefined}
-        >
-          {side && (
-            <>
-              <ResizablePanel
-                id="tree"
-                data-list-column=""
-                defaultSize="280px"
-                minSize="15%"
-                maxSize="45%"
-                groupResizeBehavior="preserve-pixel-size"
+        <ListDetail
+          control={control}
+          handle="Resize file tree"
+          min="15%"
+          list={
+            side && (
+              <aside
+                aria-label="Files"
+                data-list-head=""
+                className="bg-background flex h-full min-h-0 flex-col"
+                // Its row is chosen already, so the tree says nothing.
+                onClickCapture={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  if (!active || rowPath(event.nativeEvent) !== active) return;
+                  opened.read();
+                  control.show();
+                }}
               >
-                <aside
-                  aria-label="Files"
-                  data-list-head=""
-                  className="bg-background flex h-full min-h-0 flex-col"
-                >
-                  {switcher}
-                  {/* NOTE: Keyed by project and folder. The model's expansion and
+                {switcher}
+                {/* NOTE: Keyed by project and folder. The model's expansion and
                 selection are about one repository's paths, never another's;
                 a search is about one folder's files. */}
-                  {searching ? (
-                    <FilesSearch
-                      key={`${slug}#${folder}`}
-                      slug={slug}
-                      folder={folder}
-                      focusRequest={searchFocus}
-                      seed={findRequest}
-                      onClose={() => setSearching(false)}
-                    />
-                  ) : (
-                    <FilesTree
-                      key={`${slug}#${folder}`}
-                      memoryKey={`${slug}#${folder}`}
-                      base={base}
-                      loaded={loaded}
-                      changes={state.files}
-                      onRefresh={refreshAll}
-                      refreshing={loading}
-                    />
-                  )}
-                </aside>
-              </ResizablePanel>
-              <ResizableHandle aria-label="Resize file tree" />
-            </>
-          )}
-          <ResizablePanel id="file" minSize="40%">
+                {searching ? (
+                  <FilesSearch
+                    key={`${slug}#${folder}`}
+                    slug={slug}
+                    folder={folder}
+                    focusRequest={searchFocus}
+                    seed={findRequest}
+                    onClose={() => setSearching(false)}
+                  />
+                ) : (
+                  <FilesTree
+                    key={`${slug}#${folder}`}
+                    memoryKey={`${slug}#${folder}`}
+                    base={base}
+                    loaded={loaded}
+                    changes={state.files}
+                    newFile={newFile}
+                    onNewFile={() => setNewFile(false)}
+                    onRefresh={refreshAll}
+                    refreshing={loading}
+                  />
+                )}
+                {/* The pane that says so is away. */}
+                {control.narrow && !searching && empty && (
+                  <p className="text-muted-foreground px-3 pb-3 text-xs">
+                    This folder is empty.
+                  </p>
+                )}
+              </aside>
+            )
+          }
+          detail={
             <div className="flex h-full min-h-0 flex-col">
-              <FileView
-                slug={slug}
-                changes={state.files}
-                floating={!tree}
-                pinned={pinned}
-              />
+              {tree && empty ? (
+                <FolderEmpty
+                  onNewFile={() => {
+                    setSearching(false);
+                    setNewFile(true);
+                  }}
+                />
+              ) : (
+                <FileView
+                  slug={slug}
+                  changes={state.files}
+                  floating={!tree}
+                  pinned={pinned}
+                />
+              )}
             </div>
-          </ResizablePanel>
-        </ResizablePanelGroup>
+          }
+        />
       </div>
     </div>
   );

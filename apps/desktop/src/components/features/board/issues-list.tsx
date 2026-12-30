@@ -39,11 +39,14 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { ScrollArea } from "#/components/ui/scroll-area";
+import { useCovered } from "#/hooks/use-covered";
+import { useListDetailState } from "#/hooks/use-list-detail";
 import {
   checklistProgress,
   columnOf,
   defaultStatusKeys,
   groupIssues,
+  isEmptyBoard,
   statusKeys,
 } from "#/lib/board-view";
 import { type IssueSearch, parseIssueSearch } from "#/lib/issue-search";
@@ -179,7 +182,7 @@ function CardRow({
               {card.title}
             </span>
             <span
-              className="text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+              className="text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
               title={relativeTime(card.updatedAt ?? card.createdAt, now)}
             >
               {shortAge(card.updatedAt ?? card.createdAt, now)}
@@ -347,8 +350,8 @@ export function IssuesList() {
   // exception: it only sees the cards that are here. So does the attention
   // filter.
   const counts = narrowed ? undefined : view?.stats?.byColumn;
-  // "No cards yet" is about the board, not the page of it on screen.
-  const emptyBoard = view ? (view.total ?? view.cards.length) === 0 : false;
+  // "No issues yet" is about the board, not the page of it on screen.
+  const emptyBoard = view ? isEmptyBoard(view) : false;
 
   // Folded or open, by group key; unset follows the lane (done and archive
   // start folded).
@@ -401,15 +404,19 @@ export function IssuesList() {
 
   // j/k anywhere a letter is not being typed; the arrows only while the list
   // or nothing has focus, so they still scroll the issue being read.
-  const keys = useRef({ entries, current, go });
+  // Back on a narrow page's list, they go on from the issue just left.
+  const { narrow, last } = useListDetailState();
+  const from = current ?? (narrow ? last : null);
+  const keys = useRef({ entries, from, go });
   // NOTE: Written after the commit, never while rendering: a render React
   // throws away must not leave its values behind.
   useLayoutEffect(() => {
-    keys.current = { entries, current, go };
+    keys.current = { entries, from, go };
   });
+  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || covered()) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const down = event.key === "j" || event.key === "ArrowDown";
       const up = event.key === "k" || event.key === "ArrowUp";
@@ -420,9 +427,9 @@ export function IssuesList() {
         const inList = scrollRef.current?.contains(focus) ?? false;
         if (!inList && focus && focus !== document.body) return;
       }
-      const { entries, current, go } = keys.current;
+      const { entries, from, go } = keys.current;
       if (!entries.length) return;
-      const at = entries.indexOf(current ?? "");
+      const at = entries.indexOf(from ?? "");
       const next =
         at === -1
           ? down
@@ -435,7 +442,7 @@ export function IssuesList() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [covered]);
 
   // The selected row is kept in view as j/k walk past the edge. `nearest`
   // leaves the scroll alone whenever the row is already on screen.
@@ -509,7 +516,7 @@ export function IssuesList() {
                   loosened. */}
                 <EmptyTitle>
                   {emptyBoard
-                    ? "No cards yet"
+                    ? "No issues yet"
                     : onlyInBacklog
                       ? `${backlogCount} in Backlog`
                       : "No matches"}
@@ -520,7 +527,7 @@ export function IssuesList() {
                     : onlyInBacklog
                       ? "Backlog is hidden by default."
                       : needle
-                        ? `No card matches “${needle}”.`
+                        ? `No issue matches “${needle}”.`
                         : "Try fewer filters."}
                 </EmptyDescription>
               </EmptyHeader>

@@ -10,6 +10,7 @@ import {
   type ConversationEvent,
   type PermissionRequest,
 } from "../../../shared/conversation";
+import { askedLine } from "../../../shared/permission-words";
 
 /** How many conversations are kept; the oldest goes first. */
 const LIMIT = 64;
@@ -30,14 +31,19 @@ interface Open {
  * conversation.
  *
  * @param now The clock, for `since`.
+ * @param changed Called when a request came or went (FE-194: the Dock and
+ *   the menu bar), never for an event that changed nothing.
  */
-export function createAwaitingLedger(now: () => number = Date.now) {
+export function createAwaitingLedger(
+  now: () => number = Date.now,
+  changed: () => void = () => {},
+) {
   const open = new Map<string, Open>();
   const keyOf = (project: string, conversation: string) =>
     `${project}\0${conversation}`;
 
   function clear(project: string, conversation: string): void {
-    open.delete(keyOf(project, conversation));
+    if (open.delete(keyOf(project, conversation))) changed();
   }
 
   return {
@@ -64,15 +70,17 @@ export function createAwaitingLedger(now: () => number = Date.now) {
       if (event.type === "state") {
         if (
           event.engine.state !== "running" &&
-          event.engine.state !== "starting"
+          event.engine.state !== "starting" &&
+          open.delete(key)
         )
-          open.delete(key);
+          changed();
         return null;
       }
       if (event.type === "permission-done") {
         const entry = open.get(key);
-        entry?.requests.delete(event.id);
-        if (entry && entry.requests.size === 0) open.delete(key);
+        if (!entry?.requests.delete(event.id)) return null;
+        if (entry.requests.size === 0) open.delete(key);
+        changed();
         return null;
       }
       if (event.type !== "permission") return null;
@@ -93,9 +101,11 @@ export function createAwaitingLedger(now: () => number = Date.now) {
         id: request.id,
         tool: request.tool,
         summary: request.summary,
+        input: request.input,
         question: request.questions?.[0]?.question ?? null,
         at: now(),
       });
+      changed();
       return request;
     },
 
@@ -126,8 +136,8 @@ export type AwaitingLedger = ReturnType<typeof createAwaitingLedger>;
  * The desktop notification for a new request: who asks, and what.
  *
  * A question card says the agent is asking; any other tool, that it needs
- * permission. The body is the first question, else the request's summary, on
- * one line and cut at {@link BODY_MAX} characters.
+ * permission. The body is the first question, else what the request asks
+ * ({@link askedLine}), on one line and cut at {@link BODY_MAX} characters.
  */
 export function awaitingNotice(
   agent: ConversationAgent,
@@ -135,9 +145,7 @@ export function awaitingNotice(
 ): { title: string; body: string } {
   const who = AGENT_LABELS[agent];
   const question = request.questions?.[0]?.question;
-  const text = (question || request.summary || request.tool)
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = (question || askedLine(request)).replace(/\s+/g, " ").trim();
   return {
     title: request.questions ? `${who} is asking` : `${who} needs permission`,
     body:

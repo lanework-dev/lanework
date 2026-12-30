@@ -18,6 +18,7 @@ import {
 import { shQuote } from "../harness/rules";
 import { runInTerminal } from "../harness/terminal";
 import { broadcast, handle } from "../ipc";
+import { sessionsOfRow } from "../terminal/thread-rail";
 import {
   assignRoutine,
   conversationInstance,
@@ -33,7 +34,7 @@ import {
   routineInstance,
   switcherOf,
 } from "./instances";
-import { forgetQuotas, instanceQuota } from "./quota";
+import { forgetQuotas, instanceQuota, signInStarted } from "./quota";
 import { ACCOUNT_HARNESSES, adapterFor } from "./registry";
 
 function list(): InstancesList {
@@ -90,13 +91,20 @@ function targetArg(value: unknown): InstanceTarget {
   switch (v.kind) {
     case "tab":
       return { kind: "tab", id: id("id") };
-    case "chat":
+    case "chat": {
+      const harness = harnessArg(v.harness);
+      const conversation = id("conversation");
+      // BE-80: the page names a thread by its first session; the account is
+      // the newest one's, which runs.
+      const newest = sessionsOfRow(harness, conversation).at(-1);
       return {
         kind: "chat",
         project: id("project"),
-        conversation: id("conversation"),
-        harness: harnessArg(v.harness),
+        conversation:
+          newest?.agent === harness ? newest.conversation : conversation,
+        harness,
       };
+    }
     case "routine":
       return { kind: "routine", id: id("id"), harness: harnessArg(v.harness) };
     default:
@@ -233,8 +241,9 @@ export function registerAccounts(devUrl?: string): void {
     probeInstance(instanceArg(args, "probe")),
   );
   handle(instanceChannels.startLogin, devUrl, (args) => {
-    forgetQuotas();
-    return startLogin(instanceArg(args, "startLogin"));
+    const instance = instanceArg(args, "startLogin");
+    signInStarted(instance.id);
+    return startLogin(instance);
   });
   // NOTE: An instance alone; only percentages and times come back.
   handle(instanceChannels.quota, devUrl, (args) =>

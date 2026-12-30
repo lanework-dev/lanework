@@ -2,11 +2,11 @@ import {
   Alert02Icon,
   Cancel01Icon,
   InformationCircleIcon,
-  Loading03Icon,
   Notification03Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { cn } from "#/lib/utils";
 import type { NotificationTone } from "../../../../shared/notification-history";
 
@@ -33,7 +33,7 @@ const GLYPHS = {
   warning: {
     icon: Alert02Icon,
     island: "text-amber-400",
-    page: "text-amber-600 dark:text-amber-400",
+    page: "text-amber-700 dark:text-amber-400",
     stroke: 2,
   },
   info: {
@@ -69,15 +69,13 @@ export function NotifyIcon({
 }) {
   if (type === "loading")
     return (
-      <HugeiconsIcon
-        icon={Loading03Icon}
+      <Spinner
+        kind="sending"
         className={cn(
-          "size-3.5 shrink-0 animate-spin motion-reduce:animate-none",
+          "size-3.5",
           surface === "island" ? "text-white/80" : "text-muted-foreground",
           className,
         )}
-        strokeWidth={2}
-        aria-hidden="true"
       />
     );
   const glyph = GLYPHS[type];

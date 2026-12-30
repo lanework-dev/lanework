@@ -40,7 +40,6 @@ import {
 } from "#/components/ui/preview-card";
 import { Skeleton } from "#/components/ui/skeleton";
 import { useSessionListing } from "#/hooks/use-session-listing";
-import { cn } from "#/lib/utils";
 import { useAgentFacts } from "#/stores/agent-facts";
 import { agentKey, useAgentSessions } from "#/stores/agent-sessions";
 import { COST_NOTE } from "./conversation-facts";
@@ -491,7 +490,6 @@ function ModelLine({
         name={modelName(model) ?? model}
         effort={label}
         iconClassName="my-px size-3.5 shrink-0"
-        effortClassName="text-muted-foreground/70"
       />
     </li>
   );
@@ -705,12 +703,7 @@ export function RailPreviewCard({
           side="right"
           align="start"
           sideOffset={8}
-          // A lighter rim and a softer shadow than the popover's default: the
-          // card shows on every hover, so it should not shout.
-          className={cn(
-            "ring-foreground/[0.06] shadow-[0_6px_20px_-6px_rgb(0_0_0/0.14)] dark:ring-foreground/10",
-            className,
-          )}
+          className={className}
         >
           {body}
         </PreviewCardContent>

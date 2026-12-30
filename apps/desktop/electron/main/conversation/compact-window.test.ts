@@ -15,7 +15,37 @@ import {
   resolveCompactWindow,
 } from "../../../shared/conversation";
 import { parseTeamLead } from "../../../shared/orchestration";
-import { applyCompactWindow, compactEnv } from "./compact-window";
+import {
+  applyCompactWindow,
+  claudeCompactPoint,
+  compactEnv,
+} from "./compact-window";
+
+describe("where a Claude conductor's chat compacts (BE-80)", () => {
+  test("its limit less the CLI's margin, never past the model's window", () => {
+    assert.equal(claudeCompactPoint("200k", 1_000_000, {}), 167_000);
+    assert.equal(claudeCompactPoint("400k", 1_000_000, {}), 367_000);
+    assert.equal(claudeCompactPoint("400k", 200_000, {}), 167_000);
+    assert.equal(claudeCompactPoint("200k", null, {}), 167_000);
+  });
+
+  test("the CLI's own limit is its window, null when that is unknown", () => {
+    assert.equal(claudeCompactPoint("cli", 1_000_000, {}), 967_000);
+    assert.equal(claudeCompactPoint("cli", null, {}), null);
+  });
+
+  test("the environment wins", () => {
+    const env = { [COMPACT_ENV.claude]: "300000" };
+    assert.equal(claudeCompactPoint("200k", 1_000_000, env), 267_000);
+  });
+
+  test("the roll-over is on unless it was switched off", () => {
+    assert.equal(checkPowerSettings(null).rollOver, true);
+    assert.equal(checkPowerSettings({ enabled: false }).rollOver, true);
+    assert.equal(checkPowerSettings({ rollOver: false }).rollOver, false);
+    assert.equal(checkPowerSettings({ rollOver: "no" }).rollOver, true);
+  });
+});
 
 const target = {
   project: "p",

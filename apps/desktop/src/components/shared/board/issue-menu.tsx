@@ -1,3 +1,4 @@
+import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { type ReactElement, type ReactNode, useState } from "react";
 import type { BoardCard } from "#/../shared/projects";
 import {
@@ -154,7 +155,7 @@ export function DeleteIssueDialog({
   const name = card.taskId ?? card.title;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
           {/* It says what happens, which is not quite "delete". The service
@@ -170,18 +171,12 @@ export function DeleteIssueDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            // The registry button pairs `border border-transparent` with
-            // `bg-clip-padding`, so the fill stops short of the edge and the
-            // popup shows through as a 1px ring. Every destructive
-            // confirmation in this app carries the same `border-0`.
-            className="border-0"
             onClick={() => {
               onOpenChange(false);
               void archiveCard(card.id);
             }}
           >
-            Delete card
+            Delete issue
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
+  Clock01Icon,
   QuoteDownIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -21,9 +22,12 @@ import type {
   ConversationAgent,
   PermissionAnswer,
   Turn,
+  TurnFile,
   UserTurn,
 } from "#/../shared/conversation";
 import { splitHandoffText, splitSummary } from "#/../shared/conversation";
+import { sameParts, type TurnPart } from "#/../shared/exchanges";
+import { pickWords } from "#/../shared/pick";
 import {
   MessengerContext,
   QuoteOpener,
@@ -34,6 +38,7 @@ import {
   MarkdownBody,
   splitChatBlocks,
 } from "#/components/shared/common/markdown-body";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   IssuePill,
   issueMentions,
@@ -62,13 +67,22 @@ import {
   promptTokens,
   shouldRenderPromptMarkdown,
 } from "#/lib/prompt-markdown";
+import { placePicks } from "#/lib/prompt-picks";
 import { splitQuotes } from "#/lib/quote";
 import { cn } from "#/lib/utils";
 import { answerSources } from "#/lib/web-sources";
 import { useBoard } from "#/stores/board";
 import { AssistantActions, UserActions } from "./turn-view.actions";
-import { AttachmentChip, PlacedChip, PromptToken } from "./turn-view.chips";
+import {
+  AttachmentChip,
+  PlacedChip,
+  PromptToken,
+  SentPick,
+  type SentTurn,
+} from "./turn-view.chips";
 import { CompactionDivider } from "./turn-view.compaction";
+import { TurnEdits } from "./turn-view.edits";
+import { ExchangeLine } from "./turn-view.exchange";
 import { HandoffDivider } from "./turn-view.handoff";
 import { LaunchedSessionCard } from "./turn-view.launched-session";
 import { launchedSessions } from "./turn-view.launched-session.utils";
@@ -77,6 +91,7 @@ import { Aside, Bubble, LeftRow, messageParts } from "./turn-view.messenger";
 import { PeerTurnView } from "./turn-view.peer";
 import { ToolPullCard } from "./turn-view.pull-cards";
 import { pullsInCalls } from "./turn-view.pull-cards.utils";
+import { RollDivider } from "./turn-view.roll";
 import { SourcesButton, SourcesList } from "./turn-view.sources";
 import { ToolGroup, WorkingRow } from "./turn-view.tool-group";
 
@@ -191,6 +206,7 @@ function PromptText({
 export function UserBubble({
   text,
   attachments,
+  turn = null,
   time,
   fullTime,
   pending,
@@ -198,10 +214,12 @@ export function UserBubble({
 }: {
   text: string;
   attachments: Attachment[];
+  /** Its turn in the transcript; none while it is still being sent. */
+  turn?: SentTurn | null;
   time: string | null;
   fullTime?: string | null;
-  /** Sent from here, not in the transcript yet: queued or starting. */
-  pending?: string;
+  /** Sent from here, not in the transcript yet; `Queued` for the next step. */
+  pending?: "Sending" | "Queued";
   /**
    * The few words a conductor or run lead gave it (BE-06): shown as the
    * bubble's title, its text folded under it until opened.
@@ -223,12 +241,15 @@ export function UserBubble({
     return () => el.removeEventListener("beforematch", onBeforeMatch);
   }, [summary]);
   const { quotes, rest } = splitQuotes(text);
-  const body = rest.trim();
-  const placement = useMemo(
-    () => placeAttachments(body, attachments),
-    [body, attachments],
-  );
-  const above = attachments.filter((_, index) => !placement.used.has(index));
+  const whole = rest.trim();
+  // FE-288: a picked element is a tile, never its raw block nor a chip.
+  const {
+    words: body,
+    picks,
+    attachments: files,
+  } = useMemo(() => placePicks(whole, attachments), [whole, attachments]);
+  const placement = useMemo(() => placeAttachments(body, files), [body, files]);
+  const above = files.filter((_, index) => !placement.used.has(index));
   const useMarkdown =
     !folded && shouldRenderPromptMarkdown(body, placement.at.size > 0);
   const segments = useMemo(
@@ -241,9 +262,11 @@ export function UserBubble({
     [useMarkdown, body, maskText],
   );
   const bubbleClass = messenger
-    ? `${OWN_BUBBLE} rounded-[18px] px-3.5 py-2`
-    : "bg-muted rounded-2xl px-3.5 py-2.5 dark:bg-foreground/[0.07]";
-  const hasBubbleChrome = Boolean(summary || (!folded && above.length > 0));
+    ? `${OWN_BUBBLE} rounded-[18px] px-3 py-2`
+    : "bg-muted rounded-2xl px-3 py-2.5 dark:bg-foreground/[0.07]";
+  const hasBubbleChrome = Boolean(
+    summary || (!folded && (above.length > 0 || picks.length > 0)),
+  );
   const leadingBlocks =
     hasBubbleChrome && segments?.[0]?.kind === "blocks"
       ? segments[0].blocks
@@ -341,6 +364,15 @@ export function UserBubble({
                   </span>
                 </button>
               )}
+              {!folded &&
+                picks.map((pick, index) => (
+                  <SentPick
+                    // biome-ignore lint/suspicious/noArrayIndexKey: picks are positional and never reorder.
+                    key={index}
+                    pick={pick}
+                    turn={turn}
+                  />
+                ))}
               {!folded && above.length > 0 && (
                 <div className="flex flex-wrap justify-end gap-1.5">
                   {above.map((attachment, index) => (
@@ -416,31 +448,32 @@ export function UserBubble({
         </div>
       </div>
       {pending ? (
-        // Signal's "sending" mark: a dashed ring turning slowly, then the word.
+        // The sending spinner, then the word. A clock that stands still for
+        // one the agent has yet to come to.
         <span
           role="status"
           className="text-muted-foreground flex h-8 items-center gap-1.5 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
         >
-          <svg
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeDasharray="5 3.2"
-            className="size-3 shrink-0 animate-spin [animation-duration:2.4s] motion-reduce:animate-none"
-            aria-hidden="true"
-          >
-            <circle cx="7" cy="7" r="5.5" />
-          </svg>
-          {pending.replace(/\s*(…|\.{3})$/, "")}
+          {pending === "Queued" ? (
+            <HugeiconsIcon
+              icon={Clock01Icon}
+              className="size-3 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : (
+            <Spinner kind="sending" className="size-3" />
+          )}
+          {pending}
         </span>
       ) : (
         <UserActions
           text={text}
           time={time}
           fullTime={fullTime}
-          onSave={() => downloadMarkdown(text, fileNameFor(text, "prompt"))}
+          onSave={() =>
+            downloadMarkdown(text, fileNameFor(pickWords(text), "prompt"))
+          }
         />
       )}
     </div>
@@ -461,6 +494,7 @@ export interface TurnHandlers {
 
 function AssistantView({
   turn,
+  parts,
   delta,
   live,
   since,
@@ -470,6 +504,8 @@ function AssistantView({
   forking,
 }: {
   turn: AssistantTurn;
+  /** Its blocks without the messages it sent across projects (FE-301). */
+  parts?: TurnPart[];
   delta: string;
   live: boolean;
   since: string | null;
@@ -480,13 +516,17 @@ function AssistantView({
 }) {
   // Streamed text joins the turn's last text, or starts a new one. The app's
   // envelopes never show, not even half-streamed (FE-91/U2).
-  const blocks = turn.blocks.map((block) =>
+  const blocks = (parts ?? turn.blocks).map((block) =>
     block.type === "text" && block.text.includes("<lanework_")
       ? { ...block, text: withoutEnvelopes(block.text, false) }
       : block,
   );
   if (delta) {
-    const last = blocks[blocks.length - 1];
+    // Its last text, unless it did something since that is drawn elsewhere.
+    const last =
+      turn.blocks.at(-1)?.type === "text"
+        ? blocks[blocks.length - 1]
+        : undefined;
     const before = last?.type === "text" ? last.text : "";
     const joined = withoutEnvelopes(
       before + deltaAfterOpen(delta, before),
@@ -496,8 +536,15 @@ function AssistantView({
       blocks[blocks.length - 1] = { type: "text", text: joined };
     else blocks.push({ type: "text", text: joined });
   }
-  const text = turnText({ ...turn, blocks });
+  const text = turnText({
+    ...turn,
+    blocks: blocks.filter((block) => block.type !== "exchange"),
+  });
   const lastIndex = blocks.length - 1;
+  // Which of its texts each one is: a block's own name, as an exchange's line
+  // comes between two of them and goes (FE-301).
+  let texts = 0;
+  const nth = blocks.map((block) => (block.type === "text" ? texts++ : texts));
   // Its tools say "Working" while they are the last thing of it, between two
   // calls as well; after its words, a row of its own does, unless those
   // words end the turn (the row came and went under every answer).
@@ -505,7 +552,7 @@ function AssistantView({
     live &&
     !turn.said &&
     !delta &&
-    lastIndex >= 0 &&
+    turn.blocks.length > 0 &&
     blocks[lastIndex]?.type !== "tools";
   // The pages it stands on, once it is written: its searches and fetches,
   // and the links in its text.
@@ -517,7 +564,15 @@ function AssistantView({
   const sourcesId = useId();
   const messenger = useContext(MessengerContext);
   const { maskText } = useBroadcast();
-  const actions = !turn.open && (
+  // A reply that only sent messages says nothing to copy, save or answer.
+  const silent =
+    parts !== undefined &&
+    blocks.every(
+      (block) =>
+        block.type === "exchange" ||
+        (block.type === "text" && !block.text.trim()),
+    );
+  const actions = !turn.open && !silent && (
     <AssistantActions
       text={text}
       time={relativeClock(turn.endedAt ?? turn.at)}
@@ -539,6 +594,15 @@ function AssistantView({
       }
     />
   );
+  // The files it edited (FE-284), after its words and before its actions.
+  const edits = !turn.open && turn.files && turn.files.length > 0 && (
+    <TurnEdits
+      files={turn.files}
+      turn={turn.id}
+      slug={slug}
+      conversation={conversation}
+    />
+  );
   if (messenger) {
     // FE-213: each paragraph a bubble; the tools and cards between them
     // small, under the bubbles; the mark beside each cluster's last.
@@ -558,17 +622,27 @@ function AssistantView({
             if (segment.kind === "card") {
               entries.push({
                 kind: "card",
-                key: `card-${index}-${at}-${segAt}`,
+                key: `card-${nth[index]}-${at}-${segAt}`,
                 block: segment.block,
               });
             } else {
               entries.push({
                 kind: "bubble",
-                key: `text-${index}-${at}-${segAt}`,
+                key: `text-${nth[index]}-${at}-${segAt}`,
                 blocks: segment.blocks,
               });
             }
           });
+        });
+      else if (block.type === "exchange")
+        entries.push({
+          kind: "aside",
+          key: block.exchange.messages[0]?.id ?? `exchange-${index}`,
+          node: (
+            <div className="max-w-[78%] min-w-0">
+              <ExchangeLine exchange={block.exchange} />
+            </div>
+          ),
         });
       else if (block.type === "tools") {
         const key = block.calls[0]?.id ?? `tools-${index}`;
@@ -656,6 +730,7 @@ function AssistantView({
             <WorkingRow since={since} />
           </Aside>
         )}
+        {edits && <Aside>{edits}</Aside>}
         {actions && <Aside>{actions}</Aside>}
         {!turn.open && sourcesOpen && sources.length > 0 && (
           <Aside>
@@ -672,8 +747,7 @@ function AssistantView({
           if (!block.text.trim()) return null;
           return (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: a turn's blocks only grow at the end — the index is the block's identity.
-              key={`text-${index}`}
+              key={`text-${nth[index]}`}
               data-find-text=""
               className="min-w-0"
             >
@@ -727,11 +801,19 @@ function AssistantView({
             </div>
           );
         }
+        if (block.type === "exchange")
+          return (
+            <ExchangeLine
+              key={block.exchange.messages[0]?.id ?? `exchange-${index}`}
+              exchange={block.exchange}
+            />
+          );
         // A permission waiting is asked where the prompt is typed
         // (conversation-view), as a question is; an answered one is gone.
         return null;
       })}
       {pending && <WorkingRow since={since} />}
+      {edits}
       {actions}
       {!turn.open && sourcesOpen && sources.length > 0 && (
         <SourcesList id={sourcesId} sources={sources} />
@@ -739,6 +821,20 @@ function AssistantView({
     </div>
   );
 }
+
+/** A sub-agent may edit on after its turn ended: the files can change. */
+const sameFiles = (a: TurnFile[] = [], b: TurnFile[] = []) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((file, at) => {
+      const other = b[at];
+      return (
+        file.path === other?.path &&
+        file.op === other.op &&
+        file.added === other.added &&
+        file.removed === other.removed
+      );
+    }));
 
 /**
  * One turn of the chat, memoized.
@@ -752,6 +848,7 @@ function AssistantView({
 export const TurnView = memo(
   function TurnView({
     turn,
+    parts,
     delta,
     live = false,
     since = null,
@@ -763,6 +860,8 @@ export const TurnView = memo(
     compacted = false,
   }: {
     turn: Turn;
+    /** What to draw of a reply that sent messages to other projects. */
+    parts?: TurnPart[];
     delta: string;
     /** The agent is at work on this turn right now: it says "Working". */
     live?: boolean;
@@ -793,7 +892,11 @@ export const TurnView = memo(
     if (turn.role === "handoff")
       return (
         <div data-turn={turn.id} className={dim}>
-          <HandoffDivider turn={turn} />
+          {turn.rolled ? (
+            <RollDivider at={turn.at} handoff={turn.rolled.handoff} />
+          ) : (
+            <HandoffDivider turn={turn} />
+          )}
         </div>
       );
     // FE-169: a message another Claude session sent here.
@@ -820,6 +923,7 @@ export const TurnView = memo(
       >
         <AssistantView
           turn={turn}
+          parts={parts}
           delta={delta}
           live={live}
           since={since}
@@ -841,7 +945,8 @@ export const TurnView = memo(
       a.live !== b.live ||
       a.since !== b.since ||
       a.forking !== b.forking ||
-      a.compacted !== b.compacted
+      a.compacted !== b.compacted ||
+      !sameParts(a.parts, b.parts)
     )
       return false;
     if (a.turn === b.turn) return true;
@@ -857,7 +962,8 @@ export const TurnView = memo(
       return (
         a.turn.endedAt === b.turn.endedAt &&
         a.turn.blocks.length === b.turn.blocks.length &&
-        a.turn.usage?.output === b.turn.usage?.output
+        a.turn.usage?.output === b.turn.usage?.output &&
+        sameFiles(a.turn.files, b.turn.files)
       );
     }
     if (a.turn.role === "compaction" && b.turn.role === "compaction")
@@ -869,6 +975,7 @@ export const TurnView = memo(
     if (a.turn.role === "handoff" && b.turn.role === "handoff") {
       const after = b.turn.from;
       return (
+        a.turn.rolled?.handoff === b.turn.rolled?.handoff &&
         a.turn.to.model === b.turn.to.model &&
         a.turn.from.length === after.length &&
         a.turn.from.every((side, at) => side.model === after[at]?.model)
@@ -888,6 +995,7 @@ function UserTurnView({ turn }: { turn: UserTurn }) {
     <UserBubble
       text={titled?.text ?? text}
       attachments={turn.attachments}
+      turn={turn}
       time={relativeClock(turn.at)}
       fullTime={fullDateTime(turn.at)}
       summary={titled?.summary}

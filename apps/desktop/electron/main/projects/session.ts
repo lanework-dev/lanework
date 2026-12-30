@@ -228,7 +228,7 @@ export function forgetList(): void {
  * The folder a terminal for `key` opens in (FE-19/D7).
  *
  * NOTE: Resolved HERE, from the links this process wrote down, never from the
- * renderer. The terminal panel names a project and nothing else, so a
+ * renderer. A new terminal names a project and nothing else, so a
  * renderer cannot open a shell in a folder of its choosing.
  *
  * @param key The cloud id or, for a service that sends none, the slug — the
@@ -287,6 +287,25 @@ export async function knownProject(
   const bySlug = await localKnown(key, true);
   if (bySlug) return { record: LOCAL_RECORD, project: bySlug };
   throw new Error("That project is not on this account.");
+}
+
+/**
+ * Whether this window may read boards at all: a credential on disk, or local
+ * mode. From the two files alone, so it asks the service nothing.
+ */
+export async function mayReadBoards(): Promise<boolean> {
+  return Boolean(await readRecord()) || (await readLocalMode());
+}
+
+/**
+ * The projects this process already knows: the list the last `load` read,
+ * and the local boards. Asks the service nothing; empty when signed out.
+ */
+export async function projectsInHand(): Promise<Project[]> {
+  if (!(await mayReadBoards())) return [];
+  const record = await readRecord();
+  const cloud = record ? (cachedList(record) ?? []) : [];
+  return [...cloud, ...(await localList())];
 }
 
 /**

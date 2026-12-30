@@ -1,3 +1,4 @@
+import { ThemeChoice } from "#/components/shared/common/theme-choice";
 import { SettingsPage } from "#/components/shared/settings/settings-page";
 import { Switch } from "#/components/ui/switch";
 import { useBroadcast } from "#/hooks/use-broadcast";
@@ -12,7 +13,6 @@ import {
   UiFontPreview,
 } from "./font-previews";
 import { InterfaceScaleToggle } from "./interface-scale-toggle";
-import { ThemeToggle } from "./theme-toggle";
 
 export function AppearanceSection() {
   const groupProjects = usePreferences((state) => state.groupProjects);
@@ -25,15 +25,16 @@ export function AppearanceSection() {
       description="Theme, accent colour, fonts and the project list."
       sections={[
         {
-          // One row each, as the accent's (FE-145): onboarding keeps the
-          // large previews; the code preview sits under the fonts it shows.
+          // One row each, as the accent's (FE-145): the theme's previews are
+          // onboarding's, smaller; the code preview sits under the fonts it
+          // shows.
           title: "Theme",
           rows: [
             {
               label: "Theme",
               description: "Light, dark, or as macOS is set.",
               keywords: "theme dark light system mode appearance",
-              control: <ThemeToggle />,
+              control: <ThemeChoice name="settings-theme" size="sm" />,
             },
             {
               label: "Accent colour",

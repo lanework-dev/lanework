@@ -23,7 +23,9 @@ import {
 } from "#/components/ui/preview-card";
 import { Skeleton } from "#/components/ui/skeleton";
 import { useProjectKey } from "#/hooks/use-project-key";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
+import { foldHolding } from "./turn-view.utils";
 
 /** How long a pointer rests on a row before its card opens, as the rail's. */
 const OPEN_MS = 500;
@@ -40,12 +42,21 @@ const AGENT_NAMES: Record<ThreadPart["agent"], string> = {
  * now: an older one outside its window stays where it is.
  */
 function showInChat(part: ThreadPart): boolean {
-  if (!part.firstTurn) return false;
-  const node = document.querySelector(
-    `[data-turn="${CSS.escape(part.firstTurn)}"]`,
-  );
-  if (!node) return false;
-  node.scrollIntoView({ behavior: "smooth", block: "start" });
+  const { firstTurn } = part;
+  if (!firstTurn) return false;
+  const show = () => {
+    const node = document.querySelector(
+      `[data-turn="${CSS.escape(firstTurn)}"]`,
+    );
+    node?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+    return node !== null;
+  };
+  if (show()) return true;
+  // A message folded into its exchange's line (FE-301): unfolded first.
+  const fold = foldHolding(document, firstTurn);
+  if (!fold) return false;
+  fold.dispatchEvent(new Event("beforematch"));
+  requestAnimationFrame(show);
   return true;
 }
 
@@ -110,12 +121,7 @@ export function ThreadRow({
           />
         </button>
       </li>
-      <PreviewCardContent
-        side="left"
-        align="start"
-        sideOffset={8}
-        className="ring-foreground/[0.06] shadow-[0_6px_20px_-6px_rgb(0_0_0/0.14)] dark:ring-foreground/10"
-      >
+      <PreviewCardContent side="left" align="start" sideOffset={8}>
         {project && (
           <ThreadPartCard
             project={project}
@@ -207,7 +213,7 @@ function ThreadPartCard({
       <ul className="flex flex-col gap-1.5">
         <Line icon={<AgentMark kind={part.agent} className="size-3.5" />}>
           {AGENT_NAMES[part.agent]}
-          {model && <span className="text-muted-foreground/70"> {model}</span>}
+          {model && <span className="text-muted-foreground"> {model}</span>}
         </Line>
         {part.forkOf && (
           <Line icon={<Icon icon={GitForkIcon} />}>

@@ -69,7 +69,7 @@ function PermissionNotice({
   return (
     <div
       role="alert"
-      className="bg-card shadow-card flex items-center justify-between gap-6 rounded-xl px-4 py-3.5"
+      className="bg-card shadow-card flex items-center justify-between gap-6 rounded-xl px-4 py-3"
     >
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-sm font-medium">
@@ -315,9 +315,9 @@ function AllProjectsNotifications({ scope }: { scope: React.ReactNode }) {
             {
               label: "Needs your input",
               description:
-                "Get notified when Claude, Codex or OpenCode asks a question or needs permission.",
+                "Get notified when Claude, Codex or OpenCode asks a question or needs permission, or a prompt from a paired phone waits for approval.",
               keywords:
-                "input waiting question ask permission approve allow agent claude codex blocked",
+                "input waiting question ask permission approve allow agent claude codex blocked phone mobile prompt",
               control: (
                 <DeliverySelect
                   kind="input"

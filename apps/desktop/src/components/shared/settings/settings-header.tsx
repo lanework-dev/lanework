@@ -20,6 +20,7 @@ import {
 } from "#/components/ui/popover";
 import { settingsTitle } from "#/lib/settings-catalog";
 import { useBoard } from "#/stores/board";
+import { useHarnessInstalled } from "#/stores/harness";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
 
 const PROJECT_PAGE = /^\/settings\/projects\/([^/]+)\/?$/;
@@ -27,17 +28,17 @@ const PROJECT_PAGE = /^\/settings\/projects\/([^/]+)\/?$/;
 const HARNESS_PAGE = /^\/settings\/harness\/([^/]+)\/?$/;
 
 const CRUMB =
-  "text-muted-foreground shrink-0 text-[length:calc(14px*var(--lw-font-scale,1))] leading-5";
+  "text-muted-foreground shrink-0 text-[length:calc(14px*var(--lw-font-scale,1))] leading-6";
 const SLASH =
-  "text-muted-foreground/60 shrink-0 text-[length:calc(14px*var(--lw-font-scale,1))] leading-5";
+  "text-muted-foreground/60 shrink-0 text-[length:calc(14px*var(--lw-font-scale,1))] leading-6";
 const TITLE =
-  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] leading-5 font-semibold";
+  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] leading-6 font-semibold";
 
 /**
  * The last crumb on a CLI's page (FE-161): its mark and name, a menu that
  * goes straight to another CLI's page.
  *
- * The menu is the project switcher's: a `PopoverContent variant="menu"` of
+ * The menu is the project switcher's: a `PopoverContent layout="list"` of
  * option rows (`MENU_OPTION`) with the same rail hover, so both crumbs open
  * the same surface. ↑ ↓ walk the rows, Enter picks, Esc closes and returns
  * focus to the crumb.
@@ -51,6 +52,7 @@ function HarnessSwitcher({
 }) {
   const navigate = useNavigate();
   const enabled = useEnabledHarnesses();
+  const installed = useHarnessInstalled();
   const [open, setOpen] = useState(false);
   const current = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -85,7 +87,7 @@ function HarnessSwitcher({
           />
         </PopoverTrigger>
         <PopoverContent
-          variant="menu"
+          layout="list"
           align="start"
           initialFocus={current}
           className="min-w-52 p-1"
@@ -129,7 +131,10 @@ function HarnessSwitcher({
                     className="size-4 shrink-0"
                   />
                   <span className="truncate">{HARNESS_NAMES[agent]}</span>
-                  <HarnessStateBadge on={enabled[agent]} />
+                  <HarnessStateBadge
+                    on={enabled[agent]}
+                    installed={installed(agent) ?? true}
+                  />
                   {agent === cli && (
                     <HugeiconsIcon
                       icon={Tick02Icon}

@@ -10,6 +10,7 @@ import { type ReactNode, useState } from "react";
 import type { Project } from "#/../shared/projects";
 import { isMovedProject } from "#/components/shared/auth/local-mode.utils";
 import localModeArt from "#/components/shared/auth/local-mode-art.jpg";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -174,14 +175,7 @@ export function SignInButton({
         onClick={() => void cancelSignIn()}
         title="Waiting for your browser. Click to cancel."
       >
-        <span
-          aria-hidden
-          className={cn(
-            "startup-loading-spinner size-3 rounded-full border-2",
-            variant === "default" &&
-              "[--spinner-color:var(--primary-foreground)]",
-          )}
-        />
+        <Spinner kind="scanning" className="size-3" />
         Waiting for browser…
       </Button>
     );
@@ -371,7 +365,7 @@ export function LocalIndicator({
               type="button"
               onClick={() => setOpen(true)}
               className={cn(
-                "text-muted-foreground hover:bg-rail-hover hover:text-foreground focus-visible:ring-accent-brand h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[length:calc(11.5px*var(--lw-font-scale,1))] font-medium transition-colors duration-150 outline-none focus-visible:ring-2",
+                "text-muted-foreground hover:bg-rail-hover hover:text-foreground focus-visible:ring-accent-brand h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[length:calc(11.5px*var(--lw-font-scale,1))] leading-5 font-medium transition-colors duration-150 outline-none focus-visible:ring-2",
                 local && error && "text-destructive hover:text-destructive",
                 className,
               )}
@@ -379,10 +373,7 @@ export function LocalIndicator({
           }
         >
           {local && busy ? (
-            <span
-              aria-hidden
-              className="startup-loading-spinner border-foreground/20 border-t-foreground/75 size-3 shrink-0 rounded-full border-[1.5px]"
-            />
+            <Spinner kind="scanning" className="text-foreground/75 size-3" />
           ) : (
             <HugeiconsIcon
               icon={LaptopIcon}

@@ -1,7 +1,10 @@
+import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { projectKeyOf } from "#/lib/project-key";
 import { useBoard } from "#/stores/board";
+import { closePage } from "#/stores/browser";
 import { useFiles } from "#/stores/files";
+import { islandConsumedEscape } from "#/stores/island";
 import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { useTerminal } from "#/stores/terminal";
 import { closeFileTab } from "./side-pane.files";
@@ -13,6 +16,7 @@ export function closeSidePaneTab(tab: SidePaneTab) {
     const project = projectKeyOf(useBoard.getState().projects, tab.slug);
     if (project) void useTerminal.getState().close(project, tab.sessionId);
   }
+  if (tab.kind === "browser") return closePage(tab.key);
   useSidePane.getState().closeTab(tab.key);
 }
 
@@ -24,6 +28,66 @@ function closeActive() {
   const { active, requestClose } = useFiles.getState();
   if (tab.kind === "files" && active) return requestClose([active]);
   closeSidePaneTab(tab);
+}
+
+const POPUP =
+  '[role="menu"][data-open], [role="listbox"][data-open], [role="dialog"][data-open], [role="alertdialog"][data-open]';
+const TOOLTIP = '[data-slot="tooltip-content"][data-open]';
+
+/**
+ * What puts an expanded side panel back beside the page, besides its button.
+ *
+ * - The page asked for: a new address, the one it already has (a notification
+ *   of the chat under the panel, ⌘N on New issue), or the rail's row of it.
+ *   Not an address the page only rewrites, as a new chat does once it has its
+ *   id.
+ * - Esc, when nothing nearer takes it: a terminal, a field, a pop-up, a turn
+ *   to stop.
+ */
+export function useShrinkSidePane(expanded: boolean) {
+  const router = useRouter();
+  useEffect(() => {
+    if (!expanded) return;
+    const shrink = () => useSidePane.getState().setExpanded(false);
+    const stop = router.history.subscribe(({ action }) => {
+      if (action.type !== "REPLACE") shrink();
+    });
+    // The history hears nothing of a move to where it is.
+    const stopSame = router.subscribe("onBeforeNavigate", ({ hrefChanged }) => {
+      if (!hrefChanged) shrink();
+    });
+    const onClick = ({ target }: MouseEvent) => {
+      if (
+        target instanceof Element &&
+        target.closest('.app-sidebar [aria-current="page"]')
+      )
+        shrink();
+    };
+    // On its way down: a pop-up is gone by the key's end.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (document.querySelector(POPUP)) return;
+      const [target] = event.composedPath();
+      if (target instanceof HTMLInputElement) return;
+      if (target instanceof Element && target.closest(".xterm")) return;
+      // A tooltip closes on it too and keeps it from the rest, but nobody means
+      // the tooltip: it is open over the very button that expanded the panel.
+      const tooltip = document.querySelector(TOOLTIP);
+      // Once all have heard it: a chat stops its turn on the same key.
+      window.setTimeout(() => {
+        if (islandConsumedEscape.has(event)) return;
+        if (tooltip || !event.defaultPrevented) shrink();
+      });
+    };
+    document.addEventListener("click", onClick);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      stop();
+      stopSame();
+      document.removeEventListener("click", onClick);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [expanded, router]);
 }
 
 /**

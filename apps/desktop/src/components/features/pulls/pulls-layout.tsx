@@ -1,12 +1,8 @@
 import { Outlet, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { usePanelRef } from "react-resizable-panels";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
+import { useListDetail } from "#/hooks/use-list-detail";
+import { useReturnTo } from "#/hooks/use-return-to";
 import { useLayout } from "#/stores/layout";
 import { usePulls } from "#/stores/pulls";
 import { PullsList } from "./pulls-list";
@@ -22,21 +18,30 @@ export function PullsLayout() {
   const { slug } = useParams({ from: "/_app/w/$slug/inbox/pulls" });
   // The state filter goes from the URL into the read, not over what came
   // back: a merged pull request is not in the open list to be filtered out of.
-  const { status } = useSearch({ from: "/_app/w/$slug/inbox/pulls" });
+  const { tab, status } = useSearch({ from: "/_app/w/$slug/inbox/pulls" });
   const open = usePulls((state) => state.open);
   const refresh = usePulls((state) => state.refresh);
   const watch = usePulls((state) => state.watch);
   const focusMode = useLayout((state) => state.focusMode);
   const exitFocusMode = useLayout((state) => state.exitFocusMode);
-  const listRef = usePanelRef();
+  const { number = null } = useParams({ strict: false });
+  const returnTo = useReturnTo();
 
   // NOTE: Inbox's layout, shared with its Issues tab. Pull requests and
   // Issues are two tabs over one list column (FE-203), so the column keeps
   // its width when the tab changes.
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:inbox",
-    ["list", "detail"],
-  );
+  const control = useListDetail({
+    id: "lanework:inbox",
+    open: number,
+    back: "Back to the pull requests",
+    onBack: () =>
+      returnTo({
+        to: "/w/$slug/inbox/pulls",
+        params: { slug },
+        search: { tab, status },
+      }),
+  });
+  const listRef = control.panelRef;
 
   useEffect(() => {
     void open(slug, status);
@@ -63,39 +68,29 @@ export function PullsLayout() {
     else panel.expand();
   }, [focusMode, listRef]);
 
+  // Back on a narrow page's list: it has no toggle to leave the mode with.
+  const listOnly = control.narrow === true && !control.reading;
+  useEffect(() => {
+    if (focusMode && listOnly) exitFocusMode();
+  }, [focusMode, listOnly, exitFocusMode]);
+
   return (
-    <ResizablePanelGroup
-      id="lanework:inbox"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-    >
-      <ResizablePanel
-        id="list"
-        data-list-column=""
-        panelRef={listRef}
-        defaultSize="340px"
-        minSize="280px"
-        maxSize="45%"
-        collapsible
-        collapsedSize="0px"
-        groupResizeBehavior="preserve-pixel-size"
-      >
+    <ListDetail
+      control={control}
+      handle="Resize pull request list"
+      collapsible
+      list={
         <aside
           aria-label="Pull requests"
           className="flex h-full min-h-0 flex-col"
         >
           <PullsList />
         </aside>
-      </ResizablePanel>
-      <ResizableHandle aria-label="Resize pull request list" />
-
-      {/* One panel for the whole pull request. The file tree is a panel
-          inside it, below the title row, so the header spans the width it
-          describes and the tree begins where the diff does (see
-          `PullDetail`). */}
-      <ResizablePanel id="detail" minSize="40%">
-        <Outlet />
-      </ResizablePanel>
-    </ResizablePanelGroup>
+      }
+      // One panel for the whole pull request. The file tree is a panel
+      // inside it, below the title row, so the header spans the width it
+      // describes and the tree begins where the diff does (see `PullDetail`).
+      detail={<Outlet />}
+    />
   );
 }

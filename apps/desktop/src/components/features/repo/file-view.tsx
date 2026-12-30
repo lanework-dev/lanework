@@ -1,11 +1,19 @@
 // The editor side of Repository › Files: tabs, the open file's header, and
 // the file itself. A text file is editable (`file-editor.tsx`, loaded on
 // demand); images, binaries and files too large stay read-only.
-import { FileViewIcon, UndoIcon } from "@hugeicons/core-free-icons";
+import { UndoIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "cn";
-import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
-import { isOpenableUrl } from "#/../shared/conversation";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
+import { isPageFile } from "#/../shared/browser";
+import { OpenPageButton } from "#/components/shared/browser/open-page-button";
 import {
   type LinkRenderer,
   MarkdownBody,
@@ -18,6 +26,11 @@ import {
   FOOT_SPACE,
 } from "#/components/shared/conversation/floating-foot";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
+import { BackToList } from "#/components/shared/navigation/list-detail";
+import {
+  MarkdownToggle,
+  WebLink,
+} from "#/components/shared/repo/markdown-file";
 import { RepoMessage } from "#/components/shared/repo/repo-empty";
 import {
   Alert,
@@ -31,6 +44,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { PageContext } from "#/hooks/use-covered";
 import { fileSize } from "#/lib/file-size";
 import { resolveRepoLink } from "#/lib/repo-link";
 import { desktopSurface } from "#/server/desktop";
@@ -52,12 +66,12 @@ const STATUS_LETTER: Record<WorktreeFileStatus, string> = {
 };
 
 const STATUS_TONE: Record<WorktreeFileStatus, string> = {
-  added: "text-emerald-600 dark:text-emerald-400",
-  modified: "text-amber-600 dark:text-amber-400",
-  deleted: "text-rose-600 dark:text-rose-400",
+  added: "text-emerald-800 dark:text-emerald-400",
+  modified: "text-amber-800 dark:text-amber-400",
+  deleted: "text-rose-700 dark:text-rose-400",
   renamed: "text-violet-600 dark:text-violet-400",
-  untracked: "text-emerald-600 dark:text-emerald-400",
-  conflicted: "text-rose-600 dark:text-rose-400",
+  untracked: "text-emerald-800 dark:text-emerald-400",
+  conflicted: "text-rose-700 dark:text-rose-400",
 };
 
 /** The editor's code, fetched the first time a text file opens. */
@@ -70,24 +84,29 @@ function basename(path: string): string {
 }
 
 function FileHeader({
+  slug,
   path,
   status,
   markdown,
+  rendered,
   size,
   floating,
 }: {
+  slug: string;
   path: string;
   status: WorktreeFileStatus | undefined;
   markdown: boolean;
+  /** A Markdown file shows its page, not its source. */
+  rendered: boolean;
   /** The file's size on disk, in bytes; null until it is read. */
   size: number | null;
   /** Over the foot of the file, not a row above it. */
   floating: boolean;
 }) {
-  const rendered = useFiles((state) => state.rendered[path] === true);
-  const toggleRendered = useFiles((state) => state.toggleRendered);
+  const setRendered = useFiles((state) => state.setRendered);
   const dirty = useFiles((state) => state.buffers[path]?.dirty === true);
   const revert = useFiles((state) => state.revert);
+  const folder = useFiles((state) => state.folder);
 
   return (
     <div
@@ -97,6 +116,7 @@ function FileHeader({
           : "border-editor-rule flex h-9 shrink-0 items-center gap-2 border-b px-3"
       }
     >
+      <BackToList className="-ml-1.5 size-7" />
       <nav
         aria-label="File path"
         className="text-muted-foreground flex min-w-0 flex-1 items-center gap-1 text-xs"
@@ -137,29 +157,13 @@ function FileHeader({
       {/* Reveal, Copy Path and the file's changes live in the tree's menu;
           the header keeps what acts on the view. */}
       {markdown && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Preview"
-                aria-pressed={rendered}
-                onClick={() => toggleRendered(path)}
-                className={cn(rendered && "bg-accent text-accent-foreground")}
-              />
-            }
-          >
-            <HugeiconsIcon
-              icon={FileViewIcon}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </TooltipTrigger>
-          <TooltipContent>
-            {rendered ? "Show the source" : "Preview the Markdown"}
-          </TooltipContent>
-        </Tooltip>
+        <MarkdownToggle
+          rendered={rendered}
+          onRendered={(next) => setRendered(path, next)}
+        />
+      )}
+      {size !== null && isPageFile(path) && (
+        <OpenPageButton slug={slug} file={{ folder, path }} />
       )}
       {size !== null && (
         <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
@@ -332,29 +336,7 @@ function useFileLinks(from: string): LinkRenderer {
     () => (span) => {
       const target = resolveRepoLink(span.href, from);
       if (target.kind === "web") {
-        if (!isOpenableUrl(target.url)) return span.text;
-        return (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={() =>
-                    void window.desktop?.conversation
-                      .openLink(target.url)
-                      .catch(() => {
-                        // Main refused the address; there is nothing to open.
-                      })
-                  }
-                  className="text-accent-brand decoration-accent-brand/40 hover:decoration-accent-brand cursor-pointer text-left underline underline-offset-2"
-                />
-              }
-            >
-              {span.text}
-            </TooltipTrigger>
-            <TooltipContent>{target.url}</TooltipContent>
-          </Tooltip>
-        );
+        return <WebLink text={span.text} url={target.url} />;
       }
       if (target.kind === "plain") return span.text;
       return (
@@ -384,8 +366,8 @@ export function FileView({
   const failed = useFiles((state) =>
     active ? state.viewErrors[active] : undefined,
   );
-  const rendered = useFiles((state) =>
-    active ? state.rendered[active] === true : false,
+  const chosen = useFiles((state) =>
+    active ? state.rendered[active] : undefined,
   );
   const slugNow = useFiles((state) => state.slug);
   const folder = useFiles((state) => state.folder);
@@ -394,6 +376,10 @@ export function FileView({
     active ? state.buffers[active]?.text : undefined,
   );
 
+  const onPage = useContext(PageContext);
+  // The side panel is for reading beside a chat, so Markdown opens as its
+  // page there; the Files page is for editing and opens the source.
+  const rendered = chosen ?? !onPage;
   const link = useFileLinks(active ?? "");
 
   if (!active)
@@ -451,19 +437,13 @@ export function FileView({
     );
   else if (bufferText === undefined)
     body = <DocumentSkeleton label="Reading the file" code />;
-  else if (pinned && pinned === storeActive)
-    // Two editors on one buffer would each save over what the other typed.
-    body = (
-      <RepoMessage
-        title="Open on the Files page"
-        description="Edit it there. It comes back here when that page shows another file."
-      />
-    );
   else {
-    // NOTE: The side panel's editor has a key of its own. Pierre throws when
-    // two editors hold one key, and the panel's and the Files page's can
-    // overlap for a moment while the route changes.
-    const editKey = `${floating ? "pane:" : ""}${slugNow ?? slug}#${folder}:${active}`;
+    // NOTE: The page, the side panel's Files and its file tabs each have a
+    // key of their own: Pierre throws when two editors hold one key, and the
+    // page's file may be in the panel too. They are kept in step by their
+    // one buffer (`file-editor.tsx`).
+    const place = onPage ? "" : floating ? "pane:" : "pane-files:";
+    const editKey = `${place}${slugNow ?? slug}#${folder}:${active}`;
     body = (
       <Suspense fallback={<DocumentSkeleton label="Opening the editor" code />}>
         <FileEditor
@@ -478,16 +458,22 @@ export function FileView({
 
   const header = (
     <FileHeader
+      slug={slug}
       path={active}
       status={status}
       markdown={markdown && view?.kind === "text"}
+      rendered={rendered}
       size={view && view.kind !== "missing" ? view.size : null}
       floating={floating}
     />
   );
 
   return (
-    <div className="bg-editor relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      // Its header is the card's first row where the tree is away (app.css).
+      data-list-head={floating ? undefined : ""}
+      className="bg-editor relative flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {!floating && header}
       {view?.kind === "text" && <ConflictBanner path={active} />}
       {body}

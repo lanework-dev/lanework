@@ -131,7 +131,7 @@ async function openIssue(page: Page): Promise<string[]> {
     }),
   ).toBeVisible();
   await page.goto("app://lanework/w/cloud-project/issues/FE-11");
-  await expect(page.getByLabel("Card title")).toHaveValue("Example issue");
+  await expect(page.getByLabel("Issue title")).toHaveValue("Example issue");
   return errors;
 }
 
@@ -157,7 +157,7 @@ test("the title stays in view as row two while the issue scrolls", async () => {
   try {
     const page = await app.firstWindow();
     await openIssue(page);
-    const title = page.getByLabel("Card title");
+    const title = page.getByLabel("Issue title");
     const initialY = (await title.boundingBox())?.y;
     const size = () => title.evaluate((el) => getComputedStyle(el).fontSize);
     const initialSize = await size();
@@ -194,6 +194,64 @@ test("the title stays in view as row two while the issue scrolls", async () => {
       .getByText("Paragraph 1 of a long description.", { exact: true })
       .scrollIntoViewIfNeeded();
     await expect.poll(size).toBe(initialSize);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+test("FE-313: a narrow page shows the list or the issue, and New issue keeps its details in a sheet", async () => {
+  const plane = await startStubPlane({ projects });
+  plane.setBoard("ws-cloud-project", board);
+  const profile = await mkdtemp(join(tmpdir(), "lanew-issue-narrow-"));
+  const home = join(profile, "home");
+  await seedCredential(home, plane.origin);
+  const app = await electron.launch({
+    args: [process.cwd()],
+    env: launchEnv({ profile, home, apiUrl: plane.origin }),
+  });
+  try {
+    const page = await app.firstWindow();
+    // The Electron window's minimum size.
+    await page.setViewportSize({ width: 900, height: 560 });
+    // An address opened directly lands on the issue.
+    const errors = await openIssue(page);
+    const list = page.getByRole("complementary", {
+      name: "Issues",
+      exact: true,
+    });
+    const back = page.getByRole("button", { name: "Back to the issues" });
+    await expect(list).toHaveCount(0);
+
+    await back.click();
+    await expect(page).toHaveURL(/\/issues(\?|$)/);
+    await expect(list).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await expect(list.getByRole("link", { name: /FE-11/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(back).toBeFocused();
+
+    // As narrow as the side panel makes it.
+    await page.setViewportSize({ width: 660, height: 560 });
+    await page.goto("app://lanework/w/cloud-project/issues/new");
+    await page.getByLabel("Issue title").fill("Half typed");
+    const details = page.getByRole("button", { name: "Details" });
+    const rail = page.getByRole("complementary", { name: "Issue properties" });
+    await expect(rail).toHaveCount(0);
+    await details.click();
+    await expect(rail).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rail).toHaveCount(0);
+    await expect(details).toBeFocused();
+
+    // Wide again: both columns, the rail docked, the words still there.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(list).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(details).toHaveCount(0);
+    await expect(page.getByLabel("Issue title")).toHaveValue("Half typed");
+    expect(errors).toEqual([]);
   } finally {
     await app.close();
     await plane.close();
@@ -462,12 +520,88 @@ test("a checkpoint shows where the agent stopped and copies the resume command",
 
     // A card with no checkpoint draws nothing.
     await page.goto("app://lanework/w/cloud-project/issues/FE-12");
-    await expect(page.getByLabel("Card title")).toHaveValue(
+    await expect(page.getByLabel("Issue title")).toHaveValue(
       "Example sub-issue",
     );
     await expect(
       page.getByRole("region", { name: "Where the last agent stopped" }),
     ).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    await plane.close();
+    await removeProfile(profile);
+  }
+});
+
+// FE-292: the two ways out of review, in the issue's own header. Lanes are
+// found by role, so this board's keys are not the usual ones.
+test("an issue in review is approved or sent back from its header", async () => {
+  const plane = await startStubPlane({ projects });
+  const waiting = (id: string, taskId: string) =>
+    card({ id, taskId, title: `Waiting ${taskId}`, columnKey: "qa" });
+  plane.setBoard("ws-cloud-project", {
+    ...board,
+    columns: [
+      { key: "todo", name: "Todo", role: "start" },
+      { key: "doing", name: "Doing", role: "active" },
+      { key: "qa", name: "QA", role: "review" },
+      { key: "shipped", name: "Shipped", role: "done" },
+    ],
+    cards: [
+      card({
+        id: "i-1",
+        taskId: "FE-11",
+        title: "Example issue",
+        columnKey: "todo",
+      }),
+      waiting("i-2", "FE-12"),
+      waiting("i-3", "FE-13"),
+    ],
+  });
+  const profile = await mkdtemp(join(tmpdir(), "lanew-issue-review-"));
+  const home = join(profile, "home");
+  await seedCredential(home, plane.origin);
+  const app = await electron.launch({
+    args: [process.cwd()],
+    env: launchEnv({ profile, home, apiUrl: plane.origin }),
+  });
+  try {
+    const page = await app.firstWindow();
+    const errors = await openIssue(page);
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    const sendBack = page
+      .getByRole("article")
+      .getByRole("button", { name: "Request changes", exact: true });
+    // Not in review: neither is offered.
+    await expect(approve).toHaveCount(0);
+    await expect(sendBack).toHaveCount(0);
+
+    await page.goto("app://lanework/w/cloud-project/issues/FE-12");
+    await approve.click();
+    await expect
+      .poll(() => plane.readCard("ws-cloud-project", "i-2")?.columnKey)
+      .toBe("shipped");
+    await expect(approve).toHaveCount(0);
+
+    // Sent back, it asks why first, and nothing moves until it is told.
+    await page.goto("app://lanework/w/cloud-project/issues/FE-13");
+    await sendBack.click();
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("button", { name: /^Request changes/ }),
+    ).toBeDisabled();
+    expect(plane.readCard("ws-cloud-project", "i-3")?.columnKey).toBe("qa");
+    await dialog.getByLabel("What needs to change").fill("Cut it at 140.");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    const back = plane.readCard("ws-cloud-project", "i-3");
+    expect(back?.columnKey).toBe("doing");
+    expect(back?.changesRequested?.reason).toBe("Cut it at 140.");
+    await expect(
+      page.getByRole("region", { name: "Changes requested" }),
+    ).toContainText("Cut it at 140.");
+    await expect(sendBack).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await app.close();

@@ -16,6 +16,7 @@ import {
 import type { ToolCallFields, ToolContent } from "../acp/schema";
 import type { PermissionSubject } from "../permissions/matcher";
 import { cut, inputText } from "./transcript";
+import type { FileEdit } from "./turn-edits";
 
 type Json = Record<string, unknown>;
 
@@ -339,6 +340,45 @@ export function agyToolCall(
     startedAt: new Date(call.seenAt).toISOString(),
     durationMs: done ? spanMs(call.seenAt, call.endedAt) : null,
   };
+}
+
+/**
+ * The files one of agy's calls changed (FE-284); none for one that failed.
+ *
+ * agy tells an edit as an old and a new text, a piece of the file or all of
+ * it, so its lines have no numbers of their own.
+ */
+export function agyEdits(call: ToolCallFields, folder: string): FileEdit[] {
+  if (call.status !== "completed") return [];
+  const paths = pathsOf(call, folder);
+  if (call.kind === "delete")
+    return paths.map((path) => ({
+      path,
+      changes: [{ kind: "delete", text: null }],
+    }));
+  if (call.kind === "move") {
+    const [from, path] = paths;
+    return from && path && paths.length === 2
+      ? [{ path, from, changes: [] }]
+      : [];
+  }
+  if (call.kind !== "edit") return [];
+  const edits = (call.content ?? []).flatMap((item): FileEdit[] => {
+    if (item.type !== "diff" || item.oldText === item.newText) return [];
+    const { path, oldText: old, newText: next } = item;
+    return [
+      {
+        path: isAbsolute(path) ? path : join(folder, path),
+        changes: [
+          old === null
+            ? { kind: "create", text: next }
+            : { kind: "replace", old, next, all: false },
+        ],
+      },
+    ];
+  });
+  if (edits.length) return edits;
+  return paths.map((path) => ({ path, changes: [{ kind: "unknown" }] }));
 }
 
 /** The tools whose writes orchestration follows (FE-87). */

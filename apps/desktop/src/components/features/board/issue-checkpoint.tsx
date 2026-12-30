@@ -192,7 +192,7 @@ export function IssueCheckpoint({ card }: { card: BoardCard }) {
 
         {/* BE-33: what to re-run before moving on, the amber of the row marks. */}
         {staleKeys.length > 0 && (
-          <p className="border-t px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed text-amber-600 dark:text-amber-400">
+          <p className="border-t px-4 py-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-relaxed text-amber-700 dark:text-amber-400">
             {staleSentence(staleKeys)}
           </p>
         )}
@@ -247,7 +247,7 @@ export function IssueCheckpoint({ card }: { card: BoardCard }) {
             Details
           </button>
           {details && (
-            <dl className="text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 px-4 pt-0.5 pb-3.5 text-xs">
+            <dl className="text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 px-4 pt-0.5 pb-3 text-xs">
               {checkpoint.nextStepFrom && (
                 <Detail term="Next step from">
                   {agentName(checkpoint.nextStepFrom.agent)},{" "}

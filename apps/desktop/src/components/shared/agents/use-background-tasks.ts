@@ -107,7 +107,7 @@ export function useBackgroundTasks(
  *
  * Read once, then every second while it is `running` and the window is
  * visible; a finished task's file no longer grows. Not read at all while not
- * `enabled`: a workflow has no output (FE-01).
+ * `enabled`: a workflow and a monitor have no output file (FE-01, FE-294).
  */
 export function useTaskOutput(
   project: string | null,

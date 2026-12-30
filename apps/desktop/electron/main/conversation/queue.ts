@@ -55,6 +55,12 @@ export interface Outgoing {
    * schedule_* tools. Read only when a process starts; never queued.
    */
   routine?: boolean;
+  /**
+   * A roll-over's own turn (BE-80), shown to no one: it goes only to a
+   * process that asks before each tool (`EngineDeps.toolDeny`), and only
+   * while `live` says so, asked as the last thing before it is written.
+   */
+  hidden?: { live: () => boolean };
 }
 
 /** The extensions of an attached path the queue shows as an image. */

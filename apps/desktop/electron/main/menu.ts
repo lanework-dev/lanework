@@ -1,6 +1,7 @@
 import { BrowserWindow, Menu, type MenuItemConstructorOptions } from "electron";
 import { channels, type ViewCommand } from "../../shared/desktop";
 import { isBroadcastEnabled, toggleBroadcast } from "./broadcast";
+import { pickAllowed } from "./pick";
 import { sendTerminalCommand } from "./terminal";
 import { checkForUpdatesFromMenu, showReleaseNotes } from "./updater";
 
@@ -24,8 +25,8 @@ function sendViewCommand(command: ViewCommand): void {
  *   for. ⌃`, which VS Code and Codex use and FE-19/D6 picked first, stays as
  *   a hidden second binding. ⌘` is also macOS's "Move focus to next window",
  *   which an app menu item takes over only inside this app. New Terminal is
- *   ⌃⇧`, the key the panel's + menu shows. ⌘T is the page's: a new tab in
- *   the side panel, as in a browser.
+ *   ⌃⇧`. Both open in the side panel. ⌘T is the page's: a new tab there, as
+ *   in a browser.
  * - NOTE: No ⌘W. Electron's File menu (macOS) and Window menu (elsewhere)
  *   bind it to Close Window, and this app has one window: the key people
  *   press to close a tab would take the whole app off the screen. Close
@@ -38,9 +39,16 @@ function sendViewCommand(command: ViewCommand): void {
  *   handles never reaches the menu anyway.
  * - Settings is ⌘,, the key of every Mac app's Settings…. It sits in the app
  *   menu on macOS, where people look for it, and in File elsewhere.
+ * - Pick an Element (FE-280) sits under Developer Tools, in dev and the
+ *   Preview only. The page takes ⇧⌘C first; the menu's key is for when the
+ *   focus is outside it. Measure Layout (FE-297), ⇧⌘L, is the same.
  * - What's New (INF-11/D8) opens this version's release notes again, the
  *   ones shown once after an update. Beside About on macOS, in File
  *   elsewhere.
+ * - NOTE: Toggle Full Screen is an item of our own on macOS, not the role.
+ *   For the role AppKit adds a hidden twin with the other key (🌐F and ⌃⌘F),
+ *   and Electron shows that twin when the menu opens (electron#52821). The
+ *   cost is 🌐F, which only the role's action gets.
  */
 export function installMenu(): void {
   const mac = process.platform === "darwin";
@@ -86,6 +94,14 @@ export function installMenu(): void {
     label: mac ? "Close Window" : "Close",
     click: (_item, window) => window?.close(),
   };
+  const fullScreen: MenuItemConstructorOptions = mac
+    ? {
+        id: "toggle-full-screen",
+        label: "Toggle Full Screen",
+        accelerator: "Ctrl+Command+F",
+        click: (_item, window) => window?.setFullScreen(!window.isFullScreen()),
+      }
+    : { role: "togglefullscreen" };
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [
@@ -161,8 +177,24 @@ export function installMenu(): void {
         { role: "reload" },
         { role: "forceReload" },
         { role: "toggleDevTools" },
+        ...(pickAllowed()
+          ? [
+              {
+                id: "pick-element",
+                label: "Pick an Element",
+                accelerator: "CommandOrControl+Shift+C",
+                click: () => sendViewCommand("pick-element"),
+              },
+              {
+                id: "measure-layout",
+                label: "Measure Layout",
+                accelerator: "CommandOrControl+Shift+L",
+                click: () => sendViewCommand("measure-layout"),
+              },
+            ]
+          : []),
         { type: "separator" },
-        { role: "togglefullscreen" },
+        fullScreen,
       ],
     },
     // The Window role has no Close on macOS but does elsewhere, so other

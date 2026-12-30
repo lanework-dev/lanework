@@ -1,8 +1,8 @@
-// FE-235: the Bash permission prompt's command, laid out to read. Display
-// only: every character of the command is drawn once (a step's text, its
-// separator, the commit message block, the heredoc's end marker), nothing
-// hidden, reordered or reworded; a label sits beside a step, never in place
-// of it.
+// FE-235, FE-298: the Bash permission prompt's command, laid out to read.
+// Display only, in the command's order. Nothing that runs goes unsaid: a step
+// is its own line, or is told by the card's title and folder, a Files list or
+// a commit message. What is left out (a leading `cd` and `set`, plain reads
+// beside a git command that writes) is in the ⋯ menu's Show input.
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useMemo } from "react";
@@ -10,6 +10,9 @@ import {
   displayCommand,
   layoutSteps,
   type MessageSpan,
+  messageText,
+  PARAGRAPH,
+  runsOnFailure,
   type SpanKind,
 } from "#/../shared/command-display";
 import {
@@ -19,7 +22,6 @@ import {
   usePermissionPreview,
 } from "#/components/shared/conversation/permission-card.files";
 import { Badge } from "#/components/ui/badge";
-import { Button } from "#/components/ui/button";
 import { ScrollArea } from "#/components/ui/scroll-area";
 import {
   Tooltip,
@@ -46,6 +48,8 @@ function hint(label: string): string {
     "force push": "Overwrites what the remote holds.",
     tag: "Creates, moves or pushes a tag.",
     release: "Publishes a release.",
+    deploy: "Puts a build live.",
+    publish: "Publishes a package.",
     "reset --hard": "Throws away uncommitted changes.",
     "clean -f": "Deletes untracked files.",
     "branch delete": "Deletes a branch.",
@@ -72,6 +76,7 @@ const KIND: Record<SpanKind, string> = {
 function Spans({ command, spans }: { command: string; spans: MessageSpan[] }) {
   return spans.map((span) => (
     <span key={span.start} className={KIND[span.kind]}>
+      {span.paragraph && PARAGRAPH}
       {command.slice(span.start, span.end)}
     </span>
   ));
@@ -138,7 +143,7 @@ export function Risk({ labels }: { labels: string[] }) {
 /**
  * A commit's message as a block of its own: its characters between the
  * quotes (or the heredoc's lines), coloured, none hidden. Its copy button
- * copies exactly those characters.
+ * copies what is shown.
  */
 function MessageBlock({
   command,
@@ -153,7 +158,7 @@ function MessageBlock({
   /** Scrolls inside itself: off when the whole command body scrolls. */
   capped: boolean;
 }) {
-  const text = command.slice(spans[0].start, spans[spans.length - 1].end);
+  const text = messageText(command, spans);
   return (
     <div className="bg-foreground/[0.04] rounded-lg">
       <div className="text-muted-foreground flex items-center gap-2 ps-2.5 pe-1 pt-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
@@ -167,7 +172,7 @@ function MessageBlock({
       <div
         className={cn(
           "px-2.5 pt-0.5 pb-2 font-sans text-[length:calc(12px*var(--lw-font-scale,1))]",
-          WRAP,
+          "whitespace-pre-wrap [overflow-wrap:anywhere]",
           capped && "max-h-[min(16rem,30vh)] overflow-y-auto",
         )}
       >
@@ -177,89 +182,47 @@ function MessageBlock({
   );
 }
 
-const MUTED = "text-muted-foreground";
+const HEADING =
+  "text-muted-foreground font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium";
 
-/**
- * The prompt header's Copy: the whole command exactly as it will run, never
- * the split or coloured text.
- */
-export function CopyCommand({
-  command,
-  className,
-  tip = "Copy the full command",
-}: {
-  command: string;
-  className?: string;
-  /** What the hover hint says is copied. */
-  tip?: string;
-}) {
-  const [copied, copy] = useCopy();
-  const done = copied === "command";
+/** Above a block whose step follows a `||`; a line says it with the `||`. */
+function OnFailure() {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            className={className}
-            onClick={() => copy("command", command)}
-          />
-        }
-      >
-        <HugeiconsIcon
-          icon={done ? Tick02Icon : Copy01Icon}
-          strokeWidth={2}
-          data-icon="inline-start"
-          aria-hidden="true"
-        />
-        {done ? "Copied" : "Copy"}
-      </TooltipTrigger>
-      <TooltipContent>{tip}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/** What a separator needs shown: anything but a plain `&&` or the end. */
-function oddSep(sep: string, last: boolean): string {
-  return last || sep.trim() === "&&" ? "" : sep;
-}
-
-function Sep({ text }: { text: string }) {
-  if (!text) return null;
-  return (
-    <div
-      className={`${WRAP} ${MUTED} font-mono text-[length:calc(11px*var(--lw-font-scale,1))]`}
-    >
-      {text}
-    </div>
+    <p className="text-muted-foreground ps-2.5 pb-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))]">
+      Only if the step before it fails
+    </p>
   );
 }
 
 /**
  * The command of a Bash request, laid out by `layoutSteps`: an add is a Files
  * tree and a commit a Commit message block (their flags are labels in the
- * header), each add with the commit it leads to as one numbered section when
- * there are several commits. Other steps are lines with their risk label;
- * plain reads (log, status…) are left out when something else is shown. A
- * command it cannot read with confidence is one verbatim block.
+ * header), under a Files tree of the paths it names if any, each add with the commit it leads to as one numbered section when
+ * there are several commits. The steps around them are blocks of lines, with
+ * their risk labels, headed by when they run. A command it cannot read with
+ * confidence is one verbatim block.
  */
 export function CommandBlock({
   command,
+  titled,
   source,
 }: {
   command: string;
-  /** Where main previews a `git add` from; none, no counts. */
+  /** The card's title says what runs, and its folder where. */
+  titled: boolean;
+  /** Where main previews a step's files from; none, no counts. */
   source?: PreviewSource | null;
 }) {
   const { maskText } = useBroadcast();
   const maskedCommand = useMemo(() => maskText(command), [maskText, command]);
   const shown = useMemo(() => displayCommand(maskedCommand), [maskedCommand]);
   const items = useMemo(
-    () => (shown.ok ? layoutSteps(shown.steps) : []),
-    [shown],
+    () => (shown.ok ? layoutSteps(shown.steps, titled) : []),
+    [shown, titled],
   );
-  const adds = shown.ok && shown.steps.some((step) => step.add && step.flags);
+  const adds =
+    shown.ok &&
+    shown.steps.some((step) => (step.add || step.only) && step.flags);
   const preview = usePermissionPreview(source ?? null, adds);
   if (!shown.ok)
     return (
@@ -290,7 +253,7 @@ export function CommandBlock({
   const message = (index: number) => {
     const step = steps[index];
     if (!step.spans || !step.flags) return null;
-    return (
+    const block = (
       <MessageBlock
         command={maskedCommand}
         spans={step.spans}
@@ -298,41 +261,55 @@ export function CommandBlock({
         capped={!many}
       />
     );
-  };
-  const out: ReactNode[] = [];
-  let lines: number[] = [];
-  const flush = (key: number) => {
-    if (!lines.length) return;
-    const own = lines;
-    lines = [];
-    out.push(
-      <div
-        key={`lines-${key}`}
-        className={cn(many ? SURFACE_BASE : SURFACE, "flex flex-col gap-1.5")}
-      >
-        {own.map((index) => (
-          <div key={steps[index].start} className="flex items-start gap-2">
-            <div className={`min-w-0 flex-1 ${WRAP}`}>
-              {steps[index].text}
-              <span className={MUTED}>{steps[index].sep}</span>
-            </div>
-            <Risk labels={steps[index].risk} />
-          </div>
-        ))}
-      </div>,
+    if (!step.only) return block;
+    return (
+      <div className="flex flex-col gap-2">
+        <FilesBlock
+          target={step.only}
+          preview={preview?.[step.start] ?? null}
+          flags={[]}
+          only
+          capped={!many}
+        />
+        {block}
+      </div>
     );
   };
-  items.forEach((item, at) => {
-    const last = at === items.length - 1;
-    if (item.kind === "line") {
-      lines.push(item.step);
-      return;
-    }
-    flush(at);
+  const out = items.map((item, at): ReactNode => {
+    if (item.kind === "lines")
+      return (
+        <div
+          key={`lines-${steps[item.steps[0]].start}`}
+          // In line with the text of the blocks above it.
+          className={many ? cn(SURFACE_BASE, "px-2.5 py-2") : SURFACE}
+        >
+          {item.place && (
+            <h4 className={`${HEADING} pb-1.5`}>
+              {item.place === "first" ? "First runs" : "Then runs"}
+            </h4>
+          )}
+          <div className="flex flex-col gap-1.5">
+            {item.steps.map((index) => (
+              <div
+                key={steps[index].start}
+                className="flex min-h-5 items-start gap-2"
+              >
+                <div className={`min-w-0 flex-1 ${WRAP}`}>
+                  {runsOnFailure(steps, index) && (
+                    <span className="text-tone-amber">|| </span>
+                  )}
+                  {steps[index].text}
+                </div>
+                <Risk labels={steps[index].risk} />
+              </div>
+            ))}
+          </div>
+        </div>
+      );
     if (item.kind === "section") {
       const commit = steps[item.commit];
       const risk = [...item.adds, item.commit].flatMap((i) => steps[i].risk);
-      out.push(
+      return (
         <section
           key={`section-${commit.start}`}
           className={cn(
@@ -342,32 +319,32 @@ export function CommandBlock({
           )}
         >
           {item.of > 1 && (
-            <h4 className="text-muted-foreground ps-2.5 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
+            <h4 className={`${HEADING} ps-2.5`}>
               Commit {item.n} of {item.of}
             </h4>
           )}
           {item.adds.map(files)}
           <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">{message(item.commit)}</div>
+            <div className="min-w-0 flex-1">
+              {runsOnFailure(steps, item.commit) && <OnFailure />}
+              {message(item.commit)}
+            </div>
             <Risk labels={risk} />
           </div>
-          <Sep text={oddSep(commit.sep, last)} />
-        </section>,
+        </section>
       );
-      return;
     }
     const step = steps[item.step];
-    out.push(
+    return (
       <div key={`block-${step.start}`} className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
+          {runsOnFailure(steps, item.step) && <OnFailure />}
           {item.kind === "files" ? files(item.step) : message(item.step)}
-          <Sep text={oddSep(step.sep, last)} />
         </div>
         <Risk labels={step.risk} />
-      </div>,
+      </div>
     );
   });
-  flush(items.length);
   const body = <div className="flex flex-col gap-2">{out}</div>;
   if (!many) return body;
   return (

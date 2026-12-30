@@ -209,7 +209,7 @@ function FamilyCombobox({
             role="combobox"
             aria-expanded={open}
             aria-label={`${label} family`}
-            className="border-input bg-input/20 hover:bg-input/40 dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/30 flex h-7 max-w-48 items-center gap-1.5 rounded-md border px-2 text-xs/relaxed whitespace-nowrap outline-none focus-visible:ring-2"
+            className="border-input bg-input/20 hover:bg-input/40 dark:bg-input/30 dark:hover:bg-input/50 focus-visible:border-ring focus-visible:ring-ring/30 flex h-7 max-w-48 items-center gap-1.5 rounded-md border px-2 text-xs/relaxed leading-5.5 whitespace-nowrap outline-none focus-visible:ring-2"
           >
             <span className="truncate">{value ?? defaultLabel}</span>
             <HugeiconsIcon
@@ -220,7 +220,7 @@ function FamilyCombobox({
           </button>
         }
       />
-      <PopoverContent variant="menu" align="end">
+      <PopoverContent layout="list" align="end">
         <Command shouldFilter={false}>
           <CommandInput
             placeholder="Search fonts"

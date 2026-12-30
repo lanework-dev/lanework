@@ -68,7 +68,7 @@ All IPC channel names, pure validators, and cross-process types live here (no No
 - [`shared/accounts.ts`](../../apps/desktop/shared/accounts.ts): Add auth method types and labels (`AntigravityAuthMethod`, `ANTIGRAVITY_AUTH_LABELS`, `antigravityAuthUsesBrowser`).
 - [`shared/<provider>-setup.ts`](../../apps/desktop/shared/antigravity-setup.ts): Define provider-specific setup/login/MCP-pref IPC channels and state types (e.g., `antigravityChannels`, `AgyState`, `AgyLoginView`, `DesktopAntigravityApi`).
 - [`shared/terminal.ts`](../../apps/desktop/shared/terminal.ts), [`shared/reports.ts`](../../apps/desktop/shared/reports.ts), [`shared/usage-forecast.ts`](../../apps/desktop/shared/usage-forecast.ts), [`shared/harness-enabled.ts`](../../apps/desktop/shared/harness-enabled.ts): Extend union types and forecast/report shapes.
-- [`shared/conductor-prompt.ts`](../../apps/desktop/shared/conductor-prompt.ts), [`shared/conductor-chains.ts`](../../apps/desktop/shared/conductor-chains.ts), [`shared/conductor-sessions.ts`](../../apps/desktop/shared/conductor-sessions.ts), [`shared/orchestration.ts`](../../apps/desktop/shared/orchestration.ts): Register the provider's ask tool name (`ASK_TOOL`), catalog eligibility, and conductor defaults.
+- [`shared/conductor-prompt.ts`](../../apps/desktop/shared/conductor-prompt.ts), [`shared/conductor-chains.ts`](../../apps/desktop/shared/conductor-chains.ts), [`shared/conductor-sessions.ts`](../../apps/desktop/shared/conductor-sessions.ts), [`shared/orchestration.ts`](../../apps/desktop/shared/orchestration.ts): Register catalog eligibility and conductor defaults.
 
 ### B. Installation, Probe & Version Gating (`electron/main/harness/` & `electron/main/<provider>/`)
 - [`antigravity/paths.ts`](../../apps/desktop/electron/main/antigravity/paths.ts): Define `LANEWORK_HOME`-scoped directories (`antigravityHomeDir`, `profileDir`, `profileAppDataDir`, `usageHomeDir`) so tests never touch the user's real home.
@@ -236,9 +236,9 @@ sequenceDiagram
    - Inline attachment placeholders like `[screenshot.png]` leaked into auto-generated rail/header titles.
    - **Fix** (`shared/conversation.ts`, `terminal/index.ts`, `conversation-view.tsx`): Strip attachment-matching `[name]` placeholders when deriving chat titles, falling back to image-count labels when a prompt has only images.
 
-9. **Name each provider's ask tool in conductor prompts (`BE-27`)**
+9. **Name each provider's ask tool at process start (`BE-27`, `BE-51`)**
    - Generic instructions to "ask the user" caused non-Claude agents to trail off with `"see below"` instead of invoking their structured question tool.
-   - **Fix** (`ASK_TOOL` in `shared/conductor-prompt.ts`): Explicitly map each `ConversationAgent` to its real tool name (`claude: "the AskUserQuestion tool"`, `antigravity: "the ask_question tool"`, etc.).
+   - **Fix** (`askToolHint` in `mcp-args.ts`): The engine passes its own tool's name with the start-up instructions (`AskUserQuestion`, `ask_question`, `question`), or `null` when it has none to offer (Codex). The conductor block does not say it again (BE-79).
 
 10. **Stuck working dots & long-running turn indicators (`FE-229`, `v0.25.1`)**
     - Ensure the working indicator persists past 10 minutes for long ACP turns (`383f567`), and ensure background-task counters are healed on startup (`healStuckBackground` in `electron/main/sessions/heal.ts`, `767b75f`) so stale background counts do not leave a permanent blue `working` dot.

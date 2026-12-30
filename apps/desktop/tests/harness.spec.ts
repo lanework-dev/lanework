@@ -18,10 +18,26 @@ import {
   updateCommandOf,
 } from "../electron/main/harness/rules";
 import { compareVersions } from "../shared/harness";
+import { withoutVersionHeading } from "../src/lib/release-notes";
 import { launchEnv, removeProfile, seedCredential } from "./auth-fixtures";
 import { electron } from "./electron";
 
 const home = "/Users/someone";
+
+test("What's New drops only a heading that says the version (FE-291)", () => {
+  const shown = (body: string) => withoutVersionHeading(body, "0.32.0");
+  expect(shown("## [0.32.0] - 2026-12-25\n\n### Added\n- A")).toBe(
+    "### Added\n- A",
+  );
+  expect(shown("# v0.32.0\r\n\r\nText")).toBe("Text");
+  for (const kept of [
+    "## Added\n- A",
+    "## 0.32.0 brings tabs\n\nText",
+    "## [0.31.0] - 2026-12-20\n\nText",
+    "Text",
+  ])
+    expect(shown(kept)).toBe(kept);
+});
 
 test.describe("harness rules", () => {
   test("reads the version out of each CLI's --version", () => {

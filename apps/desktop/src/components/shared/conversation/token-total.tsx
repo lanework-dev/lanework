@@ -24,11 +24,14 @@ export const TOKENS_ICON = ArrowDataTransferVerticalIcon;
  * Input, Output, Cache read and Cache write (when the agent writes one), each
  * as a full number.
  */
-function TokenBreakdown({
+export function TokenBreakdown({
   tokens,
+  rates = [],
   note,
 }: {
   tokens: SessionTokens;
+  /** Under the counts, set apart: what they come to, as `[label, value]`. */
+  rates?: [string, string][];
   note?: string;
 }) {
   const full = (value: number) => value.toLocaleString();
@@ -50,6 +53,18 @@ function TokenBreakdown({
           <span key={label} className="contents">
             <span className="opacity-70">{label}</span>
             <span className="text-end tabular-nums">{full(value)}</span>
+          </span>
+        ))}
+        {rates.map(([label, value], index) => (
+          <span key={label} className="contents">
+            <span className={cn("opacity-70", index === 0 && "pt-1.5")}>
+              {label}
+            </span>
+            <span
+              className={cn("text-end tabular-nums", index === 0 && "pt-1.5")}
+            >
+              {value}
+            </span>
           </span>
         ))}
       </span>

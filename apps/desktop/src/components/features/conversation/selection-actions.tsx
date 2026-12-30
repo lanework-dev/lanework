@@ -6,6 +6,8 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { MENU_SURFACE } from "#/components/ui/menu-surface";
+import { useCovered } from "#/hooks/use-covered";
 import { cn } from "#/lib/utils";
 
 /** The toolbar's height and the gap it keeps from the selection, in px. */
@@ -86,6 +88,7 @@ export function SelectionActions({
   /** The field has the focus, and the native selection is gone from view. */
   const [typing, setTyping] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
+  const covered = useCovered();
 
   useEffect(() => {
     const inBar = (target: EventTarget | null) =>
@@ -115,6 +118,7 @@ export function SelectionActions({
           : current,
       );
     const onKey = (event: KeyboardEvent) => {
+      if (covered()) return;
       if (event.key === "Escape" && !event.isComposing && pickedRef.current) {
         event.preventDefault();
         setPicked(null);
@@ -134,7 +138,7 @@ export function SelectionActions({
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
     };
-  }, [root]);
+  }, [root, covered]);
 
   // The selection stays painted while the bar's field has the focus.
   useEffect(() => {
@@ -171,10 +175,12 @@ export function SelectionActions({
       role="toolbar"
       aria-label="Selection actions"
       style={{ top, left }}
-      // It grows out of the selection's edge it sits on, not its own
-      // centre, with a strong ease-out: it comes tens of times a day.
+      // It opens as a menu does, out of the selection's edge it sits on.
+      data-open=""
+      data-side={below ? "bottom" : "top"}
       className={cn(
-        "bg-popover text-popover-foreground border-border/70 animate-in fade-in-0 zoom-in-95 fixed z-50 flex h-9 items-center gap-0.5 rounded-full border ps-3 pe-1 shadow-[0_1px_2px_rgb(0_0_0/0.05),0_10px_30px_-8px_rgb(0_0_0/0.18)] duration-100 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:animate-none",
+        MENU_SURFACE,
+        "fixed z-50 flex h-9 items-center gap-0.5 rounded-full ps-3 pe-1",
         below ? "origin-top" : "origin-bottom",
       )}
       // A press in the bar must not drop the selection it acts on.

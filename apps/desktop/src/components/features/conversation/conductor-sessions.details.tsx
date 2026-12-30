@@ -15,6 +15,7 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  type ReactElement,
   type ReactNode,
   useCallback,
   useContext,
@@ -32,8 +33,10 @@ import type {
   ConversationSubagent,
   SessionTokens,
   ThreadPart,
+  Turn,
 } from "#/../shared/conversation";
 import type { PullRef } from "#/../shared/git";
+import { type MoreFiles, moreFiles } from "#/../shared/session-files";
 import {
   type AgentCommit,
   type AgentFiles,
@@ -52,7 +55,7 @@ import {
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import {
   BackgroundTaskRow,
-  useOpenBackgroundTask,
+  taskOpener,
   useStopBackgroundTask,
 } from "#/components/shared/agents/background-tasks";
 import { backgroundCue } from "#/components/shared/agents/background-tasks.utils";
@@ -71,6 +74,11 @@ import {
   tokenTotalText,
 } from "#/components/shared/conversation/token-total";
 import { toneOf } from "#/components/shared/conversation/turn-view.peer.utils";
+import {
+  editingNow,
+  isFileAt,
+  useSessionFiles,
+} from "#/components/shared/conversation/use-session-files";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
@@ -96,6 +104,9 @@ import { useWorktree } from "#/stores/worktree";
 import { SourceRows } from "./conductor-sessions.sources";
 import { PanelTabsContext } from "./conductor-sessions.tabs";
 import { ThreadRow } from "./conductor-sessions.thread";
+import { FolderFiles, sumOf } from "./conversation-view.files";
+import { EditRow } from "./turn-view.edits.row";
+import type { ReadDiff } from "./turn-view.edits.utils";
 
 /**
  * Each set of conversations' last read, by project and conversations, for
@@ -241,10 +252,19 @@ interface Workspace {
   count: number;
 }
 
+/** A file edited, by its whole path: a worktree has its own `src/a.ts`. */
+interface Touched extends AgentFileTouch {
+  whole: string;
+  /** Its checkout, when another file listed has the same path in its own. */
+  checkout: string | null;
+}
+
 /** The reads folded into one: workspaces, files and commits, deduplicated. */
 function merge(reads: Reads[]) {
   const places = new Map<string, Workspace>();
-  const byPath = new Map<string, AgentFileTouch>();
+  const byPath = new Map<string, Touched>();
+  /** The checkouts that have a file by each path. */
+  const tops = new Map<string, Set<string>>();
   const commits = new Map<string, AgentCommit>();
   let partial = false;
   let webPartial = false;
@@ -295,14 +315,21 @@ function merge(reads: Reads[]) {
           count: 1,
         });
     }
+    const top = read.files?.top ?? "";
     for (const touch of read.files?.files ?? []) {
-      const known = byPath.get(touch.path);
-      if (!known) byPath.set(touch.path, touch);
-      else
-        byPath.set(touch.path, {
-          ...(touch.lastAt > known.lastAt ? touch : known),
-          edits: known.edits + touch.edits,
-        });
+      const whole = `${top}/${touch.path}`;
+      const known = byPath.get(whole);
+      // One checkout inside another names the file its own way: the first is
+      // kept, as two rows of one file would be.
+      const path = known?.path ?? touch.path;
+      byPath.set(whole, {
+        ...(known && known.lastAt >= touch.lastAt ? known : touch),
+        path,
+        edits: (known?.edits ?? 0) + touch.edits,
+        whole,
+        checkout: folderName(whole.slice(0, -path.length - 1)),
+      });
+      tops.set(path, (tops.get(path) ?? new Set()).add(whole));
     }
     partial ||= read.files?.partial ?? false;
     for (const commit of read.workspace?.commits ?? [])
@@ -312,11 +339,15 @@ function merge(reads: Reads[]) {
     pulls: [...pulls.values()],
     workspaces: [...places.values()].sort((a, b) => b.count - a.count),
     files: {
-      files: [...byPath.values()].sort((a, b) =>
-        b.lastAt.localeCompare(a.lastAt),
-      ),
+      files: [...byPath.values()]
+        .map((touch) =>
+          (tops.get(touch.path)?.size ?? 0) > 1
+            ? touch
+            : { ...touch, checkout: null },
+        )
+        .sort((a, b) => b.lastAt.localeCompare(a.lastAt)),
       partial,
-    } satisfies AgentFiles,
+    },
     commits: [...commits.values()].sort((a, b) =>
       (b.at ?? "").localeCompare(a.at ?? ""),
     ),
@@ -497,7 +528,13 @@ export function ConductorOverview({
   project: string;
   slug: string;
   /** The conductor's own conversation, once it has one. */
-  self: (ReadSource & { session: AgentSession | null }) | null;
+  self:
+    | (ReadSource & {
+        session: AgentSession | null;
+        turns: readonly Turn[] | null;
+        busy: boolean;
+      })
+    | null;
   sessions: OverviewSession[];
   now: number;
   onOpenSession: (id: string) => void;
@@ -518,6 +555,14 @@ export function ConductorOverview({
     [self, sessions],
   );
   const reads = useReads(project, slug, sources);
+  // NOTE: Read here, so for an open panel only: a closed one is not drawn.
+  const edited = useSessionFiles({
+    project: self ? project : null,
+    conversation: self?.id ?? "",
+    sub: null,
+    turns: self?.turns ?? null,
+    working: self?.busy ?? false,
+  });
   const ownTasks =
     self?.session?.agent === "claude" && self.session.background.running > 0
       ? self.session
@@ -576,12 +621,34 @@ export function ConductorOverview({
     })),
   ]);
   const showTeam = Boolean(team) || subagents.length > 0;
+  const more = moreFiles(
+    edited,
+    new Set(merged.files.files.map(({ whole }) => whole)),
+  );
   return (
     <>
       <Facts
         slug={slug}
         now={now}
         merged={{ ...merged, subagents }}
+        edits={
+          self && (more.here || more.elsewhere.length > 0)
+            ? {
+                ...more,
+                conversation: self.id,
+                editing: editingNow(self.turns ?? [], self.busy),
+                read: (file) =>
+                  window.desktop
+                    ? window.desktop.conversation.sessionFileDiff(
+                        project,
+                        self.id,
+                        null,
+                        file,
+                      )
+                    : Promise.reject(new Error("No project.")),
+              }
+            : null
+        }
         tasks={tasks}
         hideSubagents={showTeam}
       />
@@ -640,6 +707,14 @@ function mergeSessionSubagents(
   return result;
 }
 
+/** The files of the chat's own that no read of the panel has. */
+interface OwnEdits extends MoreFiles {
+  conversation: string;
+  /** The path of the file it edits now. */
+  editing: string | null;
+  read: (file: string) => ReturnType<ReadDiff>;
+}
+
 /**
  * The groups of one or more reads, folded, as two blocks of the panel's
  * card: where they work, then what they did. Nothing to show, nothing drawn:
@@ -649,6 +724,7 @@ function Facts({
   slug,
   now,
   merged,
+  edits = null,
   tasks,
   usage = null,
   hideSubagents = false,
@@ -656,6 +732,7 @@ function Facts({
   slug: string;
   now: number;
   merged: ReturnType<typeof merge>;
+  edits?: OwnEdits | null;
   tasks: ReactNode;
   /**
    * A session's tokens and context, last: its numbers land after the rest,
@@ -723,6 +800,7 @@ function Facts({
   const work =
     commits.length > 0 ||
     files.files.length > 0 ||
+    edits ||
     web.searches.length > 0 ||
     peers.length > 0 ||
     (!hideSubagents && subagents.length > 0) ||
@@ -730,10 +808,11 @@ function Facts({
     tasks ? (
       <Section label="Activity">
         {commits.length > 0 && <CommitsGroup commits={commits} now={now} />}
-        {files.files.length > 0 && (
+        {(files.files.length > 0 || edits) && (
           <ChangesGroup
             slug={slug}
             files={files}
+            edits={edits}
             // A linked worktree has its own working tree: the project's
             // status says nothing about its files.
             mainCheckout={workspaces.every((workspace) => !workspace.linked)}
@@ -1183,7 +1262,7 @@ const SUB_ROW =
   "flex h-8 w-full min-w-0 items-center gap-2.5 px-3 text-[length:calc(13px*var(--lw-font-scale,1))]";
 
 /** The row's icon and its value: a step lighter than the label. */
-const QUIET = "text-muted-foreground/80";
+const QUIET = "text-muted-foreground";
 
 /**
  * One fact on one line: `[icon] [label] ··· [value]`, the icon and the
@@ -1244,10 +1323,14 @@ export function Group({
   aside,
   defaultOpen = false,
   live = false,
+  hint,
+  foot,
   children,
 }: {
   icon: IconSvgElement;
   label: string;
+  /** What the group's rows are, in a tooltip on its title. */
+  hint?: string;
   /** How many, or how many are busy ("2 running"). */
   count: ReactNode;
   aside?: ReactNode;
@@ -1255,6 +1338,8 @@ export function Group({
   defaultOpen?: boolean;
   /** Something in it works now: the count turns blue, with a ping. */
   live?: boolean;
+  /** Lists of its own under the rows, folded with them. */
+  foot?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -1301,6 +1386,15 @@ export function Group({
       {badge}
     </>
   );
+  const hinted = (title: ReactElement) =>
+    hint ? (
+      <Tooltip>
+        <TooltipTrigger render={title} />
+        <TooltipContent>{hint}</TooltipContent>
+      </Tooltip>
+    ) : (
+      title
+    );
   // Its title as the sidebar's section labels are: no icon, small caps
   // muted, its count and aside at the end. Clickable to fold/unfold.
   if (inline)
@@ -1308,24 +1402,27 @@ export function Group({
       // A gap under each group, so the next one's title stands apart.
       <section aria-label={label} className="flex flex-col pb-3">
         <div className="text-muted-foreground flex h-7 min-w-0 items-center gap-1 px-3 pt-2 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium tracking-wide uppercase">
-          <button
-            type="button"
-            onClick={() => setInlineOpen((value) => !value)}
-            aria-expanded={inlineOpen}
-            aria-controls={id}
-            className="hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left transition-colors outline-none focus-visible:ring-2"
-          >
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                !inlineOpen && "-rotate-90",
-              )}
-              strokeWidth={2}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 truncate">{label}</span>
-          </button>
+          {hinted(
+            <button
+              type="button"
+              onClick={() => setInlineOpen((value) => !value)}
+              aria-expanded={inlineOpen}
+              aria-controls={id}
+              aria-description={hint}
+              className="hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left transition-colors outline-none focus-visible:ring-2"
+            >
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  !inlineOpen && "-rotate-90",
+                )}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 truncate">{label}</span>
+            </button>,
+          )}
           <span className="flex items-center normal-case tracking-normal">
             {aside}
           </span>
@@ -1339,35 +1436,40 @@ export function Group({
         </div>
         <div id={id} hidden={!inlineOpen}>
           <ShownRows>{children}</ShownRows>
+          {foot}
         </div>
       </section>
     );
   return (
     <section aria-label={label} className="flex flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls={id}
-        className={cn(
-          ROW,
-          "hover:bg-foreground/[0.03] focus-visible:ring-accent-brand text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
-        )}
-      >
-        {head}
-        <HugeiconsIcon
-          icon={ArrowDown01Icon}
+      {hinted(
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls={id}
+          aria-description={hint}
           className={cn(
-            "text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-            open && "rotate-180",
+            ROW,
+            "hover:bg-foreground/[0.03] focus-visible:ring-accent-brand text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
           )}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      </button>
-      <ul id={id} hidden={!open} className="flex flex-col">
-        {children}
-      </ul>
+        >
+          {head}
+          <HugeiconsIcon
+            icon={ArrowDown01Icon}
+            className={cn(
+              "text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+        </button>,
+      )}
+      <div id={id} hidden={!open}>
+        <ul className="flex flex-col">{children}</ul>
+        {foot}
+      </div>
     </section>
   );
 }
@@ -1433,10 +1535,10 @@ function LineCounts({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="flex shrink-0 items-center gap-1 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
       {added > 0 && (
-        <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>
+        <span className="text-emerald-800 dark:text-emerald-400">+{added}</span>
       )}
       {removed > 0 && (
-        <span className="text-rose-600 dark:text-rose-400">−{removed}</span>
+        <span className="text-rose-700 dark:text-rose-400">−{removed}</span>
       )}
     </span>
   );
@@ -1446,14 +1548,19 @@ function LineCounts({ added, removed }: { added: number; removed: number }) {
  * The files the session edited with its file tools. One still changed in
  * the working tree shows git's +/− and opens its diff in Changes; any other
  * opens in Files.
+ *
+ * Then those of `edits`, which unfold what was changed in them (FE-311): the
+ * rest of the project's, and each other folder's under its name.
  */
 function ChangesGroup({
   slug,
   files,
+  edits,
   mainCheckout,
 }: {
   slug: string;
-  files: AgentFiles;
+  files: ReturnType<typeof merge>["files"];
+  edits: OwnEdits | null;
   mainCheckout: boolean;
 }) {
   const navigate = useNavigate();
@@ -1484,8 +1591,16 @@ function ChangesGroup({
     added += file.additions;
     removed += file.deletions;
   }
+  const { here = null, elsewhere = [] } = edits ?? {};
+  const rest = here?.files ?? [];
+  const extra = [...rest, ...elsewhere.flatMap((folder) => folder.files)];
+  const lines = sumOf(extra);
   const shown = all ? files.files : files.files.slice(0, FILES_SHOWN);
-  const hidden = files.files.length - shown.length;
+  const shownRest = all
+    ? rest
+    : rest.slice(0, Math.max(0, FILES_SHOWN - shown.length));
+  const total = files.files.length + rest.length;
+  const hidden = total - shown.length - shownRest.length;
 
   // A file the transcript says was written may be gone since (written, then
   // deleted or moved): asked once per row git does not list, so a click
@@ -1524,18 +1639,43 @@ function ChangesGroup({
     if (changed) {
       focusFile(changed.path);
       void navigate({ to: "/w/$slug/changes", params: { slug } });
-    } else openInFiles?.(touch.path);
+    } else openInFiles?.(touch.path, undefined, "code");
   };
 
   return (
     <Group
       icon={FileDiffIcon}
       label="Changes"
-      count={files.files.length}
-      aside={<LineCounts added={added} removed={removed} />}
+      count={files.files.length + extra.length}
+      aside={
+        <LineCounts
+          added={added + lines.added}
+          removed={removed + lines.removed}
+        />
+      }
+      foot={
+        edits &&
+        elsewhere.length > 0 && (
+          // The rows' own 8px, and these 4: in line with those above.
+          <div className="px-1 pt-1">
+            {elsewhere.map((folder) => (
+              <FolderFiles
+                key={folder.path}
+                folder={folder}
+                titled
+                first={ROWS_STEP}
+                editing={edits.editing}
+                read={edits.read}
+                slug={slug}
+                conversation={edits.conversation}
+              />
+            ))}
+          </div>
+        )
+      }
     >
       {shown.map((touch) => (
-        <li key={touch.path}>
+        <li key={touch.whole}>
           <FileRow
             touch={touch}
             changed={byPath.get(touch.path)}
@@ -1554,6 +1694,21 @@ function ChangesGroup({
           />
         </li>
       ))}
+      {edits &&
+        here &&
+        shownRest.map((file) => (
+          <li key={file.id} className="min-w-0 px-1">
+            <EditRow
+              file={file}
+              read={() => edits.read(file.id)}
+              slug={slug}
+              conversation={edits.conversation}
+              folder={here.kind}
+              rev={file.rev}
+              busy={isFileAt(edits.editing, file, here)}
+            />
+          </li>
+        ))}
       {hidden > 0 && (
         <li>
           <button
@@ -1561,7 +1716,7 @@ function ChangesGroup({
             onClick={() => setAll(true)}
             className="text-muted-foreground hover:text-foreground h-6 px-3 text-left text-[length:calc(11px*var(--lw-font-scale,1))] transition-colors"
           >
-            Show all {files.files.length}
+            Show all {total}
           </button>
         </li>
       )}
@@ -1581,7 +1736,7 @@ function FileRow({
   gone,
   onOpen,
 }: {
-  touch: AgentFileTouch;
+  touch: Touched;
   changed: WorktreeFile | undefined;
   /** No longer in the project: written, then deleted or moved. */
   gone: boolean;
@@ -1602,7 +1757,9 @@ function FileRow({
         {name}
       </span>
       {/* The name alone: its folder is in the row's tooltip. */}
-      <span className="min-w-0 flex-1" />
+      <span className="text-muted-foreground min-w-0 flex-1 truncate text-[length:calc(11px*var(--lw-font-scale,1))]">
+        {touch.checkout}
+      </span>
       {changed ? (
         <LineCounts added={changed.additions} removed={changed.deletions} />
       ) : null}
@@ -1677,7 +1834,7 @@ function TaskRows({
   session: AgentSession;
 }) {
   const stopping = useStopBackgroundTask(project, session.id);
-  const opener = useOpenBackgroundTask(slug, session.id);
+  const opener = taskOpener(slug, session.id);
   const { tasks, error } = useBackgroundTasks(
     project,
     session.id,

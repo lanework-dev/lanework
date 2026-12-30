@@ -87,7 +87,7 @@ export function remindableBoard(
  * session, so nothing about it can move a cached prefix.
  */
 export const PRECOMPACT_INSTRUCTION =
-  'When you write the summary, keep: the user\'s exact words and titles as they typed them; every standing "do not" rule; every open question; and the last tool result, saying whether it finished. Mark each check result (a build, typecheck, lint or test run) as "before compaction", so it is not taken as current.';
+  'When you write the summary, do not list every user message. Keep the exact words of only the last 15; from older ones, earlier summaries included, keep only the decisions, rules and questions still in force. Always keep every standing "do not" rule, every open question, and the last tool result, saying whether it finished. Mark each check result (a build, typecheck, lint or test run) as "before compaction", so it is not taken as current.';
 
 /**
  * The reminder SessionStart (compact) gives the model. Static but the id and

@@ -20,6 +20,7 @@ Start with the row that fits you. Every page is short and links onward.
 - [Lanework Kit](architecture/lanework-kit.md): code search for agents, on `lwk`.
 - [Dictation](architecture/dictation.md): speech to text in the composer.
 - [Handoff](architecture/handoff.md): continuing a chat on another agent, and the context it carries.
+- [Messages between projects](architecture/project-messages.md): who may send one, the switch that stops them, and the line the chat draws.
 - [Adding an AI provider](architecture/adding-a-provider.md): integrating a new harness end-to-end, using Antigravity (`agy`) as the reference.
 - [Mobile gateway protocol](protocol.md): the wire protocol the desktop serves to a paired phone, for the phone team and relay work.
 - [Mobile gateway threat model](mobile-threat-model.md): assets, attackers, mitigations, kill switch and known limits.
@@ -37,6 +38,7 @@ Rules the gate or review holds the code to.
 - [Board lanes](agents/lanes.md) and [streams](agents/streams.md): how cards move and split.
 - [The checkpoint hook](agents/checkpoint-hook.md): the progress an agent leaves after each turn.
 - [Lanework Kit for agents](agents/lanework-kit.md): when to search with it, and how.
+- [Browser tools](agents/browser-tools.md): how agents use the project's localhost pages.
 - [Task-id history](agents/id-history.md): old card ids after the board moves.
 
 ## Archive

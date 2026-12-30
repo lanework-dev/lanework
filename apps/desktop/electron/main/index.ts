@@ -1,12 +1,5 @@
 import { join } from "node:path";
-import {
-  app,
-  BrowserWindow,
-  nativeTheme,
-  protocol,
-  session,
-  shell,
-} from "electron";
+import { app, BrowserWindow, nativeTheme, protocol, session } from "electron";
 import { PROFILE_MAX } from "../../shared/assistant-profile";
 import {
   type ConductorStopRun,
@@ -54,6 +47,11 @@ import {
 import { registerAuth } from "./auth";
 import { registerAutonomy } from "./autonomy";
 import { registerBroadcast } from "./broadcast";
+import { registerBrowser } from "./browser";
+import { endAgents, setPortOwner } from "./browser/agent";
+import { guardGuests, setPageRoot } from "./browser/guests";
+import { PAGE_SCHEME, PAGE_SCHEME_PRIVILEGES } from "./browser/page-files";
+import { flushProfile } from "./browser/profile";
 import {
   APP_CHANNEL,
   APP_DISPLAY_NAME,
@@ -66,6 +64,7 @@ import {
   conductorEngines,
   conductorMemory,
   conductorSessionsControl,
+  moveProjectMessages,
   pendingPermission,
   pidFileBridge,
   registerConversation,
@@ -79,6 +78,7 @@ import { savedLwkMode } from "./conversation/power";
 import { registerDictation } from "./dictation";
 import { readLinkedOpenPulls, registerGit } from "./git";
 import { loginPath } from "./git/login-path";
+import { pageRoot } from "./git/worktree-ipc";
 import { registerHandoff } from "./handoff";
 import { registerHarness } from "./harness";
 import { registerInstructions } from "./instructions";
@@ -90,6 +90,8 @@ import {
   realRoots,
   startKitSocket,
 } from "./kit-socket";
+import { registerLinks } from "./links";
+import { openLink } from "./links/open";
 import { lwkServe, shutdownLwkServe } from "./lwk-serve";
 import { registerMemory } from "./memory";
 import { installMenu } from "./menu";
@@ -115,6 +117,7 @@ import {
 import { moveLegacyProjectsDir } from "./paths";
 import { registerPermissionPreview } from "./permission-preview";
 import { flushPermissions, registerPermissions } from "./permissions";
+import { registerPick } from "./pick";
 import {
   adoptMovedProjects,
   onProjectMoved,
@@ -140,10 +143,12 @@ import { registerStorage } from "./storage";
 import { registerStructuralSearch } from "./structural-search";
 import {
   agentTerminalOn,
+  chatName,
   killTerminal,
   moveChatsForKit,
   moveProjectSessions,
   onRunningChanged,
+  projectPortOwner,
   registerTerminal,
   terminalActivity,
 } from "./terminal";
@@ -511,6 +516,8 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
     },
   },
+  // FE-290: served in the Browser tab's session alone (`browser/profile.ts`).
+  { scheme: PAGE_SCHEME, privileges: PAGE_SCHEME_PRIVILEGES },
 ]);
 const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 if (devUrl && new URL(devUrl).origin !== "http://127.0.0.1:5175")
@@ -602,12 +609,14 @@ function createWindow() {
       sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
-      webviewTag: false,
+      // FE-286: the Browser tab's pages. `guardGuests` decides every one.
+      webviewTag: true,
     },
   });
+  guardGuests(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    // Open GitHub, and a project's dev server on this machine, in the OS
-    // browser. Every Electron popup is denied.
+    // Open GitHub, and a project's dev server on this machine, in the
+    // browser the user chose. Every Electron popup is denied.
     let external = false;
     try {
       const destination = new URL(url);
@@ -615,7 +624,9 @@ function createWindow() {
         !destination.username &&
         !destination.password &&
         ((destination.protocol === "https:" &&
-          destination.hostname === "github.com" &&
+          // `cli.github.com`: where to get `gh`, on the connect screen.
+          (destination.hostname === "github.com" ||
+            destination.hostname === "cli.github.com") &&
           !destination.port) ||
           (destination.protocol === "http:" &&
             destination.hostname === "localhost" &&
@@ -624,7 +635,7 @@ function createWindow() {
       // A malformed destination stays denied.
     }
     if (external) {
-      void shell.openExternal(url).catch((error: unknown) => {
+      void openLink(url).catch((error: unknown) => {
         console.error("Unable to open link", error);
       });
     }
@@ -782,7 +793,17 @@ app
     startKitSocket({
       rootsFor: linkedRootsFor,
       lwk: lwkServe(),
-      chats: { enabled: chatManagementPref, move: moveChatsForKit },
+      chats: {
+        enabled: chatManagementPref,
+        move: moveChatsForKit,
+        ask: async (action, chats, signal) =>
+          (await import("./kit-chats-confirm")).askToMoveChats(
+            action,
+            chats,
+            signal,
+            chatName,
+          ),
+      },
     })
       .then((socket) => {
         kitSocket = socket;
@@ -795,6 +816,7 @@ app
     onProjectMoved(async (from, to) => {
       moveProjectSessions(from, to);
       worktreeSetups.move(from, to);
+      moveProjectMessages(from, to);
       await moveConductors(from, to);
     });
     void adoptMovedProjects();
@@ -853,6 +875,29 @@ app
     registerMobile(devUrl);
     registerStorage(devUrl);
     registerBroadcast(devUrl);
+    // FE-285: which browser links open in.
+    registerLinks(devUrl);
+    // FE-286: the web pages of the side panel's Browser tabs.
+    registerBrowser(devUrl);
+    setPageRoot(pageRoot);
+    // BE-77: never this app's own ports, whichever of its processes listens,
+    // nor the dev server its window comes from.
+    const devPort = devUrl ? Number(new URL(devUrl).port) : null;
+    setPortOwner(async ({ project, folder }, port) =>
+      port === devPort
+        ? "lanework"
+        : projectPortOwner(
+            project,
+            folder,
+            port,
+            new Set([
+              process.pid,
+              ...app.getAppMetrics().map((entry) => entry.pid),
+            ]),
+          ),
+    );
+    // FE-280: copies an element of the window; refused in a release.
+    registerPick(devUrl);
     // INF-11: what a restart to install an update would stop.
     registerUpdater(devUrl, {
       liveWork: async () => ({
@@ -903,6 +948,10 @@ onQuit("kit-socket", () => {
   kitSocket = null;
 });
 onQuit("lwk-serve", () => void shutdownLwkServe());
+onQuit("browser", () => {
+  endAgents();
+  flushProfile();
+});
 onQuit("app-db", closeAppDb);
 // BE-23: the only will-quit listener. Modules register through `onQuit`,
 // and run in `QUIT_ORDER` (`quit.ts`).

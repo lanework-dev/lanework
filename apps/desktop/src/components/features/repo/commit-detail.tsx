@@ -10,6 +10,7 @@ import { type LoadSides, PatchView } from "#/components/shared/diff/patch-view";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
 import { RepoMessage } from "#/components/shared/repo/repo-empty";
 import { Button } from "#/components/ui/button";
+import { type HistoryFile, sameHistoryFile } from "#/lib/history-search";
 import { desktopSurface } from "#/server/desktop";
 import { useWorktree } from "#/stores/worktree";
 import type { CommitSummary } from "../../../../shared/worktree";
@@ -106,16 +107,50 @@ function CommitHeader({ commit }: { commit: CommitSummary }) {
  *
  * The commit is a prop, not read from the URL: the History tab stays mounted
  * while Changes is shown (FE-130/D9), and keeps the commit it had open.
+ *
+ * With `file`, History shows that file alone (FE-282): the commit is read in
+ * the file's folder, and its diff opens on the file, by the name it had then.
+ *
+ * @param pressedAt Moves with each press on a commit, so pressing the open
+ *   one again brings its file back on screen.
  */
-export function CommitDetail({ slug, sha }: { slug: string; sha: string }) {
+export function CommitDetail({
+  slug,
+  sha,
+  file = null,
+  pressedAt = 0,
+}: {
+  slug: string;
+  sha: string;
+  file?: HistoryFile | null;
+  pressedAt?: number;
+}) {
+  const folder = file?.folder ?? 0;
   const change = useWorktree((state) => state.commit);
   const error = useWorktree((state) => state.commitError);
   const openCommit = useWorktree((state) => state.openCommit);
   const diffStyle = useWorktree((state) => state.diffStyle);
 
   useEffect(() => {
-    void openCommit(slug, sha);
-  }, [openCommit, slug, sha]);
+    void openCommit(slug, sha, folder);
+  }, [openCommit, slug, sha, folder]);
+
+  // The list knows the file's name at this commit. Opened by a link before
+  // the list is read, the name waits for it; not in the list, it is today's.
+  const path = useWorktree((state) => {
+    if (!file) return null;
+    const { fileHistory } = state;
+    if (!fileHistory?.read || !sameHistoryFile(fileHistory.file, file))
+      return null;
+    return (
+      fileHistory.commits.find((commit) => commit.sha === sha)?.path ??
+      file.path
+    );
+  });
+  const focus = useMemo(
+    () => (path ? { path, at: pressedAt } : null),
+    [path, pressedAt],
+  );
 
   const counts = useMemo(
     () => new Map((change?.files ?? []).map((file) => [file.path, file])),
@@ -132,18 +167,28 @@ export function CommitDetail({ slug, sha }: { slug: string; sha: string }) {
   const loadSides = useCallback<LoadSides>(
     async (oldPath, newPath) => {
       const [oldText, newText] = await Promise.all([
-        desktopSurface("worktree").fileText(slug, oldPath, {
-          kind: "rev",
-          rev: `${sha}^`,
-        }),
-        desktopSurface("worktree").fileText(slug, newPath, {
-          kind: "rev",
-          rev: sha,
-        }),
+        desktopSurface("worktree").fileText(
+          slug,
+          oldPath,
+          {
+            kind: "rev",
+            rev: `${sha}^`,
+          },
+          folder,
+        ),
+        desktopSurface("worktree").fileText(
+          slug,
+          newPath,
+          {
+            kind: "rev",
+            rev: sha,
+          },
+          folder,
+        ),
       ]);
       return { oldText: oldText ?? "", newText: newText ?? "" };
     },
-    [sha, slug],
+    [sha, slug, folder],
   );
 
   if (error && change?.commit.sha !== sha)
@@ -167,7 +212,7 @@ export function CommitDetail({ slug, sha }: { slug: string; sha: string }) {
         counts={counts}
         loadSides={loadSides}
         diffStyle={diffStyle}
-        focus={null}
+        focus={focus}
         header={<CommitHeader commit={change.commit} />}
       />
     </div>

@@ -156,12 +156,12 @@ function verdictTag(verdict: string | null): { label: string; tone: string } {
     case "APPROVED":
       return {
         label: "Approved",
-        tone: "text-emerald-600 dark:text-emerald-400",
+        tone: "text-emerald-800 dark:text-emerald-400",
       };
     case "CHANGES_REQUESTED":
       return {
         label: "Changes requested",
-        tone: "text-rose-600 dark:text-rose-400",
+        tone: "text-rose-700 dark:text-rose-400",
       };
     case "DISMISSED":
       return { label: "Dismissed", tone: "text-muted-foreground" };

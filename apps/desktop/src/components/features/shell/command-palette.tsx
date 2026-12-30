@@ -32,6 +32,7 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { Kbd, KbdGroup } from "#/components/ui/kbd";
+import { CHIP_SURFACE } from "#/components/ui/menu-surface";
 import {
   Popover,
   PopoverContent,
@@ -52,7 +53,6 @@ import { useOpenProject } from "#/stores/last-route";
 import { usePreferences } from "#/stores/preferences";
 import { type ActionsLevel, CardActionsView } from "./command-palette.actions";
 import {
-  BAR_SURFACE,
   type Command,
   EnterPill,
   PaletteBar,
@@ -89,8 +89,6 @@ export function CommandPalette() {
     slug?: string;
     terminalId?: string;
     conversation?: string;
-    sub?: string;
-    task?: string;
   };
   const slug = params.slug;
   const navigate = useNavigate();
@@ -211,7 +209,7 @@ export function CommandPalette() {
           id: "card:new",
           label: "New issue",
           group: "This project",
-          detail: "Write a new card",
+          detail: "Write a new issue",
           keys: ["⌘", "N"],
           verb: "Run",
           icon: Add01Icon,
@@ -548,13 +546,10 @@ export function CommandPalette() {
     >
       <DialogContent
         showCloseButton={false}
-        // A frosted page behind it rather than a dark one: the palette is a
-        // quick look, not a modal task.
-        overlayClassName="bg-background/45 supports-backdrop-filter:backdrop-blur-[3px]"
         // The popup is a grid: its one column must be `minmax(0, 1fr)`, or a
         // title that cannot wrap widens the track past the popup and the
         // clipped surface scrolls sideways to the highlighted row.
-        className="top-[14%] max-w-xl translate-y-0 grid-cols-[minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 shadow-[0_24px_60px_-16px_rgb(0_0_0/0.22)] sm:max-w-xl"
+        className="top-[14%] max-w-xl translate-y-0 grid-cols-[minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-xl"
       >
         <DialogTitle className="sr-only">Search and commands</DialogTitle>
         {sub && subCard && top ? (
@@ -595,7 +590,7 @@ export function CommandPalette() {
               aria-label="Search and commands"
               aria-controls="command-palette-list"
               aria-activedescendant={ordered[cursor]?.id}
-              placeholder="Search cards, projects and commands…"
+              placeholder="Search issues, projects and commands…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -652,7 +647,7 @@ export function CommandPalette() {
                 notice={
                   offline && (
                     <p className="text-muted-foreground px-2.5 pt-1 pb-1.5 text-[length:calc(11px*var(--lw-font-scale,1))]">
-                      Showing loaded cards only
+                      Showing loaded issues only
                     </p>
                   )
                 }
@@ -687,7 +682,7 @@ export function CommandPalette() {
                             onClick={() =>
                               active.card && openActions(active.card)
                             }
-                            className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+                            className="hover:bg-foreground/5 flex h-7 cursor-default items-center gap-2 rounded-full px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-6 outline-none"
                           >
                             Actions
                             <Kbd className="h-5 rounded-md">→</Kbd>
@@ -720,7 +715,7 @@ function ShortcutsButton({
           render={
             <PopoverTrigger
               aria-label="Shortcuts"
-              className={`${BAR_SURFACE} text-muted-foreground hover:text-foreground pointer-events-auto flex size-9 shrink-0 cursor-default items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50`}
+              className={`${CHIP_SURFACE} text-muted-foreground hover:text-foreground pointer-events-auto flex size-9 shrink-0 cursor-default items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50`}
             />
           }
         >

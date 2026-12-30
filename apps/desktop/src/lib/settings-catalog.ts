@@ -2,10 +2,12 @@ import {
   Analytics01Icon,
   Archive02Icon,
   BatteryEcoChargingIcon,
+  Brain02Icon,
   ChartHistogramIcon,
   CommandLineIcon,
   DashboardSpeed02Icon,
   DashboardSquare02Icon,
+  Globe02Icon,
   HardDriveIcon,
   InformationCircleIcon,
   JusticeScale01Icon,
@@ -54,9 +56,11 @@ interface SettingsGroup {
  * Only sections with real content appear (FE-02 S1). A nav item that leads
  * nowhere costs the reader a click to learn nothing.
  *
- * NOTE: Agents (the hook page), Memory, Instructions and Config files are
- * left out of the nav for now, not removed: their routes still answer. What
- * the Agents page did lives in Harness — `/settings/agents` sends you there.
+ * NOTE: Agents (the hook page), Instructions and Config files are left out of
+ * the nav for now, not removed: their routes still answer. What the Agents
+ * page did lives in Harness — `/settings/agents` sends you there. Memory is
+ * listed since PD-14: the user's rules are approved there, and agents send
+ * them to "Settings, Memory".
  */
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
@@ -68,6 +72,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: Sun01Icon,
         keywords:
           "theme dark light system colour color mode font accent brand primary",
+      },
+      {
+        to: "/settings/browser",
+        label: "Browser",
+        icon: Globe02Icon,
+        keywords:
+          "browser open links link web default safari chrome brave edge firefox arc lanework clear browsing data cookies agents pages localhost",
       },
       {
         to: "/settings/dictation",
@@ -99,10 +110,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         to: "/settings/usage",
-        label: "Usage forecast",
+        label: "Usage",
         icon: Analytics01Icon,
         keywords:
-          "usage quota limit forecast warning island five hour weekly reset margin",
+          "usage quota limit accounts account left claude codex antigravity sign in forecast warning island five hour weekly reset margin",
       },
       {
         to: "/settings/reports",
@@ -159,6 +170,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
           "skills skill SKILL.md claude codex agents edit global user project .claude .agents .codex repo",
       },
       {
+        to: "/settings/memory",
+        label: "Memory",
+        icon: Brain02Icon,
+        keywords:
+          "memory memories remember rules rule standing suggested suggestion approve dismiss AGENTS.md claude project",
+      },
+      {
         to: "/settings/attached",
         label: "Attached",
         icon: PuzzleIcon,
@@ -184,7 +202,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "Autonomy",
         icon: DashboardSpeed02Icon,
         keywords:
-          "autonomy dial level ask recommended full overnight custom reset not set permission mode supervised auto-accept edits full access auto approve decisions commit locally move to review lane assign agent card hand off",
+          "autonomy dial level ask recommended full overnight custom reset not set permission mode supervised auto-accept edits full access auto approve decisions commit locally move to review lane assign agent card issue hand off",
       },
       {
         to: "/settings/archived",
@@ -232,7 +250,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
  */
 const HIDDEN_TITLES: Record<string, string> = {
   "/settings/config": "Config files",
-  "/settings/memory": "Memory",
   "/settings/instructions": "Instructions",
 };
 

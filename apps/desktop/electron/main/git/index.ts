@@ -48,12 +48,14 @@ import {
   submitReview,
 } from "./client";
 import { GitHubError, gh, ghBlocked, ghJson, relocateGh } from "./gh";
+import { onGitHub, remoteHost } from "./remote";
 import {
   findingText,
   type RepoTrustScan,
   type TrustAnswer,
 } from "./repo-trust";
 import { gitReadOut } from "./runner";
+import { registerShip } from "./ship-ipc";
 import { removeLegacyStore } from "./store";
 import { readsAllowed, setTrustAsker } from "./trust-gate";
 import { registerWorktree } from "./worktree-ipc";
@@ -235,14 +237,6 @@ async function originUrl(folder: string): Promise<string | null> {
   }
 }
 
-/** The host of a remote URL in any of git's forms, lower-cased. */
-function remoteHost(url: string): string | null {
-  const scheme = /^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(url);
-  if (scheme) return scheme[1].toLowerCase();
-  const scp = /^(?:[^@/:]+@)?([^/:]+):/.exec(url);
-  return scp ? scp[1].toLowerCase() : null;
-}
-
 /**
  * A repo from `gh`'s JSON: `nameWithOwner`, or `owner.login` and `name`.
  *
@@ -286,11 +280,7 @@ async function detect(
   if (!(await readsAllowed(folder))) return { value: null, sure: false };
   const url = await originUrl(folder);
   if (!url) return { value: null, sure: true };
-  const host = remoteHost(url);
-  const github =
-    host === "github.com" ||
-    host === "www.github.com" ||
-    host === "ssh.github.com";
+  const github = onGitHub(url);
   const origin = github ? parseRepoRef(url) : null;
   if (github && !origin) return { value: null, sure: true };
 
@@ -523,6 +513,34 @@ function positive(value: unknown): number {
  */
 const pendingMerges = new Set<string>();
 
+/** Drop every cached list of a repo a write just changed. */
+function forgetPulls(ref: RepoRef): void {
+  for (const status of PULL_STATUSES) pullsCache.delete(pullsKey(ref, status));
+}
+
+/**
+ * Merge a pull request, once at a time: the pull request screen's button and
+ * Ship's Merge step.
+ */
+async function mergeOnce(
+  ref: RepoRef,
+  number: number,
+  method: MergeMethod,
+  sha: string,
+): Promise<void> {
+  const key = `${formatRepoRef(ref).toLowerCase()}/${number}`;
+  if (pendingMerges.has(key))
+    throw new Error("A merge is already in progress for this pull request.");
+  pendingMerges.add(key);
+  try {
+    await withGh(() => mergePull(ref, number, method, sha));
+  } finally {
+    pendingMerges.delete(key);
+  }
+  // The open and merged lists both changed.
+  forgetPulls(ref);
+}
+
 /**
  * A commit, as `gh` will accept it.
  *
@@ -594,6 +612,18 @@ async function askTrust(
 export function registerGit(devUrl?: string): void {
   setTrustAsker(askTrust);
   registerWorktree(devUrl);
+  registerShip(devUrl, {
+    // A login that was missing a minute ago is asked for again: the sheet
+    // says "run gh auth login", and this is what notices that it was run.
+    account: async () => {
+      const known = await currentAccount(false);
+      return known.kind === "ok" ? known : currentAccount(true);
+    },
+    repo: (slug) => repoState(slug, false),
+    withGh,
+    merge: mergeOnce,
+    forget: forgetPulls,
+  });
   // Delete what the app stored about GitHub before `gh` made its requests.
   void removeLegacyStore();
 
@@ -695,8 +725,7 @@ export function registerGit(devUrl?: string): void {
     const ref = await repoFor(slug);
     await withGh(() => changeBase(ref, number, base));
     // The list shows each pull request's base too.
-    for (const status of PULL_STATUSES)
-      pullsCache.delete(pullsKey(ref, status));
+    forgetPulls(ref);
   });
 
   handle(gitChannels.merge, devUrl, async (args): Promise<void> => {
@@ -709,19 +738,7 @@ export function registerGit(devUrl?: string): void {
       throw new Error("That is not a merge method.");
     if (!/^[0-9a-f]{40,64}$/i.test(sha))
       throw new Error("A full head commit is required.");
-    const ref = await repoFor(slug);
-    const key = `${formatRepoRef(ref).toLowerCase()}/${number}`;
-    if (pendingMerges.has(key))
-      throw new Error("A merge is already in progress for this pull request.");
-    pendingMerges.add(key);
-    try {
-      await withGh(() => mergePull(ref, number, method, sha));
-    } finally {
-      pendingMerges.delete(key);
-    }
-    // The open and merged lists both changed.
-    for (const status of PULL_STATUSES)
-      pullsCache.delete(pullsKey(ref, status));
+    await mergeOnce(await repoFor(slug), number, method, sha);
   });
 
   handle(gitChannels.review, devUrl, async (args): Promise<void> => {

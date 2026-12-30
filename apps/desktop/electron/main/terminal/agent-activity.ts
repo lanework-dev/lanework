@@ -8,7 +8,7 @@
 // Nothing here imports Electron, so a spec can drive it under plain Node
 // against a fake home folder.
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import {
   type AgentCard,
@@ -18,6 +18,7 @@ import {
   workflowAgentKey,
 } from "../../../shared/terminal";
 import type { SessionStore } from "../../session-store";
+import { inPool } from "../in-pool";
 import { type IngestSource, ingestOne } from "../sessions";
 import { subagentLook, tailReadOf } from "../sessions/ingest";
 import {
@@ -28,11 +29,12 @@ import {
   onTurnCut,
   turnTail,
 } from "../transcripts/activity";
-import { type Watch, watchPath } from "../watch";
+import { type Watch, type WatchEvent, watchPath } from "../watch";
 import {
   CLAUDE_SUBAGENT_FILE,
   claudeProjectDir,
   codexRolloutOf,
+  codexRollouts,
   lastCardIn,
   STALE_MS,
   transcriptCompleted,
@@ -54,6 +56,17 @@ const SETTLE_MS = 400;
  * last write was missed would stay working on the rail for good.
  */
 const OPENCODE_POLL_MS = 5000;
+
+/**
+ * How long after the system dropped events the transcripts are looked over
+ * (BE-76): a storm of writes drops them many times in a row.
+ */
+const DROPPED_SETTLE_MS = 1000;
+/**
+ * How far before the last event heard a write may have been lost: events
+ * come a moment after their write, and not strictly in its order.
+ */
+const DROPPED_MARGIN_MS = 60_000;
 
 /** Codex rollouts of one folder watched file by file, at most. */
 const FOLLOW_LIMIT = 16;
@@ -77,11 +90,8 @@ export interface WatchSessions {
   store: () => SessionStore;
   /** The project whose rail the folder's conversations are listed on. */
   project: string;
-  /**
-   * After a read changed conversation `key`'s row: `appeared` when it now
-   * has a title it had not, so the rail lists it for the first time.
-   */
-  onIngested?: (key: string, appeared: boolean) => void;
+  /** After a read changed conversation `key`'s row. */
+  onIngested?: (key: string, read: SessionIngest) => void;
 }
 
 /** What {@link ingestSession} came to. */
@@ -90,9 +100,18 @@ export interface SessionIngest {
   written: boolean;
   /** The row has a title it had not before: the rail lists it now. */
   appeared: boolean;
+  /**
+   * It counts more or fewer background tasks running. No activity says so
+   * (BE-76): the rail must list again to show it.
+   */
+  counted: boolean;
 }
 
-const UNREAD: SessionIngest = { written: false, appeared: false };
+const UNREAD: SessionIngest = {
+  written: false,
+  appeared: false,
+  counted: false,
+};
 
 /**
  * Read conversation `key`'s new bytes into the store (FE-112).
@@ -119,9 +138,12 @@ export async function ingestSession(
   if (before?.project && before.project !== project) return UNREAD;
   const { written } = await ingestOne(store, source, { project, folder, home });
   if (!written) return UNREAD;
+  const after = store.getSession(key);
   return {
     written,
-    appeared: !before?.cliTitle && Boolean(store.getSession(key)?.cliTitle),
+    appeared: !before?.cliTitle && Boolean(after?.cliTitle),
+    counted:
+      (before?.background.running ?? 0) !== (after?.background.running ?? 0),
   };
 }
 
@@ -252,6 +274,32 @@ export function watchAgentActivity(
   };
   let stopped = false;
 
+  // What a folder's watch calls with each batch, so that writes the system
+  // dropped (an event with no name) are found: `look` runs once they settle,
+  // given the time (epoch ms) since which a write may have been lost.
+  const droppedTimers = new Set<NodeJS.Timeout>();
+  const overDropped = (look: (since: number) => Promise<void>) => {
+    let heardAt = Date.now();
+    let timer: NodeJS.Timeout | null = null;
+    return (events: readonly WatchEvent[]) => {
+      if (!timer && events.some((event) => event.name === null)) {
+        const since = heardAt - DROPPED_MARGIN_MS;
+        timer = setTimeout(() => {
+          if (timer) droppedTimers.delete(timer);
+          timer = null;
+          // A folder gone since: nothing to look over.
+          if (!stopped) void look(since).catch(() => undefined);
+        }, DROPPED_SETTLE_MS);
+        droppedTimers.add(timer);
+      }
+      heardAt = Date.now();
+    };
+  };
+  const writtenSince = async (file: string, since: number) => {
+    const info = await stat(file).catch(() => null);
+    return info !== null && info.mtimeMs >= since;
+  };
+
   // One read into the store per source at a time, and at most one more
   // queued behind it: every write a read in flight missed is read by that
   // one. A busy conversation's sub-agents each settle on their own, and
@@ -266,7 +314,7 @@ export function watchAgentActivity(
         folder,
         home,
       });
-      if (read.written && !stopped) sessions.onIngested?.(key, read.appeared);
+      if (read.written && !stopped) sessions.onIngested?.(key, read);
     } catch {
       // The store closed, or the file went: the next write reads it again.
     }
@@ -369,14 +417,48 @@ export function watchAgentActivity(
   };
 
   const claudeDir = join(home, ".claude", "projects", claudeProjectDir(folder));
-  const watchClaude = (): boolean => {
-    const conversations = watchPath(claudeDir, {}, (events) => {
-      for (const { name } of events) {
-        const id = name ? basename(name).replace(/\.jsonl$/, "") : "";
-        if (name?.endsWith(".jsonl") && isAgentSessionId(id))
-          report("claude", id, join(claudeDir, `${id}.jsonl`));
-      }
+  const claudeWrote = (name: string | null) => {
+    const id = name ? basename(name).replace(/\.jsonl$/, "") : "";
+    if (name?.endsWith(".jsonl") && isAgentSessionId(id))
+      report("claude", id, join(claudeDir, `${id}.jsonl`));
+  };
+  // Stats only, but for the transcripts written since: those are read, as
+  // is a conversation with a sub-agent at work, whose end may be what was lost.
+  const claudeDropped = overDropped(async (since) => {
+    const names = await readdir(claudeDir);
+    await inPool(names, 16, async (name) => {
+      if (!name.endsWith(".jsonl")) return;
+      if ((await writtenSince(join(claudeDir, name), since)) && !stopped)
+        claudeWrote(name);
     });
+    if (stopped) return;
+    for (const [parent, busy] of busySubagents)
+      if (busy.size > 0 && parent.startsWith("claude:"))
+        claudeWrote(`${parent.slice("claude:".length)}.jsonl`);
+  });
+  /**
+   * @param late Claude made the folder just now: what it wrote before the
+   *   watch was listening is read once it is, or a short first conversation
+   *   stays untitled until its next write.
+   */
+  const watchClaude = (late = false): boolean => {
+    const onReady = () => {
+      void readdir(claudeDir).then(
+        (names) => {
+          if (!stopped) names.forEach(claudeWrote);
+        },
+        // Gone again: nothing to read.
+        () => {},
+      );
+    };
+    const conversations = watchPath(
+      claudeDir,
+      late ? { onReady } : {},
+      (events) => {
+        claudeDropped(events);
+        for (const { name } of events) claudeWrote(name);
+      },
+    );
     // No Claude conversations for this folder yet.
     if (!conversations) return false;
     watchers.push(conversations);
@@ -425,10 +507,13 @@ export function watchAgentActivity(
     const waiter = watchPath(dirname(claudeDir), {}, (events) => {
       if (
         stopped ||
-        !events.some((event) => event.name === basename(claudeDir))
+        // No name: events were lost, so it may be there.
+        !events.some(
+          ({ name }) => name === null || name === basename(claudeDir),
+        )
       )
         return;
-      if (!existsSync(claudeDir) || !watchClaude()) return;
+      if (!existsSync(claudeDir) || !watchClaude(true)) return;
       waiter?.close();
     });
     // Null: Claude has never run here. Nothing to wait for.
@@ -489,7 +574,15 @@ export function watchAgentActivity(
       }
     });
   };
+  // A followed rollout has a watch of its own, which loses nothing; one that
+  // started meanwhile is known only here.
+  const codexDropped = overDropped(async (since) => {
+    await inPool(await codexRollouts(codexRoot), 16, async (file) => {
+      if ((await writtenSince(file, since)) && !stopped) seen(file);
+    });
+  });
   const rollouts = watchPath(codexRoot, { recursive: true }, (events) => {
+    codexDropped(events);
     for (const { name } of events) {
       const match = name ? TRAILING_ID.exec(name) : null;
       if (!name || !match?.[1] || !basename(name).startsWith("rollout-"))
@@ -606,6 +699,7 @@ export function watchAgentActivity(
     if (opencodeTimer) clearTimeout(opencodeTimer);
     if (opencodePoll) clearTimeout(opencodePoll);
     for (const timer of pending.values()) clearTimeout(timer);
+    for (const timer of droppedTimers) clearTimeout(timer);
     for (const watcher of watchers) watcher.close();
     for (const file of [...followed.keys()]) unfollow(file);
   };

@@ -40,7 +40,8 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
 /** What each kind's banner is for, under its switch. */
 const KIND_DESCRIPTIONS: Record<NotificationKind, string> = {
   sessions: "When a Claude, Codex or OpenCode run in this project finishes.",
-  input: "When an agent in this project asks a question or needs permission.",
+  input:
+    "When an agent in this project asks a question or needs permission, or a prompt from a phone waits.",
   pulls: "When a new pull request is opened on this project's repository.",
   runs: "When a run in this project finishes or stops.",
   routines: "When a scheduled run in this project has something to report.",

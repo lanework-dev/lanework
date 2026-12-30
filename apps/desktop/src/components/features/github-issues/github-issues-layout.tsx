@@ -1,11 +1,8 @@
 import { Outlet, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
+import { useListDetail } from "#/hooks/use-list-detail";
+import { useReturnTo } from "#/hooks/use-return-to";
 import { useGitHubIssues } from "#/stores/github-issues";
 import { GitHubIssuesList } from "./github-issues-list";
 
@@ -25,10 +22,14 @@ export function GitHubIssuesLayout() {
   const open = useGitHubIssues((state) => state.open);
   const refresh = useGitHubIssues((state) => state.refresh);
 
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:inbox",
-    ["list", "detail"],
-  );
+  const { number = null } = useParams({ strict: false });
+  const returnTo = useReturnTo();
+  const control = useListDetail({
+    id: "lanework:inbox",
+    open: number,
+    back: "Back to the issues",
+    onBack: () => returnTo({ to: "/w/$slug/inbox/issues", params: { slug } }),
+  });
 
   useEffect(() => {
     void open(slug);
@@ -41,32 +42,19 @@ export function GitHubIssuesLayout() {
   }, [refresh, slug]);
 
   return (
-    <ResizablePanelGroup
-      id="lanework:inbox"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-    >
-      <ResizablePanel
-        id="list"
-        data-list-column=""
-        defaultSize="340px"
-        minSize="280px"
-        maxSize="45%"
-        collapsible
-        collapsedSize="0px"
-        groupResizeBehavior="preserve-pixel-size"
-      >
+    <ListDetail
+      control={control}
+      handle="Resize issue list"
+      collapsible
+      list={
         <aside
           aria-label="GitHub issues"
           className="flex h-full min-h-0 flex-col"
         >
           <GitHubIssuesList />
         </aside>
-      </ResizablePanel>
-      <ResizableHandle aria-label="Resize issue list" />
-      <ResizablePanel id="detail" minSize="40%">
-        <Outlet />
-      </ResizablePanel>
-    </ResizablePanelGroup>
+      }
+      detail={<Outlet />}
+    />
   );
 }

@@ -202,6 +202,11 @@ export interface InstanceQuota {
   signedIn: boolean;
   /** Each window as read; absent where it could not be read. */
   windows: Partial<Record<ForecastWindow, AccountWindow>>;
+  /**
+   * Why there are no windows, when the read failed. Absent: it was read, and
+   * no window means the account reports none.
+   */
+  failed?: "expired" | "failed";
   /** When it was read, epoch ms. */
   at: number;
 }

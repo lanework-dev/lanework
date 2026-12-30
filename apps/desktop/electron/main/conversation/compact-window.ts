@@ -73,6 +73,31 @@ export async function applyCompactWindow(
 }
 
 /**
+ * About where a Claude conductor's chat compacts (BE-80), whether or not its
+ * process runs: its limit as `applyCompactWindow` reads it, never past the
+ * window its CLI counts against.
+ *
+ * @param choice The conductor's own limit, else the app's.
+ * @param window What the CLI last said its window is; null when unknown.
+ * @returns Null when neither says.
+ */
+export function claudeCompactPoint(
+  choice: CompactWindow,
+  window: number | null,
+  env: Record<string, string | undefined> = shellEnv(process.env),
+): number | null {
+  const name = COMPACT_ENV.claude;
+  const own = Object.hasOwn(env, name) ? (env[name] ?? "") : undefined;
+  const { tokens } = resolveCompactWindow("claude", own, choice, undefined);
+  const most = Math.min(
+    tokens ?? Number.POSITIVE_INFINITY,
+    window ?? Number.POSITIVE_INFINITY,
+  );
+  const at = most - CLAUDE_COMPACT_MARGIN;
+  return Number.isFinite(at) && at > 0 ? at : null;
+}
+
+/**
  * What the environment the CLIs start with sets for each one's compact
  * variable (FE-258/D6): set, even empty, it wins over both settings.
  */

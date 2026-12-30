@@ -185,8 +185,9 @@ These are accepted, and documented here so no one assumes otherwise.
 - **A photographed QR plus a user who clicks Allow blindly.** The six-digit SAS
   only helps if the user compares it. If the SAS is switched off, the Allow
   click is the only gate.
-- **A denied or timed out held prompt sends the phone no signal.** It learns from
-  the transcript.
+- **How a held prompt ended is kept in memory only.** After the app restarts, a
+  phone that was away cannot learn it and shows the prompt as unknown. A phone
+  without the capability `sessions.send_state` learns only from the transcript.
 - **No push and no relay yet.** A phone must reach the Mac directly.
 - **Malware on the Mac** is out of scope: it has the same reach as the user.
 

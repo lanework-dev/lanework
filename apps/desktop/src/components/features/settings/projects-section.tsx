@@ -2,11 +2,12 @@ import {
   CloudDownloadIcon,
   CloudUploadIcon,
   DashboardSquare02Icon,
+  Delete02Icon,
   Folder01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Project } from "#/../shared/projects";
 import { ImportLocalDialog } from "#/components/features/projects/import-local-dialog";
 import {
@@ -41,7 +42,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
-import { Input } from "#/components/ui/input";
 import { useBoard } from "#/stores/board";
 import { isLocalProject, useSession } from "#/stores/session";
 import { useFolderPaths } from "./projects-section.folders";
@@ -90,10 +90,6 @@ export function ProjectsSection({ slug }: { slug: string }) {
   const [confirming, setConfirming] = useState<
     (Project & { id: string }) | null
   >(null);
-  // What the person typed to confirm the delete; cleared whenever the dialog
-  // opens, so a name typed for one project never arms another's.
-  const [typed, setTyped] = useState("");
-  const confirmId = useId();
   const [failed, setFailed] = useState<string | null>(null);
   const shown = selected ? [selected] : NONE;
   const { paths, refresh } = useFolderPaths(shown);
@@ -200,7 +196,7 @@ export function ProjectsSection({ slug }: { slug: string }) {
                   title: "Project",
                   hideTitle: true,
                   keywords:
-                    "project rename folders import danger remove all issues purge delete clear reset ready readiness sync cloud worker setup worktree env dependencies install",
+                    "project rename folders import danger remove all issues purge delete clear reset ready readiness sync cloud worker setup worktree env dependencies install messages conductors other projects",
                   content: (
                     <SelectedProjectSection
                       // A fresh section per project, so a "Removed 12 issues" line
@@ -213,7 +209,6 @@ export function ProjectsSection({ slug }: { slug: string }) {
                       onFound={() => void refresh()}
                       onImport={setImporting}
                       onDelete={(project) => {
-                        setTyped("");
                         setConfirming(project);
                       }}
                       onFailed={setFailed}
@@ -323,7 +318,11 @@ export function ProjectsSection({ slug }: { slug: string }) {
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={Delete02Icon}
+          tone="destructive"
+          phrase={confirming?.name ?? ""}
+        >
           <AlertDialogHeader>
             {isLocalProject(confirming) ? (
               <>
@@ -345,37 +344,12 @@ export function ProjectsSection({ slug }: { slug: string }) {
               </>
             )}
           </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5 text-[length:calc(13px*var(--lw-font-scale,1))]">
-            <label htmlFor={confirmId} className="text-muted-foreground">
-              Type{" "}
-              <span className="font-mono font-semibold text-foreground">
-                {confirming?.name}
-              </span>{" "}
-              to confirm.
-            </label>
-            <Input
-              id={confirmId}
-              autoComplete="off"
-              spellCheck={false}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              // NOTE: The exact name, case and spaces included, like the
-              // "Remove every issue" confirmation does with the slug.
-              disabled={!confirming || typed !== confirming.name}
-              // The registry button pairs `border border-transparent` with
-              // `bg-clip-padding`, so the fill stops short of the edge and the
-              // popup shows through as a 1px ring. Every destructive
-              // confirmation in this app carries this `border-0`.
-              className="border-0"
               onClick={() => {
                 const target = confirming;
-                if (!target || typed !== target.name) return;
+                if (!target) return;
                 setConfirming(null);
                 setFailed(null);
                 void deleteProject(target.id, target.slug).then((result) => {

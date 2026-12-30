@@ -180,6 +180,23 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "electron/main/menu.ts",
   },
 
+  // FE-280, FE-297: dev and the Preview only; a release has neither to list.
+  ...(__LW_PICK__
+    ? [
+        {
+          command: "View: Pick an Element",
+          keys: ["⇧⌘C"],
+          when: "Always",
+          where: "pick-session.ts",
+        },
+        {
+          command: "View: Measure Layout",
+          keys: ["⇧⌘L"],
+          when: "Always",
+          where: "measure-session.ts",
+        },
+      ]
+    : []),
   {
     command: "Side Panel: New Tab",
     keys: ["⌘T"],
@@ -190,6 +207,13 @@ export const KEYBINDINGS: Keybinding[] = [
     command: "Side Panel: Close Tab",
     keys: ["⌘W"],
     when: "Side panel open",
+    where: "side-pane.keys.ts",
+  },
+  {
+    command: "Side Panel: Shrink",
+    standard: true,
+    keys: ["Esc"],
+    when: "Side panel expanded",
     where: "side-pane.keys.ts",
   },
   {
@@ -206,6 +230,30 @@ export const KEYBINDINGS: Keybinding[] = [
     when: "Side panel tab focused",
     where: "side-pane.tab.tsx",
   },
+  {
+    command: "Browser: Address Bar",
+    keys: ["⌘L"],
+    when: "Page focused",
+    where: "electron/main/browser/guests.ts",
+  },
+  {
+    command: "Browser: Reload Page",
+    keys: ["⌘R"],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
+  {
+    command: "Browser: Back",
+    keys: ["⌘["],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
+  {
+    command: "Browser: Forward",
+    keys: ["⌘]"],
+    when: "Browser tab focused",
+    where: "electron/main/browser/guests.ts, browser-tab.tsx",
+  },
 
   {
     command: "Terminal: Open Terminal in Side Panel",
@@ -214,24 +262,10 @@ export const KEYBINDINGS: Keybinding[] = [
     where: "electron/main/menu.ts",
   },
   {
-    command: "Terminal: New Terminal",
+    command: "Terminal: New Terminal in Side Panel",
     keys: ["⌃⇧`"],
-    when: "Always",
+    when: "In a project",
     where: "electron/main/menu.ts",
-  },
-  {
-    command: "Terminal: Move Tab Left",
-    standard: true,
-    keys: ["⌥⌘←"],
-    when: "Terminal tab focused",
-    where: "terminal-tab.tsx",
-  },
-  {
-    command: "Terminal: Move Tab Right",
-    standard: true,
-    keys: ["⌥⌘→"],
-    when: "Terminal tab focused",
-    where: "terminal-tab.tsx",
   },
   {
     command: "Terminal: Insert Newline",

@@ -36,7 +36,8 @@ export interface WatchEvent {
   /**
    * The path written, relative to the watched folder (a file's own watch:
    * its base name), as fs.watch names it. The watched folder itself is its
-   * base name. Null when the OS did not say (node:fs only).
+   * base name. Null when the OS did not say (node:fs), or dropped events
+   * (@parcel/watcher, BE-76): anything watched may have been written.
    */
   name: string | null;
   /** `name` joined to the path as given, or null with it. */
@@ -119,6 +120,20 @@ export function watchPath(
     // Gone between the stat and the watch.
     return null;
   }
+}
+
+/**
+ * Whether @parcel/watcher's `error` says only that events were lost.
+ *
+ * NOTE: The system drops events when more are written than it can queue, a
+ * dependency install in a worktree say, and tells those watching (BE-76).
+ * @parcel/watcher 2.6.0 passes that on as an error, each ending in "File
+ * system must be re-scanned.", on a subscription that goes on: closing it
+ * left every later write unheard until the app restarted. Its other errors
+ * do end the subscription.
+ */
+function eventsDropped(error: Error): boolean {
+  return error.message.includes("must be re-scanned");
 }
 
 /** True for a name `ignore` drops. */
@@ -296,9 +311,15 @@ function parcelWatch(
       path,
       (error, events) => {
         if (closed) return;
-        if (error) return fail(error);
+        const dropped = error !== null && eventsDropped(error);
+        if (error && !dropped) return fail(error);
         const out: WatchEvent[] = [];
-        for (const event of events) {
+        if (dropped) {
+          console.warn(`[watch] ${path}: ${error.message}`);
+          out.push({ type: "update", name: null, path: null });
+        }
+        // What was not lost comes with the error.
+        for (const event of events ?? []) {
           const name =
             event.path === real ? basename(path) : relative(real, event.path);
           if (!name || name.startsWith("..") || isAbsolute(name)) continue;

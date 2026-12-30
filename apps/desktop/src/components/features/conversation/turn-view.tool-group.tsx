@@ -2,6 +2,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
+  BrowserIcon,
   CommandLineIcon,
   File01Icon,
   Globe02Icon,
@@ -22,6 +23,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { commandProgram, commandText } from "#/../shared/command-label";
 import type {
   ConversationAgent,
   ToolCall,
@@ -32,7 +34,7 @@ import { maskToolNames } from "#/../shared/tool-names";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { ImageThumb } from "#/components/shared/common/markdown-body";
 import { ImageViewerContext } from "#/components/shared/common/markdown-body.context";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner, type SpinnerKind } from "#/components/shared/common/spinner";
 import {
   LaneworkBody,
   LaneworkLine,
@@ -58,7 +60,6 @@ import {
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { useProjectKey } from "#/hooks/use-project-key";
-import { commandProgram, commandText } from "#/lib/command-label";
 import {
   baseName,
   formatDuration,
@@ -71,6 +72,7 @@ import { type JsonTokenKind, jsonTokens, prettyJson } from "#/lib/json-tokens";
 import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
 import { WorkingText } from "./conversation-view.working-line";
+import { browserRow } from "./turn-view.browser-row";
 
 const KIND_ICONS: Record<ToolKind, IconSvgElement> = {
   edit: PencilEdit02Icon,
@@ -156,10 +158,10 @@ function groupElapsed(calls: ToolCall[]): number | null {
 
 /** Each token kind's colour, light and dark. Punctuation stays muted. */
 const JSON_TONE: Record<JsonTokenKind, string | undefined> = {
-  key: "text-sky-600 dark:text-sky-300",
-  string: "text-emerald-600 dark:text-emerald-300",
-  number: "text-amber-600 dark:text-amber-300",
-  literal: "text-violet-600 dark:text-violet-300",
+  key: "text-sky-700 dark:text-sky-300",
+  string: "text-emerald-800 dark:text-emerald-300",
+  number: "text-amber-700 dark:text-amber-300",
+  literal: "text-violet-700 dark:text-violet-300",
   punctuation: "text-muted-foreground",
   plain: undefined,
 };
@@ -461,9 +463,11 @@ function CallRow({
   const { maskText } = useBroadcast();
   const image = madeImage(call);
   const sent = sentMessage(call);
+  // BE-77: read for every agent, and while it runs too.
+  const page = useMemo(() => browserRow(call), [call]);
   const lanework = useMemo(
-    () => (agent === "claude" ? laneworkRow(call) : null),
-    [agent, call],
+    () => page ?? (agent === "claude" ? laneworkRow(call) : null),
+    [page, agent, call],
   );
   // NOTE: Only a result longer than the read sends (`outputCut`) is read
   // whole, when asked: the chat never holds every long output at once.
@@ -509,7 +513,7 @@ function CallRow({
               <SubagentStatusIcon running={running} error={call.error} />
             ) : (
               <HugeiconsIcon
-                icon={KIND_ICONS[call.kind]}
+                icon={page ? BrowserIcon : KIND_ICONS[call.kind]}
                 className="size-3.5 shrink-0"
                 strokeWidth={1.8}
                 aria-hidden="true"
@@ -674,11 +678,18 @@ export function WorkingRow({ since }: { since: string | null }) {
   return (
     <div role="status" className={cn(WORK_ROW, "hover:text-muted-foreground")}>
       <span className="grid size-3.5 shrink-0 place-items-center">
-        <OrbitSpinner className="size-[13px]" />
+        <Spinner className="size-[13px]" />
       </span>
       <WorkingText label="Working" since={since} />
     </div>
   );
+}
+
+/** The spinner of a group at work: what its running call does. */
+function runningKind(calls: ToolCall[]): SpinnerKind {
+  const call = calls.findLast((one) => one.output === null);
+  if (call?.kind === "read") return "reading";
+  return call?.kind === "search" ? "searching" : "thinking";
 }
 
 /**
@@ -757,7 +768,7 @@ export const ToolGroup = memo(function ToolGroup({
               )}
             >
               {running ? (
-                <OrbitSpinner className="size-[13px]" />
+                <Spinner kind={runningKind(calls)} className="size-[13px]" />
               ) : lead ? (
                 <AgentMark kind={kind} className="size-3.5" />
               ) : (

@@ -32,6 +32,7 @@ import {
   DEFAULT_SETTINGS,
   effortFor,
   imageAttachmentsTitle,
+  isClaudeCommand,
   mentionsAsNames,
   type OutgoingAttachment,
   type PermissionAnswer,
@@ -40,8 +41,10 @@ import {
   type UserTurn,
   withoutAttachmentPlaceholders,
 } from "#/../shared/conversation";
+import { foldPeers, placesOf } from "#/../shared/exchanges";
 import { canLead, type TeamLead } from "#/../shared/orchestration";
 import { PROPOSAL_TAG } from "#/../shared/orchestration-proposals";
+import { pickWords } from "#/../shared/pick";
 import { type AgentSession, userMayActOn } from "#/../shared/terminal";
 import { useAssistantDock } from "#/components/features/assistant/assistant-dock";
 import {
@@ -62,19 +65,22 @@ import {
 import {
   ConductorNames,
   ConductorOpener,
-  MessengerContext,
   QuoteOpener,
 } from "#/components/features/conversation/turn-view.context";
+import { ChatDrawing } from "#/components/features/conversation/turn-view.exchange";
 import {
   MessengerDay,
   newDay,
   TypingBubble,
 } from "#/components/features/conversation/turn-view.messenger";
 import {
-  foldPeers,
+  ExchangeBlock,
   PeerBlock,
 } from "#/components/features/conversation/turn-view.reports";
-import { promptLines } from "#/components/features/conversation/turn-view.utils";
+import {
+  foldHolding,
+  promptLines,
+} from "#/components/features/conversation/turn-view.utils";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
 import { ContextButton } from "#/components/shared/agents/conversation-facts";
 import {
@@ -83,7 +89,7 @@ import {
   handoffNote,
 } from "#/components/shared/agents/conversation-facts.utils";
 import { useConversationFacts } from "#/components/shared/agents/use-agent-facts";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ConductorMark } from "#/components/shared/conductors/conductor-mark";
 import {
   mentionDot,
@@ -122,6 +128,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
+import { CHIP_SURFACE } from "#/components/ui/menu-surface";
 import { Skeleton } from "#/components/ui/skeleton";
 import {
   Tooltip,
@@ -130,6 +137,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
+import { useCovered } from "#/hooks/use-covered";
 import { useOrchestrationRuns } from "#/hooks/use-orchestration-runs";
 import { readProjectRoots } from "#/hooks/use-project-folders";
 import { useProjectKey } from "#/hooks/use-project-key";
@@ -148,6 +156,7 @@ import {
   conductorTurn,
   lastConductorContext,
   lastContextFiles,
+  lastRulesAt,
   visibleText as orchestrationText,
   pendingConductorContext,
   readConductorEnvelope,
@@ -155,9 +164,16 @@ import {
 } from "#/lib/orchestration-prompt";
 import { quoteBlock, quoteOf } from "#/lib/quote";
 import { flash, quotedElement, quotedTurn } from "#/lib/quote-target";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
-import { ASSISTANT_HANDOFF, useHandoffInto } from "#/stores/composer-handoff";
+import {
+  ASSISTANT_HANDOFF,
+  chatHandoff,
+  useHandoffInto,
+  useMainComposer,
+  useNoComposer,
+} from "#/stores/composer-handoff";
 import {
   assistantProfile,
   conductorConnectors,
@@ -207,11 +223,16 @@ import {
   useAnchoredTurns,
   useEarlierRuns,
 } from "./conversation-view.earlier";
+import {
+  SESSION_FILES_ROOM,
+  SessionFilesLine,
+} from "./conversation-view.files";
 import { HandoffLine, useHandoffLinks } from "./conversation-view.handoff";
 import { ManagedNotice, WorkerNotice } from "./conversation-view.managed";
 import { useMcpPanel } from "./conversation-view.mcp";
 import { OutdatedNotice, useOutdated } from "./conversation-view.outdated";
 import { usePacedTurns } from "./conversation-view.paced";
+import { KeepPlace } from "./conversation-view.place";
 import { WorkingLine } from "./conversation-view.working-line";
 import {
   ContextCostNotice,
@@ -449,7 +470,12 @@ function ConversationPage({
   // transcript lands ("claude" fused with an OpenCode `ses_…` id) is refused
   // (terminal:agent-facts "A valid conversation is required"). The hook
   // skips until the agent is known, then reads with the right pair.
-  const readFacts = useConversationFacts(project, agent, id);
+  // BE-80: a thread's context is its newest session's; `id` is its first's.
+  const readFacts = useConversationFacts(
+    project,
+    agent,
+    conversation?.turns.at(-1)?.session?.conversation ?? id,
+  );
 
   const [settings, setSettings] = useState<ComposerSettings | null>(null);
   // A conversation just started from the new page: its first message,
@@ -465,6 +491,7 @@ function ConversationPage({
   const sidePaneTabs = useSidePane((state) => state.tabs.length);
   const toggleSidePane = useSidePane((state) => state.togglePane);
   const composer = useRef<ComposerHandle>(null);
+  useMainComposer(composer, !embedded);
 
   // Settings are the conversation's own (D9): what it last ran with here,
   // else the last used anywhere.
@@ -659,7 +686,7 @@ function ConversationPage({
         )
           return [];
         flying++;
-        return [{ ...entry, since, expect: flying }];
+        return [{ ...entry, since, expect: flying, queued: true }];
       });
       return changed ? next : previous;
     });
@@ -750,8 +777,10 @@ function ConversationPage({
     () => (firstShown > 0 ? shown.slice(firstShown) : shown),
     [shown, firstShown],
   );
-  // FE-244/D6: messages from other conversations, back to back, one block.
+  // FE-244/D6: messages from other conversations, back to back, one block;
+  // FE-301: those with another project, both ways, one line.
   const rows = useMemo(() => foldPeers(visible), [visible]);
+  const places = useMemo(() => placesOf(rows), [rows]);
   const awaiting = useAwaitingProposal(orchestration);
   // A settled run, after the reply that proposed it (FE-134).
   const runsInPlace = useRunsInPlace(orchestration);
@@ -820,6 +849,20 @@ function ConversationPage({
     conductor?.assistant ? ASSISTANT_HANDOFF : conductorId,
     composer,
   );
+  // FE-259: comments sent here from the Changes diff. Only once the composer
+  // is drawn: a long conversation takes a while to read.
+  useHandoffInto(
+    project && settings && !readOnly ? chatHandoff(id) : null,
+    composer,
+    engineLoaded && !tab,
+  );
+  // Nothing to put an element in (FE-311): read-only, running in a terminal's
+  // tab, or not read at all.
+  useNoComposer(
+    !embedded && (tab || (conversation ? readOnly : error))
+      ? chatHandoff(id)
+      : null,
+  );
   // FE-216: the colour of the user's bubbles, as picked in its settings.
   const look = conductor?.assistant ? appearanceOf(conductor.appearance) : null;
   // FE-213: the Assistant's chat reads as a messenger.
@@ -839,8 +882,17 @@ function ConversationPage({
   // The conductor's own conversation, counted in the panel's overview.
   const conductorSelf = useMemo(
     () =>
-      agent ? { agent, id, working: running, session: listed ?? null } : null,
-    [agent, id, running, listed],
+      agent
+        ? {
+            agent,
+            id,
+            working: running,
+            session: listed ?? null,
+            turns: conversation?.turns ?? null,
+            busy: working,
+          }
+        : null,
+    [agent, id, running, listed, conversation?.turns, working],
   );
   // The composer's `/clear`: asks, then resets a conductor's conversation or
   // ends a session for a new one.
@@ -1208,7 +1260,7 @@ function ConversationPage({
       stopGlide();
       const node = anchors.current.get(turnId);
       if (node) {
-        node.scrollIntoView({ block: "start", behavior: "smooth" });
+        node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
         return;
       }
       // Folded away, or not drawn yet: scrolled to once it is.
@@ -1223,7 +1275,7 @@ function ConversationPage({
     const node = anchors.current.get(turnId);
     if (!node) return;
     pendingJump.current = null;
-    node.scrollIntoView({ block: "start", behavior: "smooth" });
+    node.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }, [visible, unfolded]);
 
   /** A quote whose message is not drawn yet: gone to once it is. */
@@ -1245,7 +1297,9 @@ function ConversationPage({
     const root =
       turnId === null
         ? null
-        : box.querySelector<HTMLElement>(`[data-turn="${CSS.escape(turnId)}"]`);
+        : (box.querySelector<HTMLElement>(
+            `[data-turn="${CSS.escape(turnId)}"]`,
+          ) ?? foldHolding(box, turnId));
     if (root) {
       const node = quotedElement(root, lines);
       stopGlide();
@@ -1429,6 +1483,7 @@ function ConversationPage({
               lastContextFiles(turns),
               null,
               profile,
+              lastRulesAt(turns, conversation?.summary?.rulesAt ?? null),
             ),
           )
         : typed;
@@ -1447,6 +1502,7 @@ function ConversationPage({
         })),
         expect:
           previous.filter((e) => e.expect !== null && !landed(e)).length + 1,
+        queued: running,
       },
     ]);
     atBottom.current = true;
@@ -1753,7 +1809,7 @@ function ConversationPage({
       ? firstLine(
           mentionsAsNames(
             withoutAttachmentPlaceholders(
-              firstPrompt.text,
+              pickWords(firstPrompt.text),
               firstPrompt.attachments,
             ),
           ),
@@ -1812,7 +1868,9 @@ function ConversationPage({
   // At work on what is drawn: the turn says so itself, on one row that stays
   // put from call to call. Not while it waits, on the user or on a retry.
   const retrying = engine.state === "running" && Boolean(engine.retry);
-  const live = working && !retrying && permissions.length === 0;
+  const compacting =
+    engine.state === "running" ? (engine.compacting ?? null) : null;
+  const live = working && !retrying && !compacting && permissions.length === 0;
   // A turn on its way with nothing drawn for it yet: the chat says it is
   // working rather than standing blank.
   const thinking =
@@ -1930,6 +1988,7 @@ function ConversationPage({
     runningRef.current = running;
   });
 
+  const covered = useCovered();
   // FE-261: Esc stops a running turn when the composer is empty or focus is
   // outside an editable field; Mod+Up / Mod+Down jump between prompts.
   useEffect(() => {
@@ -1962,7 +2021,7 @@ function ConversationPage({
         return Boolean(el && pageRef.current?.contains(el));
       }
       if (el?.closest('[data-testid="side-pane"]')) return false;
-      return true;
+      return !covered();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
@@ -2056,7 +2115,7 @@ function ConversationPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [embedded]);
+  }, [embedded, covered]);
 
   return (
     <TooltipProvider delay={200}>
@@ -2163,7 +2222,7 @@ function ConversationPage({
               <Skeleton className="size-3.5 shrink-0" />
             ) : working ? (
               <span role="img" aria-label="Working" className={TITLE_MARK}>
-                <OrbitSpinner className="text-foreground size-3.5" />
+                <Spinner className="text-foreground size-3.5" />
               </span>
             ) : conductor ? (
               <span className={TITLE_MARK}>
@@ -2252,17 +2311,29 @@ function ConversationPage({
               <div
                 ref={scroller}
                 onScroll={onScroll}
-                className="h-full scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
+                className="h-full scroll-pt-4 scroll-pb-[var(--chat-foot,0px)] overflow-y-auto [overflow-anchor:none]"
               >
                 <div
                   ref={content}
                   className={cn(
                     "mx-auto flex w-full max-w-[920px] min-w-0 flex-col",
-                    embedded ? "px-5 pt-4 pb-8" : "px-10 pt-6 pb-10",
+                    embedded
+                      ? cn(SESSION_FILES_ROOM, "px-5 pb-8")
+                      : "px-10 pt-6 pb-10",
                     // FE-213: a messenger's turns sit closer.
                     messenger ? "gap-2" : "gap-6",
                   )}
                 >
+                  <KeepPlace
+                    places={places}
+                    scroller={scroller}
+                    held={() =>
+                      atBottom.current ||
+                      glide.current !== null ||
+                      keepFromEnd.current !== null ||
+                      restoring.current === true
+                    }
+                  />
                   {/* Only once every page is in: before that, its start is
                       only further up. */}
                   {conversation?.truncated && earlier === 0 && (
@@ -2314,7 +2385,7 @@ function ConversationPage({
                     <ConductorNames.Provider value={conductorNames}>
                       <ConductorOpener.Provider value={openConductor}>
                         <QuoteOpener.Provider value={openQuote}>
-                          <MessengerContext.Provider value={messenger}>
+                          <ChatDrawing messenger={messenger}>
                             <FileOpenerProvider
                               slug={slug}
                               project={project}
@@ -2352,20 +2423,18 @@ function ConversationPage({
                                 </div>
                               )}
                               {rows.map((row) => {
-                                const first =
-                                  row.kind === "turn" ? row.turn : row.turns[0];
+                                const first = visible[row.index];
                                 if (!first) return null;
                                 const placed =
-                                  row.kind === "turn" ? [row.turn] : row.turns;
+                                  row.kind === "peers" ? row.turns : [first];
                                 return (
                                   <Fragment key={first.id}>
                                     {messenger
-                                      ? newDay(
-                                          visible[row.index - 1]?.at ?? null,
-                                          first.at,
-                                        ) && <MessengerDay at={first.at} />
+                                      ? newDay(row.before, first.at) && (
+                                          <MessengerDay at={first.at} />
+                                        )
                                       : dayBreaks.has(first.id) &&
-                                        visible[row.index]?.role === "user" && (
+                                        first.role === "user" && (
                                           <DayDivider at={first.at} />
                                         )}
                                     {row.kind === "peers" ? (
@@ -2377,9 +2446,18 @@ function ConversationPage({
                                           compactedBefore
                                         }
                                       />
+                                    ) : row.kind === "exchange" ? (
+                                      <ExchangeBlock
+                                        exchange={row.exchange}
+                                        compacted={
+                                          firstShown + row.index <
+                                          compactedBefore
+                                        }
+                                      />
                                     ) : (
                                       <TurnView
                                         turn={row.turn}
+                                        parts={row.parts}
                                         delta={
                                           row.turn === lastOpen ? delta : ""
                                         }
@@ -2427,7 +2505,15 @@ function ConversationPage({
                                   text={orchestrationText(entry.text)}
                                   attachments={entry.attachments}
                                   time={null}
-                                  pending="Sending…"
+                                  // Claude has it, though no turn of it
+                                  // lands before the compaction is done.
+                                  pending={
+                                    compacting && isClaudeCommand(entry.text)
+                                      ? undefined
+                                      : entry.queued && running
+                                        ? "Queued"
+                                        : "Sending"
+                                  }
                                 />
                               ))}
                               {project &&
@@ -2442,9 +2528,17 @@ function ConversationPage({
                                       side="to"
                                     />
                                   ))}
-                              {thinking &&
-                              messenger &&
-                              !(engine.state === "running" && engine.retry) ? (
+                              {compacting ? (
+                                <WorkingLine
+                                  label="Compacting"
+                                  since={compacting}
+                                  agent={label}
+                                />
+                              ) : thinking &&
+                                messenger &&
+                                !(
+                                  engine.state === "running" && engine.retry
+                                ) ? (
                                 <TypingBubble
                                   mark={messenger.mark}
                                   label={`${conductor?.name ?? label} is typing`}
@@ -2472,7 +2566,7 @@ function ConversationPage({
                                 orchestration={earlierRuns.panel}
                               />
                             </FileOpenerProvider>
-                          </MessengerContext.Provider>
+                          </ChatDrawing>
                         </QuoteOpener.Provider>
                       </ConductorOpener.Provider>
                     </ConductorNames.Provider>
@@ -2485,7 +2579,30 @@ function ConversationPage({
                 />
               </div>
 
-              <TocRail entries={entries} current={current} onJump={jump} />
+              {/* On the page the details panel lists them (FE-311). Its files
+                  open in Files, as the chat's file badges do. */}
+              {embedded && (
+                <FileOpenerProvider
+                  slug={slug}
+                  project={project}
+                  conversation={id}
+                >
+                  <SessionFilesLine
+                    slug={slug}
+                    conversation={id}
+                    turns={conversation ? turns : null}
+                    working={working}
+                    className="px-5"
+                  />
+                </FileOpenerProvider>
+              )}
+
+              <TocRail
+                entries={entries}
+                current={current}
+                onJump={jump}
+                embedded={embedded}
+              />
 
               <ConversationFind
                 ref={findRef}
@@ -2507,7 +2624,10 @@ function ConversationPage({
                     atBottom.current = true;
                     toBottom(true);
                   }}
-                  className="bg-popover text-muted-foreground hover:text-foreground ring-foreground/10 absolute bottom-[calc(var(--chat-foot,0px)+0.75rem)] left-1/2 z-10 flex size-7 -translate-x-1/2 items-center justify-center rounded-full shadow-md ring-1 transition-colors"
+                  className={cn(
+                    CHIP_SURFACE,
+                    "text-muted-foreground hover:text-foreground absolute bottom-[calc(var(--chat-foot,0px)+0.75rem)] left-1/2 z-10 flex size-7 -translate-x-1/2 items-center justify-center rounded-full transition-colors",
+                  )}
                 >
                   <HugeiconsIcon
                     icon={ArrowDown02Icon}
@@ -2818,6 +2938,7 @@ function ConversationPage({
                         <PanelGroup
                           icon={Flowchart01Icon}
                           label="Runs"
+                          hint="Work this conductor split between several workers"
                           count={count}
                           // LeadRuns counts "N running" while one runs, else
                           // a number.

@@ -66,6 +66,9 @@ const NO_AGENTS: readonly ConversationAgent[] = [];
 /** Shared inner divider tokens for the model selector columns and rows. */
 const MODEL_SELECTOR_DIVIDER_BORDER = "border-foreground/[0.06]";
 const MODEL_SELECTOR_DIVIDER_BG = "bg-foreground/[0.06]";
+/** Every button's focus ring, inside it: the columns scroll and clip. */
+const FOCUS_RING =
+  "outline-none focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2";
 
 type ColumnId = "rail" | "models" | "effort";
 
@@ -168,7 +171,7 @@ function ModelSelectorPopover({
       )}
       <PopoverContent
         ref={popupRef}
-        variant="menu"
+        layout="list"
         side={side}
         align={align ?? (side === "top" ? "start" : "end")}
         sideOffset={6}
@@ -211,7 +214,10 @@ function ModelSelectorRail({
             aria-label="Favorite models"
             aria-pressed={only === "favorites"}
             onClick={() => onSelect("favorites")}
-            className="text-muted-foreground hover:text-foreground aria-pressed:bg-foreground/10 aria-pressed:text-foreground relative flex size-8 items-center justify-center rounded-lg transition-colors outline-none"
+            className={cn(
+              "text-muted-foreground hover:text-foreground aria-pressed:bg-foreground/10 aria-pressed:text-foreground relative flex size-8 items-center justify-center rounded-lg transition-colors",
+              FOCUS_RING,
+            )}
           >
             <HugeiconsIcon
               icon={StarIcon}
@@ -253,7 +259,10 @@ function ModelSelectorRail({
                     aria-label={`${AGENT_LABELS[tab]} models`}
                     aria-pressed={active}
                     onClick={() => onSelect(tab)}
-                    className="aria-pressed:bg-foreground/10 hover:bg-foreground/[0.06] relative flex size-8 items-center justify-center rounded-lg transition-colors outline-none"
+                    className={cn(
+                      "aria-pressed:bg-foreground/10 hover:bg-foreground/[0.06] relative flex size-8 items-center justify-center rounded-lg transition-colors",
+                      FOCUS_RING,
+                    )}
                   >
                     <AgentMark kind={tab} className="size-4" />
                     {active && (
@@ -277,7 +286,10 @@ function ModelSelectorRail({
                   type="button"
                   aria-label="Manage models"
                   onClick={onGearClick}
-                  className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] mt-auto flex size-8 items-center justify-center rounded-lg transition-colors outline-none"
+                  className={cn(
+                    "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] mt-auto flex size-8 items-center justify-center rounded-lg transition-colors",
+                    FOCUS_RING,
+                  )}
                 >
                   <HugeiconsIcon
                     icon={Settings01Icon}
@@ -402,7 +414,11 @@ function ModelSelectorList({
           type="button"
           aria-current={isSelected ? "true" : undefined}
           onClick={() => onPickModel(entry)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+          // The row's height and its start padding, so the ring clears the name.
+          className={cn(
+            "-ml-2 flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg pl-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))]",
+            FOCUS_RING,
+          )}
         >
           {showAgentMark && (
             <AgentMark kind={entry.agent} className="size-3.5 shrink-0" />
@@ -430,7 +446,8 @@ function ModelSelectorList({
                   setFavorite(entry.id, !isFav);
                 }}
                 className={cn(
-                  "hover:text-tone-amber flex size-5 shrink-0 items-center justify-center rounded transition-opacity outline-none",
+                  "hover:text-tone-amber flex size-5 shrink-0 items-center justify-center rounded transition-opacity",
+                  FOCUS_RING,
                   isFav
                     ? "text-tone-amber"
                     : "text-muted-foreground opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
@@ -496,7 +513,8 @@ function ModelSelectorList({
             aria-current={clearOption.active ? "true" : undefined}
             onClick={clearOption.onPick}
             className={cn(
-              "hover:bg-foreground/[0.06] mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none",
+              "hover:bg-foreground/[0.06] mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors",
+              FOCUS_RING,
               clearOption.active && "bg-foreground/[0.06]",
             )}
           >
@@ -526,7 +544,8 @@ function ModelSelectorList({
             aria-current={automatic ? "true" : undefined}
             onClick={auto.onPick}
             className={cn(
-              "hover:bg-foreground/[0.06] mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none",
+              "hover:bg-foreground/[0.06] mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors",
+              FOCUS_RING,
               automatic && "bg-foreground/[0.06]",
             )}
           >
@@ -648,7 +667,8 @@ function ModelSelectorEffort({
                 aria-current={defaultOption.active ? "true" : undefined}
                 onClick={defaultOption.onPick}
                 className={cn(
-                  "hover:bg-foreground/[0.06] flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none",
+                  "hover:bg-foreground/[0.06] flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors",
+                  FOCUS_RING,
                   defaultOption.active && "bg-foreground/[0.06] font-medium",
                 )}
               >
@@ -675,7 +695,8 @@ function ModelSelectorEffort({
                     if (!active) onPickEffort(step);
                   }}
                   className={cn(
-                    "hover:bg-foreground/[0.06] flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none",
+                    "hover:bg-foreground/[0.06] flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors",
+                    FOCUS_RING,
                     active && "bg-foreground/[0.06] font-medium",
                   )}
                 >
@@ -1074,7 +1095,8 @@ export function CatalogModelPicker({
           disabled={disabled}
           aria-label={ariaLabel}
           className={cn(
-            "border-border bg-background hover:bg-foreground/[0.04] inline-flex h-8 min-w-44 items-center justify-between gap-2 rounded-lg border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] transition-colors outline-none disabled:pointer-events-none disabled:opacity-50",
+            "border-border bg-background hover:bg-foreground/[0.04] inline-flex h-8 min-w-44 items-center justify-between gap-2 rounded-lg border px-2.5 text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 transition-colors disabled:pointer-events-none disabled:opacity-50",
+            FOCUS_RING,
             className,
           )}
         >

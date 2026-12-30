@@ -118,7 +118,7 @@ test("settings is a full window, and every section deep-links", async () => {
     ).toBeVisible();
 
     await page.getByRole("link", { name: "Appearance", exact: true }).click();
-    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
 
     // A reload straight onto a section is the real test of the route split.
     await page.goto("app://lanework/settings/about");
@@ -153,7 +153,7 @@ test("search filters both the sidebar and the page", async () => {
     const nav = page.getByRole("navigation", { name: "Settings sections" });
 
     await expect(nav.getByRole("link", { name: "Account" })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
 
     // A word that exists only under Account: the sidebar narrows to it, and the
     // open page — which has no match — says so instead of going blank.
@@ -162,13 +162,17 @@ test("search filters both the sidebar and the page", async () => {
     await expect(nav.getByRole("link", { name: "Appearance" })).toBeHidden();
     await expect(page.getByText(/Nothing on this page matches/)).toBeVisible();
 
+    // The user's rules live under Memory, so their name finds it (PD-14).
+    await search.fill("rules");
+    await expect(nav.getByRole("link", { name: "Memory" })).toBeVisible();
+
     // Nonsense narrows the sidebar to an explanation, never to a blank rail.
     await search.fill("zzzznope");
     await expect(page.getByText(/No settings match/)).toBeVisible();
 
     await search.fill("theme");
     await expect(nav.getByRole("link", { name: "Appearance" })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
   } finally {
     await cleanup();
   }
@@ -269,34 +273,28 @@ test("appearance switches the window between light, dark and the system", async 
   const { app, page, cleanup } = await open();
   try {
     await page.goto("app://lanework/settings/appearance");
-    const group = page.getByRole("group", { name: "Theme" });
+    const group = page.getByRole("radiogroup", { name: "Theme" });
     const html = page.locator("html");
     const themeSource = () =>
       app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
 
     // The whole chain in one pass: renderer → IPC → nativeTheme → the resolved
     // answer coming back → the `.dark` class the tokens hang off.
-    await group.getByRole("button", { name: "Dark" }).click();
+    await group.getByRole("radio", { name: "Dark" }).click();
     await expect(html).toHaveClass(/dark/);
     expect(await themeSource()).toBe("dark");
     // The chosen card is the one marked, so the page shows its own state.
-    // Each card is a toggle button: the pressed one is the chosen one.
-    await expect(group.getByRole("button", { name: "Dark" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await expect(group.getByRole("button", { name: "Light" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    // Each card is a radio: the checked one is the chosen one.
+    await expect(group.getByRole("radio", { name: "Dark" })).toBeChecked();
+    await expect(group.getByRole("radio", { name: "Light" })).not.toBeChecked();
 
-    await group.getByRole("button", { name: "Light" }).click();
+    await group.getByRole("radio", { name: "Light" }).click();
     await expect(html).not.toHaveClass(/dark/);
     expect(await themeSource()).toBe("light");
 
     // Survives a reload: the choice is a persisted preference, not a state the
     // window happened to be left in.
-    await group.getByRole("button", { name: "Dark" }).click();
+    await group.getByRole("radio", { name: "Dark" }).click();
     await expect(html).toHaveClass(/dark/);
     await page.reload();
     await expect(html).toHaveClass(/dark/);
@@ -305,8 +303,8 @@ test("appearance switches the window between light, dark and the system", async 
     // "System" hands the decision back to the OS, so the assertion is that we
     // stopped forcing one and that the class agrees with what main resolved.
     await page
-      .getByRole("group", { name: "Theme" })
-      .getByRole("button", { name: "System" })
+      .getByRole("radiogroup", { name: "Theme" })
+      .getByRole("radio", { name: "System" })
       .click();
     await expect.poll(themeSource).toBe("system");
     const dark = await app.evaluate(
@@ -410,8 +408,8 @@ test("settings looks the way it was reviewed", async () => {
     // kind of thing that looks fine in one theme and wrong in the other.
     await page.goto("app://lanework/settings/appearance");
     await page
-      .getByRole("group", { name: "Theme" })
-      .getByRole("button", { name: "Dark" })
+      .getByRole("radiogroup", { name: "Theme" })
+      .getByRole("radio", { name: "Dark" })
       .click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.screenshot({

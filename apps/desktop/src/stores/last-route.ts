@@ -7,8 +7,8 @@ import { useLastConversation } from "#/stores/last-conversation";
  * Where each project was last looked at: the full href, search included.
  *
  * Switching projects and back lands where you left (an agent's terminal, a
- * pull request, a commit), not on the issues list. The terminal panel keeps
- * its own tab per project (`stores/terminal.ts`); this is the route under it.
+ * pull request, a commit), not on the issues list. The side pane keeps
+ * its own tabs per project (`stores/side-pane.ts`); this is the page beside it.
  *
  * NOTE: Not persisted. A relaunch has none of the terminals it most often
  * points at, and an href to an agent that no longer exists is not a place to

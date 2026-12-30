@@ -3,7 +3,7 @@ import { useEffect } from "react";
 /**
  * Mark the document while the window is not the one in front (blurred, or
  * hidden), so `app.css` can pause the endless "working" motion: shimmer,
- * orbit, ping, spin, pulse.
+ * spinner, ping, spin, pulse.
  *
  * Nobody watches them then, yet each one repaints at 60 fps: one shimmering
  * title alone kept the renderer and the GPU near 9% each (FE-113). Paused,

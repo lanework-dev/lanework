@@ -9,6 +9,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import type { QueuedMessage } from "#/../shared/conversation";
+import { pickWords } from "#/../shared/pick";
 import { Kbd } from "#/components/ui/kbd";
 import {
   Tooltip,
@@ -124,7 +125,7 @@ export function MessageQueue({
       </div>
       <ul>
         {queue.map((message, index) => {
-          const said = visibleText(message.text).trim();
+          const said = pickWords(visibleText(message.text)).trim();
           const label =
             said ||
             `${message.attachments.length} attachment${message.attachments.length === 1 ? "" : "s"}`;

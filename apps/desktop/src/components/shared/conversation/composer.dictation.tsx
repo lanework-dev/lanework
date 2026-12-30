@@ -18,6 +18,7 @@ import {
   type DictationEvent,
   HINT_MAX,
 } from "#/../shared/dictation";
+import { ipcMessage } from "#/lib/ipc-error";
 import {
   type DictationStatus,
   useLiveDictation,
@@ -149,6 +150,10 @@ export function useDictation({
   const start = useCallback(async () => {
     const surface = window.desktop?.dictation;
     if (!surface || session.current !== null || status !== "idle") return;
+    // Another composer's: main would drop its words for this one. It ends with
+    // them, and the next press starts here.
+    const { live } = useLiveDictation.getState();
+    if (live) return live.finish();
     setStatus("starting");
     dropped.current = false;
     const hints = [...new Set(latest.current.rules.map((rule) => rule.to))];
@@ -159,7 +164,7 @@ export function useDictation({
     } catch (error) {
       reset();
       latest.current.onError(
-        error instanceof Error ? error.message : "Dictation failed.",
+        ipcMessage(error, "Dictation did not start. Try again."),
       );
     }
   }, [locale, reset, status]);

@@ -5,19 +5,23 @@ import {
   Copy01Icon,
   GitBranchIcon,
   MoreHorizontalIcon,
-  SidebarRight01Icon,
   StarIcon,
   Tag01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { BoardAttachment, BoardCard } from "#/../shared/projects";
 import { AssignAgentButton } from "#/components/shared/board/assign-agent";
 import { CardAgentsLine } from "#/components/shared/board/card-agents";
 import { PriorityIcon, StatusIcon } from "#/components/shared/board/glyphs";
 import { DeleteIssueDialog } from "#/components/shared/board/issue-menu";
+import {
+  IssueRail,
+  IssueRailToggle,
+  useIssueRail,
+} from "#/components/shared/board/issue-rail";
 import { IssueSection } from "#/components/shared/board/issue-section";
 import { LabelChip } from "#/components/shared/board/label-chip";
 import { Avatar } from "#/components/shared/board/people";
@@ -72,23 +76,8 @@ export function IssueDetail() {
   const filters = parseIssueSearch(useSearch({ from: "/_app/w/$slug/issues" }));
   const propertiesOpen = useIssueView((state) => state.propertiesOpen);
   const toggleProperties = useIssueView((state) => state.toggleProperties);
-  const pane = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow(pane);
-  // Narrow, the rail floats over the card instead of taking 288px from it,
-  // and is shut until asked for: the remembered "open" is for a wide pane.
-  // NOTE: Widening shuts it while rendering, so narrowing again later starts
-  // shut rather than reopening the float left from before.
-  const [floating, setFloating] = useState(false);
-  if (!narrow && floating) setFloating(false);
-  useEffect(() => {
-    if (!floating) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFloating(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [floating]);
-  const railShown = narrow ? floating : propertiesOpen;
+  // The remembered "open" is for a wide pane.
+  const rail = useIssueRail(propertiesOpen);
 
   // NOTE: Keyed on the project too. Opening `FE-06` in one project and then
   // the same id in another would otherwise reuse the first project's card
@@ -106,7 +95,7 @@ export function IssueDetail() {
   // with a body that can run for pages puts the rail off screen exactly when a
   // long card is being read.
   return (
-    <div ref={pane} className="relative flex min-h-0 flex-1">
+    <div ref={rail.attach} className="relative flex min-h-0 flex-1">
       <section className="@container/issue-detail flex min-h-0 min-w-0 flex-1 flex-col">
         {/* The breadcrumb and the card's actions live in the window's title
             bar, the way Codex has it, so the pane is the card's body from its
@@ -132,12 +121,12 @@ export function IssueDetail() {
           {card && <CardAgentsLine card={card} />}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {card && <HeaderActions card={card} />}
-            <PaneToggles
-              propertiesShown={railShown}
-              onProperties={
-                narrow ? () => setFloating((open) => !open) : toggleProperties
-              }
+            <IssueRailToggle
+              control={rail}
+              name="Properties"
+              onToggle={rail.narrow ? rail.flip : toggleProperties}
             />
+            <FocusToggle />
           </div>
         </WindowTitlebar>
         {/* Keyed on the card: the pane stays mounted while j/k move through
@@ -150,7 +139,7 @@ export function IssueDetail() {
           {loading && !card && <IssueDetailSkeleton />}
           {error && !card && (
             <ErrorState
-              title="Could not open this card"
+              title="Could not open this issue"
               message={error}
               onRetry={() => void openIssue(taskId)}
             />
@@ -163,122 +152,52 @@ export function IssueDetail() {
           is 288px of the pane; mounting it on load would shove a body that
           had already been laid out and read. It is a panel somebody can put
           away (FE-75/D3), and the choice is remembered app-wide. */}
-      {railShown && narrow && (
-        // A click beside the floating rail puts it away, as a sheet's does.
-        <button
-          type="button"
-          aria-label="Hide properties"
-          tabIndex={-1}
-          onClick={() => setFloating(false)}
-          className="absolute inset-0 z-20 cursor-default bg-transparent"
-        />
-      )}
-      {railShown && (
-        <aside
-          id={PROPERTIES_ID}
-          aria-label="Card properties"
-          className={cn(
-            "border-border bg-background flex w-72 shrink-0 flex-col border-l",
-            narrow &&
-              "absolute inset-y-0 right-0 z-30 max-w-[calc(100%-2rem)] shadow-xl",
-          )}
-        >
-          {/* The rail's own header band: its id and actions belong to this
+      <IssueRail control={rail}>
+        {/* The rail's own header band: its id and actions belong to this
             rail, not to the page. Not a drag region, since it does not sit
             at the window's top edge. */}
-          <header className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-4">
-            <span className="text-muted-foreground font-mono text-xs">
-              {shownId(card, taskId)}
-            </span>
-            {card && <RailActions card={card} />}
-          </header>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {card ? (
-              <Fields card={card} />
-            ) : (
-              !error && (
-                <div className="p-4">
-                  <PropertiesSkeleton />
-                </div>
-              )
-            )}
-          </div>
-        </aside>
-      )}
+        <header className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-4">
+          <span className="text-muted-foreground font-mono text-xs">
+            {shownId(card, taskId)}
+          </span>
+          {card && <RailActions card={card} />}
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {card ? (
+            <Fields card={card} />
+          ) : (
+            !error && (
+              <div className="p-4">
+                <PropertiesSkeleton />
+              </div>
+            )
+          )}
+        </div>
+      </IssueRail>
     </div>
   );
 }
 
-/** Below this, the card and a docked 288px rail no longer both fit. */
-const DOCKED_MIN = 760;
-
-/** Whether the detail pane is too narrow to dock the properties rail. */
-function useNarrow(ref: React.RefObject<HTMLDivElement | null>): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setNarrow(entry.contentRect.width < DOCKED_MIN);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [ref]);
-  return narrow;
-}
-
-/** The Properties panel's id, which its toggle names in `aria-controls`. */
-const PROPERTIES_ID = "issue-properties";
-
-/**
- * The header's two layout buttons: Properties, and focus.
- *
- * - Properties shows or hides the card's properties panel (FE-75/D3).
- * - Focus hides the rail and the issue list, as it does for a pull request.
- */
-function PaneToggles({
-  propertiesShown: propertiesOpen,
-  onProperties: toggleProperties,
-}: {
-  propertiesShown: boolean;
-  onProperties: () => void;
-}) {
+/** Hides the rail and the issue list, as it does for a pull request. */
+function FocusToggle() {
   const focusMode = useLayout((state) => state.focusMode);
   const toggleFocusMode = useLayout((state) => state.toggleFocusMode);
   return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon"
-        className={cn("size-7", propertiesOpen && "bg-foreground/[0.07]")}
-        aria-pressed={propertiesOpen}
-        aria-controls={propertiesOpen ? PROPERTIES_ID : undefined}
-        aria-label="Properties"
-        title={propertiesOpen ? "Hide properties" : "Show properties"}
-        onClick={toggleProperties}
-      >
-        <HugeiconsIcon
-          icon={SidebarRight01Icon}
-          className="text-muted-foreground size-4"
-          strokeWidth={1.8}
-        />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        className={cn("size-7", focusMode && "bg-foreground/[0.07]")}
-        aria-pressed={focusMode}
-        aria-label={focusMode ? "Show the other panels" : "Focus the issue"}
-        title={focusMode ? "Show the other panels" : "Focus the issue"}
-        onClick={toggleFocusMode}
-      >
-        <HugeiconsIcon
-          icon={ArrowExpand01Icon}
-          className="text-muted-foreground size-4"
-          strokeWidth={1.8}
-        />
-      </Button>
-    </>
+    <Button
+      variant="ghost"
+      size="icon"
+      className={cn("size-7", focusMode && "bg-foreground/[0.07]")}
+      aria-pressed={focusMode}
+      aria-label={focusMode ? "Show the other panels" : "Focus the issue"}
+      title={focusMode ? "Show the other panels" : "Focus the issue"}
+      onClick={toggleFocusMode}
+    >
+      <HugeiconsIcon
+        icon={ArrowExpand01Icon}
+        className="text-muted-foreground size-4"
+        strokeWidth={1.8}
+      />
+    </Button>
   );
 }
 
@@ -579,7 +498,7 @@ function AttachmentRow({
         type="button"
         onClick={onCopy}
         title={file.reference}
-        className="border-border hover:bg-foreground/[0.03] flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors"
+        className="border-border hover:bg-foreground/[0.03] flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors"
       >
         <FileTypeIcon path={file.name} className="size-5 shrink-0" />
         <span className="flex min-w-0 flex-col">
@@ -633,7 +552,7 @@ function SubIssues({ card, slug }: { card: BoardCard; slug: string }) {
             <Link
               to="/w/$slug/issues/$taskId"
               params={{ slug, taskId: child.taskId ?? child.id }}
-              className="hover:bg-foreground/[0.03] focus-visible:outline-ring flex min-h-10 items-center gap-2.5 px-3.5 py-2 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2"
+              className="hover:bg-foreground/[0.03] focus-visible:outline-ring flex min-h-10 items-center gap-2.5 px-3 py-2 text-[length:calc(13px*var(--lw-font-scale,1))] outline-none transition-colors focus-visible:-outline-offset-2 focus-visible:outline-2"
             >
               <StatusIcon
                 column={columnOf(view?.columns ?? [], child.columnKey)}

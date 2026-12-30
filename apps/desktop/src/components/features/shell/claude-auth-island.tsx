@@ -9,6 +9,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { HarnessIcon } from "#/components/shared/agents/harness-island";
 import { Button } from "#/components/ui/button";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import {
@@ -190,9 +191,10 @@ function Panel({
             setError(null);
             void signIn().catch((reason: unknown) =>
               setError(
-                reason instanceof Error
-                  ? reason.message
-                  : "Could not open Terminal.",
+                ipcMessage(
+                  reason,
+                  `Could not open Terminal. Run ${CLAUDE_LOGIN_COMMAND} there yourself.`,
+                ),
               ),
             );
           }}

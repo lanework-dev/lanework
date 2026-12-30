@@ -26,7 +26,7 @@ function Row({
       to="/settings/memory/$file"
       params={{ file: entry.file }}
       search={{ project: slug }}
-      className="hover:bg-foreground/[0.04] aria-[current]:bg-foreground/[0.06] focus-visible:ring-accent-brand flex min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 outline-none focus-visible:ring-2"
+      className="hover:bg-foreground/[0.04] aria-[current]:bg-foreground/[0.06] focus-visible:ring-accent-brand flex min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-2 outline-none focus-visible:ring-2"
     >
       <span className="min-w-0 truncate text-[length:calc(13px*var(--lw-font-scale,1))]">
         {name}
@@ -75,7 +75,7 @@ export function MemoryList({
       )}
       {groups.map((group) => (
         <div key={group.type} className="flex flex-col">
-          <h3 className="text-muted-foreground px-2.5 pt-3 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium tracking-wide uppercase">
+          <h3 className="text-muted-foreground px-1.5 pt-3 pb-1 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium tracking-wide uppercase">
             {MEMORY_TYPE_LABELS[group.type]}
           </h3>
           {group.entries.map((entry) => (
@@ -90,7 +90,7 @@ export function MemoryList({
         </div>
       ))}
       {list.truncated && (
-        <p className="text-muted-foreground px-2.5 py-2 text-xs">
+        <p className="text-muted-foreground px-1.5 py-2 text-xs">
           More memories than one listing shows. Reveal the folder to see them
           all.
         </p>

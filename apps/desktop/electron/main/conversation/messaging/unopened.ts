@@ -3,11 +3,9 @@
 // project's leads and the conductor ids that already have a conversation.
 
 import { conductorRole, isAssistantLead } from "../../../../shared/assistant";
-import type { SessionResults } from "../../../../shared/conductor-sessions";
+import type { ReachableConversation } from "../../../../shared/conductor-sessions";
 import type { HarnessAgent } from "../../../../shared/harness";
 import type { TeamLead } from "../../../../shared/orchestration";
-
-type Reachable = SessionResults["conversations.list"]["reachable"][number];
 
 /**
  * One `reachable` entry per lead that is not the Assistant, is not `self` and
@@ -21,7 +19,7 @@ export function unopenedConductors(
   opened: ReadonlySet<string>,
   self: string,
   agentOf: (lead: TeamLead) => HarnessAgent,
-): Reachable[] {
+): ReachableConversation[] {
   return leads
     .filter(
       (lead) =>

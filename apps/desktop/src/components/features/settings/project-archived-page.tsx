@@ -37,7 +37,7 @@ import { useSettingsProject } from "#/stores/settings-project";
 import { useSettingsSearch } from "#/stores/settings-search";
 
 const DESCRIPTION =
-  "Conversations archived from the Agents group. They are out of the rail and out of claude --resume and codex resume until you bring them back.";
+  "Conversations archived from Sessions. They are out of the rail and out of claude --resume and codex resume until you bring them back.";
 
 function Nothing({
   title,
@@ -141,7 +141,7 @@ function Archived({ project }: { project: Project }) {
         {found.slice(0, shown).map((entry) => (
           <div
             key={keyOf(entry)}
-            className="flex items-center justify-between gap-8 px-4 py-3.5"
+            className="flex items-center justify-between gap-8 px-4 py-3"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="truncate text-sm font-medium">
@@ -237,7 +237,7 @@ function Archived({ project }: { project: Project }) {
       content: (
         <Nothing
           title="Nothing archived"
-          description="Archive a conversation from its menu in the Agents group."
+          description="Archive a conversation from its menu in Sessions."
         />
       ),
     });
@@ -263,7 +263,7 @@ function Archived({ project }: { project: Project }) {
         open={deleting !== null}
         onOpenChange={(open) => !open && !deleting?.busy && setDeleting(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete “{deleting?.entry.title}”?
@@ -286,7 +286,6 @@ function Archived({ project }: { project: Project }) {
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               disabled={deleting?.busy}
               onClick={(event) => {
                 // Kept open until main answers, so a refusal is shown here.

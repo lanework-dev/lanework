@@ -36,6 +36,7 @@ export function SidePaneTabChip({
   onSelect,
   onClose,
   onMove,
+  children,
 }: {
   id: string;
   /** Null while the name is being read: a skeleton holds its place. */
@@ -49,6 +50,8 @@ export function SidePaneTabChip({
   onClose: () => void;
   /** ⌥⌘← / ⌥⌘→ on the focused tab: the keyboard's way to the same move. */
   onMove: (delta: -1 | 1) => void;
+  /** Marks after the name. */
+  children?: ReactNode;
 }) {
   const drag = useDraggable({ id });
   const { setNodeRef: setDragNode } = drag;
@@ -103,7 +106,7 @@ export function SidePaneTabChip({
                 event.preventDefault();
                 onMove(event.key === "ArrowLeft" ? -1 : 1);
               }}
-              className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] outline-none"
+              className="focus-visible:outline-ring flex h-full min-w-0 flex-1 items-center gap-2 rounded-[inherit] px-2.5 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-5.5 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2"
             />
           }
         >
@@ -121,6 +124,7 @@ export function SidePaneTabChip({
               {title}
             </span>
           )}
+          {children}
         </TooltipTrigger>
         <TooltipContent className="max-w-md break-words">{hint}</TooltipContent>
       </Tooltip>

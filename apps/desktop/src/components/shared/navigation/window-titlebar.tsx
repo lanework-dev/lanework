@@ -12,6 +12,7 @@ import {
 } from "#/components/ui/tooltip";
 import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
+import { BackToList } from "./list-detail";
 
 export function BroadcastBadge({ className }: { className?: string }) {
   const { enabled, setEnabled } = useBroadcast();
@@ -26,7 +27,7 @@ export function BroadcastBadge({ className }: { className?: string }) {
             aria-label="Broadcast mode active — click to turn off"
             onClick={() => setEnabled(false)}
             className={cn(
-              "ml-auto flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium text-amber-700 transition-colors hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-amber-500/40 focus-visible:outline-none dark:text-amber-300",
+              "ml-auto flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 text-[length:calc(11px*var(--lw-font-scale,1))] font-medium text-amber-800 transition-colors hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-amber-500/40 focus-visible:outline-none dark:text-amber-300",
               className,
             )}
           />
@@ -103,7 +104,7 @@ export function WindowTitlebarHost({
  * moving between them never makes the title jump.
  */
 export const WINDOW_TITLE =
-  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] font-semibold";
+  "min-w-0 truncate text-[length:calc(14px*var(--lw-font-scale,1))] leading-6 font-semibold";
 
 /**
  * The page's header, at the top of its card (FE-144).
@@ -117,13 +118,18 @@ export const WINDOW_TITLE =
  * NOTE: The name is kept so the pages did not have to change; it draws in
  * place, where the page puts it, so it must sit in a column (a page's
  * `flex-col` root) to read as a header.
+ *
+ * @param back Off for a page with its own way back to the list. A detail's
+ *   header holds the button wherever one column shows (`ListDetail`).
  */
 export function WindowTitlebar({
   children,
   className,
+  back = true,
 }: {
   children: ReactNode;
   className?: string;
+  back?: boolean;
 }) {
   return (
     <div
@@ -133,6 +139,7 @@ export function WindowTitlebar({
         className,
       )}
     >
+      {back && <BackToList className="-ml-2" />}
       {children}
     </div>
   );

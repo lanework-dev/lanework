@@ -63,10 +63,10 @@ function Delta({ added, removed }: { added: number; removed: number }) {
     return <span className="text-muted-foreground">—</span>;
   return (
     <span className="inline-flex gap-1.5">
-      <span className="text-emerald-600 dark:text-emerald-400">
+      <span className="text-emerald-800 dark:text-emerald-400">
         +{formatWhole(added)}
       </span>
-      <span className="text-rose-600 dark:text-rose-400">
+      <span className="text-rose-700 dark:text-rose-400">
         −{formatWhole(removed)}
       </span>
     </span>
@@ -191,7 +191,7 @@ export function LocSection({
             <StatTile
               label="Added"
               value={
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-emerald-800 dark:text-emerald-400">
                   +{formatWhole(total.added)}
                 </span>
               }
@@ -199,7 +199,7 @@ export function LocSection({
             <StatTile
               label="Removed"
               value={
-                <span className="text-rose-600 dark:text-rose-400">
+                <span className="text-rose-700 dark:text-rose-400">
                   −{formatWhole(total.removed)}
                 </span>
               }

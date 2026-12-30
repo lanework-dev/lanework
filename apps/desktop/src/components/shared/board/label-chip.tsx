@@ -51,7 +51,7 @@ export function LabelChip({
       className={cn(
         size === "sm"
           ? "bg-foreground/[0.05] text-muted-foreground inline-flex max-w-28 min-w-0 items-center gap-1.5 rounded px-1.5 text-[length:calc(11px*var(--lw-font-scale,1))] leading-[15px]"
-          : "border-border bg-foreground/[0.03] inline-flex h-[22px] max-w-full items-center gap-1.5 rounded-full border pr-2 pl-2 text-xs",
+          : "border-border bg-foreground/[0.03] inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border pr-2 pl-2 text-xs leading-5.5",
         className,
       )}
     >

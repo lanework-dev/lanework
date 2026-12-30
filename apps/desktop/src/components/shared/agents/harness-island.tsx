@@ -1,13 +1,12 @@
 import {
   Cancel01Icon,
-  Loading03Icon,
   MultiplicationSignIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-
 import { type ReactNode, useEffect, useState } from "react";
 import { HARNESS_NAMES } from "#/components/shared/agents/harness-island.constants";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import { Antigravity } from "#/components/ui/svgs/antigravity";
 import { ClaudeAiIcon } from "#/components/ui/svgs/claudeAiIcon";
@@ -40,9 +39,12 @@ export const ISLAND_HOST =
   "pointer-events-none fixed inset-x-0 z-[70] flex justify-center px-4";
 export const ISLAND_HOST_TOP =
   "calc((var(--titlebar-height, 44px) - 28px) / 2)";
-/** The black capsule itself, the same in both themes. */
+/**
+ * The black capsule itself, the same in both themes. The light hairline
+ * inside its edge is what sets it off from a dark page.
+ */
 export const ISLAND_SURFACE =
-  "pointer-events-auto relative overflow-hidden bg-black text-white [app-region:no-drag] shadow-[0_8px_30px_rgb(0_0_0/0.28),0_0_0_1px_rgb(255_255_255/0.06)_inset] select-none";
+  "pointer-events-auto relative overflow-hidden bg-black text-white [app-region:no-drag] shadow-[0_8px_30px_rgb(0_0_0/0.28),0_0_0_1px_rgb(255_255_255/0.16)_inset] select-none";
 
 /** The mark of a harness, drawn for a black surface in both themes. */
 export function HarnessIcon({
@@ -59,17 +61,6 @@ export function HarnessIcon({
   if (agent === "antigravity")
     return <Antigravity aria-hidden="true" className={className} />;
   return <CodexDark aria-hidden="true" className={className} />;
-}
-
-function Spinner({ className }: { className?: string }) {
-  return (
-    <HugeiconsIcon
-      icon={Loading03Icon}
-      className={cn("animate-spin motion-reduce:animate-none", className)}
-      strokeWidth={2}
-      aria-hidden="true"
-    />
-  );
 }
 
 type Row = HarnessInfo & {
@@ -234,7 +225,7 @@ function Pill({
   let text: ReactNode;
   switch (row.shown) {
     case "updating":
-      glyph = <Spinner className="size-3.5 text-white/80" />;
+      glyph = <Spinner kind="sending" className="size-3.5 text-white/80" />;
       text = <span>{name}</span>;
       break;
     case "done":
@@ -288,7 +279,7 @@ function Pill({
       onClick={onOpen}
       aria-expanded={false}
       aria-label={`${announce(row)} Show harness updates.`}
-      className="flex h-7 items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+      className="flex h-7 items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] leading-5 font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
     >
       {glyph}
       {text}
@@ -435,7 +426,7 @@ function RowAction({
           aria-busy="true"
           className={cn(PILL_BUTTON, "bg-white/10 text-white/80")}
         >
-          <Spinner className="size-3.5" />
+          <Spinner kind="sending" className="size-3.5" />
           Updating
         </Button>
       );

@@ -1,10 +1,12 @@
 import type { BoardCard, BoardColumn } from "#/../shared/projects";
 import { CategoryDot, StatusIcon } from "#/components/shared/board/glyphs";
 import { personName } from "#/components/shared/board/people.utils";
+import { ShipButton } from "#/components/shared/ship/ship-button";
 import { categoryOf, columnOf } from "#/lib/board-view";
 import { relativeTime } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
+import { IssueReviewActions } from "./issue-review-actions";
 
 /**
  * A lane's tone as the pill's fill and text.
@@ -99,6 +101,7 @@ export function IssueHeader({
   stale: boolean;
 }) {
   const view = useBoard((state) => state.view);
+  const slug = useBoard((state) => state.active?.slug ?? null);
   const column = columnOf(view?.columns ?? [], card.columnKey);
   const category = card.categoryKey
     ? categoryOf(view?.categories ?? [], card.categoryKey)
@@ -115,7 +118,7 @@ export function IssueHeader({
     <>
       <div className="bg-background/70 sticky top-0 z-10 -mx-2 px-2 py-1 backdrop-blur-xl backdrop-saturate-150">
         <textarea
-          aria-label="Card title"
+          aria-label="Issue title"
           value={title}
           maxLength={500}
           rows={1}
@@ -176,6 +179,18 @@ export function IssueHeader({
             {updated && (
               <span className="min-w-0 truncate">Updated {updated}</span>
             )}
+          </span>
+        )}
+        {slug && (
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+            <ShipButton
+              slug={slug}
+              cardId={card.id}
+              // Nothing is left to ship on a card that is closed. An open
+              // sheet stays, to show the step that closed it.
+              closed={column?.role === "done" || column?.role === "archive"}
+            />
+            <IssueReviewActions card={card} />
           </span>
         )}
       </div>

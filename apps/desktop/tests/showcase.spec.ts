@@ -6,12 +6,12 @@ import { type ElectronApplication, type Page, test } from "@playwright/test";
 import { claudeProjectDir } from "../electron/main/terminal/agent-sessions";
 import { conversationChannels } from "../shared/conversation";
 import type { DesktopTerminalApi } from "../shared/terminal";
+import { showSessions } from "./agent-fixtures";
 import {
   launchEnv,
   removeProfile,
   seedCredential,
   startStubPlane,
-  waitForApp,
 } from "./auth-fixtures";
 import { electron } from "./electron";
 
@@ -936,6 +936,12 @@ test("showcase", async () => {
     JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true } } }),
   );
   const ghBin = await startFakeGh(profile);
+  // With no Claude to find, the chat says it is turned off where the composer
+  // goes (FE-202). The stand-in only has to answer a version.
+  const claudeBin = join(profile, "claude-stand-in.sh");
+  await writeFile(claudeBin, '#!/bin/sh\necho "claude 2.1.400"\n', {
+    mode: 0o755,
+  });
 
   const app = await electron.launch({
     // 2x on any display, not only a Retina one.
@@ -945,6 +951,7 @@ test("showcase", async () => {
       LANEWORK_TEST_AGENT_HOME: agentHome,
       LANEWORK_TERMINAL_SHELL: "/bin/sh",
       LANEWORK_TERMINAL_AGENTS: "claude",
+      LANEWORK_CLAUDE_BIN: claudeBin,
       LANEWORK_GH_PATH: ghBin,
       // What the folder chooser "returns" when the project is made.
       LANEWORK_TEST_FOLDERS: repo,
@@ -968,7 +975,10 @@ test("showcase", async () => {
         icon: null,
       }));
     }, conversationChannels.linkPreview);
-    await waitForApp(page);
+    // First run: no project yet, so no switcher for `waitForApp` to find.
+    await page
+      .getByRole("heading", { name: "No projects yet" })
+      .waitFor({ timeout: 15_000 });
 
     // ── The local project: made as the New project dialog makes it ──────────
     const made = await page.evaluate(
@@ -1039,6 +1049,8 @@ test("showcase", async () => {
     // ── 1. The board, with an issue open ────────────────────────────────────
     await page.goto(`${base}/issues/${made.detail}`);
     await banner.waitFor({ timeout: 15_000 });
+    // Sessions starts folded; once opened it stays so for the later shots.
+    await showSessions(page);
     await sessions.waitFor({ timeout: 15_000 });
     await page
       .getByText("Idle timeout is 10 min")
@@ -1063,7 +1075,8 @@ test("showcase", async () => {
 
     // ── 3. Changes, with a file's diff ──────────────────────────────────────
     await page.goto(`${base}/changes`);
-    const changed = page.getByRole("complementary", { name: "Changed files" });
+    // Changes is a tab of the Commits column.
+    const changed = page.getByRole("complementary", { name: "Commits" });
     await changed.getByText("power.tsx").first().waitFor({ timeout: 15_000 });
     await changed.getByText("power.tsx").first().click();
     await page.getByText("Power saver").first().waitFor({ timeout: 15_000 });

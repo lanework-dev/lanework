@@ -93,9 +93,9 @@ interface AgentSessionsState {
     unread: boolean,
     project?: string,
   ) => void;
-  /** The `agent:id` of the session currently on screen, if any. */
-  activeKey: string | null;
-  setActiveKey: (key: string | null) => void;
+  /** The `agent:id` of each session on screen: the page's, the side panel's. */
+  activeKeys: readonly string[];
+  setActiveKeys: (keys: readonly string[]) => void;
   /** The card each is on, by `agent:id`, as `live` is to `working`. */
   cards: Record<string, AgentCard | null>;
   load: (project: string) => Promise<void>;
@@ -549,7 +549,7 @@ export const useAgentSessions = create<AgentSessionsState>()((set, get) => ({
   cards: {},
   open: {},
   unread: {},
-  activeKey: null,
+  activeKeys: [],
   codexQuota: null,
   claudeUsage: null,
   opencodeUsage: null,
@@ -622,48 +622,20 @@ export const useAgentSessions = create<AgentSessionsState>()((set, get) => ({
     }
   },
 
-  setActiveKey: (key) => {
-    let cleared: {
-      project: string;
-      agent: HarnessAgent;
-      id: string;
-    } | null = null;
-    set((state) => {
-      if (state.activeKey === key) return state;
-      if (!key || !state.unread[key]) return { activeKey: key };
-      const { [key]: _, ...rest } = state.unread;
-      for (const [project, list] of Object.entries(state.byProject)) {
+  setActiveKeys: (keys) => {
+    const { activeKeys, unread, byProject } = get();
+    set({ activeKeys: keys });
+    // Only what just came on screen: one marked unread by hand while it is
+    // seen keeps its mark.
+    for (const key of keys) {
+      if (activeKeys.includes(key) || !unread[key]) continue;
+      for (const [project, list] of Object.entries(byProject)) {
         const hit = list.find((entry) => agentKey(entry) === key);
         if (hit) {
-          cleared = { project, agent: hit.agent, id: hit.id };
+          get().setUnread(hit, false, project);
           break;
         }
       }
-      return {
-        activeKey: key,
-        unread: rest,
-        ...(cleared
-          ? {
-              byProject: {
-                ...state.byProject,
-                [cleared.project]: state.byProject[cleared.project].map(
-                  (entry) =>
-                    agentKey(entry) === key
-                      ? { ...entry, unreadAt: null }
-                      : entry,
-                ),
-              },
-            }
-          : {}),
-      };
-    });
-    if (cleared) {
-      const { project, agent, id } = cleared as {
-        project: string;
-        agent: HarnessAgent;
-        id: string;
-      };
-      persistUnread(project, { agent, id }, false);
     }
   },
 
@@ -940,7 +912,7 @@ export const useAgentSessions = create<AgentSessionsState>()((set, get) => ({
           )?.working ??
           false;
         const finishedUnseen =
-          wasWorking && !activity.working && state.activeKey !== key;
+          wasWorking && !activity.working && !state.activeKeys.includes(key);
         const liveSame =
           state.live[key] === activity.working &&
           sameCard(state.cards[key], activity.card);

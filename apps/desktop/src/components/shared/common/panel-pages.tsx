@@ -126,7 +126,7 @@ export function PanelPages({ children }: { children: ReactNode }) {
             {/* The row's own count, kept live by the row. */}
             <span
               ref={slotFor(`${page.id}:count`)}
-              className="text-muted-foreground/80 ml-auto shrink-0 pr-1.5 tabular-nums"
+              className="text-muted-foreground ml-auto shrink-0 pr-1.5 tabular-nums"
             />
           </header>
         );

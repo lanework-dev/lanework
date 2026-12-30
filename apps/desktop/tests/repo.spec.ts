@@ -6,18 +6,21 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
 import * as worktree from "../electron/main/git/worktree";
 import { writeFolders } from "../electron/main/projects/store";
 import type { Project } from "../shared/projects";
 import type { DesktopTerminalApi } from "../shared/terminal";
+import { type SyncProgress, worktreeChannels } from "../shared/worktree";
 import {
   agentStandIn,
   CLAUDE_EDITS_ID,
@@ -27,6 +30,7 @@ import {
   chooseProject,
   launchEnv,
   removeProfile,
+  type StubCard,
   seedCredential,
   startStubPlane,
   waitForApp,
@@ -188,6 +192,7 @@ test("sync publishes a new branch, pushes, pulls and refuses bad remotes", async
     const other = await realpath(await mkdtemp(join(tmpdir(), "lanew-other-")));
     try {
       git(other, "clone", "-q", "-b", "feature", origin, ".");
+      git(other, "config", "commit.gpgsign", "false");
       git(
         other,
         "-c",
@@ -236,12 +241,13 @@ const beta: Project = {
 
 /**
  * Boot on Alpha at `folder`; `betaFolder` also links a second project, and
- * `env` adds to the app's environment.
+ * `env` adds to the app's environment. `cards` are on Alpha's board.
  */
 async function open(
   folder: string,
   betaFolder?: string,
   env: Record<string, string> = {},
+  cards: StubCard[] = [],
 ) {
   const plane = await startStubPlane({
     projects: betaFolder ? [...projects, beta] : projects,
@@ -249,7 +255,7 @@ async function open(
   for (const id of betaFolder ? ["ws-alpha", "ws-beta"] : ["ws-alpha"])
     plane.setBoard(id, {
       columns: [{ key: "todo", name: "To-Do", role: "start" }],
-      cards: [],
+      cards: id === "ws-alpha" ? cards : [],
     });
   const profile = await mkdtemp(join(tmpdir(), "lanew-repo-ui-"));
   const home = join(profile, "home");
@@ -292,6 +298,7 @@ async function open(
   const page: Page = await app.firstWindow();
   await waitForApp(page);
   return {
+    app,
     page,
     cleanup: async () => {
       await app.close();
@@ -456,6 +463,483 @@ test("History searches loaded commits by message, author and SHA, and loads more
   }
 });
 
+test("FE-282: View History lists one file's commits with their cards, and clears", async () => {
+  const repo = await makeRepo();
+  const other = await makeRepo();
+  git(repo, "checkout", "-q", "--", ".");
+  git(repo, "mv", "src/router.tsx", "src/routes.tsx");
+  git(repo, "commit", "-qm", "refactor: rename the routes (FE-07)");
+  await writeFile(join(repo, "src", "routes.tsx"), "a\nb\nc\nd\n");
+  git(repo, "commit", "-qam", "feat: grow the routes (FE-08)");
+  await writeFile(join(repo, "notes.md"), "kept\n");
+  git(repo, "commit", "-qam", "docs: only the notes");
+  const card = (taskId: string, title: string, createdAt: string) => ({
+    id: `card-${taskId}`,
+    revision: 1,
+    title,
+    body: "",
+    columnKey: "todo",
+    categoryKey: null,
+    taskId,
+    priority: null,
+    tags: [],
+    rank: taskId,
+    createdAt,
+    updatedAt: createdAt,
+  });
+  const { page, cleanup } = await open(repo, other, {}, [
+    card("FE-07", "Tidy the routes", "2020-01-01T00:00:00.000Z"),
+    // Made after the commit: this board's FE-08 is another card.
+    card("FE-08", "Not that card", "2099-01-01T00:00:00.000Z"),
+  ]);
+  const list = page.getByRole("navigation", { name: "Commits" });
+  const filter = page.getByRole("group", { name: "File shown" });
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page.getByRole("treeitem", { name: "src" }).click();
+    await page
+      .getByRole("treeitem", { name: "routes.tsx" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "View History" }).click();
+    await expect(filter).toContainText("routes.tsx");
+    const commits = list.locator('a[href*="/history/"]');
+    await expect(commits).toHaveCount(3);
+    await expect(commits.nth(2)).toContainText("init: first commit");
+
+    // A sure card has its title; the other id stands alone and is no link.
+    const pill = list.getByRole("link", { name: "FE-07 Tidy the routes" });
+    await expect(pill).toBeVisible();
+    await expect(list.getByText("FE-08", { exact: true })).toBeVisible();
+    await expect(list.locator('a[href*="/issues/FE-08"]')).toHaveCount(0);
+    await expect(page.getByText("Not that card")).toHaveCount(0);
+
+    // The search works within the file's commits.
+    const search = page.getByRole("textbox", { name: "Search commits" });
+    await search.fill("tidy the");
+    await expect(commits).toHaveCount(1);
+    await search.press("Escape");
+    await expect(commits).toHaveCount(3);
+
+    // The first commit knew the file by its old name.
+    await commits.nth(2).click();
+    await expect(
+      page.getByRole("button", { name: "Commit SHA" }),
+    ).toBeVisible();
+    await expect.poll(() => page.url()).toMatch(/history\/\w+\?file=src/);
+
+    // Changes and back keeps the file.
+    const tabs = page.getByRole("group", { name: "Commits" });
+    await tabs.getByRole("button", { name: /^Changes/ }).click();
+    await tabs.getByRole("button", { name: "History" }).click();
+    await expect(commits).toHaveCount(3);
+
+    await filter.getByRole("button", { name: "Show all commits" }).click();
+    await expect(filter).toHaveCount(0);
+    await expect(commits).toHaveCount(4);
+    await page.goBack();
+    await expect(commits).toHaveCount(3);
+
+    await pill.click();
+    await expect.poll(() => page.url()).toContain("/w/alpha/issues/FE-07");
+    await page.goBack();
+    await expect(filter).toBeVisible();
+
+    // Another project, and back: the whole History again.
+    await chooseProject(page, "Beta");
+    await expect.poll(() => page.url()).toContain("/w/beta/");
+    await chooseProject(page, "Alpha");
+    await expect.poll(() => page.url()).toContain("/w/alpha/history");
+    await expect(commits).toHaveCount(4);
+    await expect(filter).toHaveCount(0);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
+test("FE-282: a file with no commit says so, and a folder has no View History", async () => {
+  const repo = await makeRepo();
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await expect(
+      page.getByRole("menuitem", { name: "Copy Relative Path" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "View History" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("treeitem", { name: "scratch.txt" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "View History" }).click();
+    await expect(
+      page.getByText("This file is not in a commit of this branch.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: the menu ignores an untracked file, and both trees follow", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, ".gitignore"), "node_modules/");
+  const { page, cleanup } = await open(repo);
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    // A folder with a tracked file in it counts as tracked.
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await expect(item("Add to .gitignore")).toBeDisabled();
+    await expect(item("Add to .git/info/exclude")).toBeDisabled();
+    // No GitHub remote: no permalink items.
+    await expect(item("Open File Permalink")).toHaveCount(0);
+    await expect(item("Copy File Permalink")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    const scratch = page.getByRole("treeitem", { name: "scratch.txt" });
+    await scratch.click({ button: "right" });
+    await item("Add to .gitignore").click();
+    await expect
+      .poll(() => readFile(join(repo, ".gitignore"), "utf8"))
+      .toBe("node_modules/\n/scratch.txt\n");
+    await expect(item("Add to .gitignore")).toHaveCount(0);
+    // Ignored now, so there is no second rule to add.
+    await scratch.click({ button: "right" });
+    await expect(item("View History")).toBeEnabled();
+    await expect(item("Add to .gitignore")).toBeDisabled();
+    await expect(item("Add to .git/info/exclude")).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    await page.goto("app://lanework/w/alpha/changes");
+    await expect(page.locator('[data-path="src/router.tsx"]')).toBeVisible();
+    await expect(page.locator('[data-path="scratch.txt"]')).toHaveCount(0);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-302: under the expanded side panel Files takes no key, and ⌘W is the panel's", async () => {
+  const repo = await makeRepo();
+  const { app, page, cleanup } = await open(repo);
+  const onDisk = () => readFile(join(repo, "scratch.txt"), "utf8");
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    await page.getByRole("treeitem", { name: "scratch.txt" }).click();
+    const revert = page.getByRole("button", { name: "Revert File" });
+    // ⚠️ Until it is taken: the text is drawn before the editor is ready.
+    const type = (line: Locator) =>
+      expect(async () => {
+        await line.click();
+        await page.keyboard.type("+");
+        await expect(revert).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+    await type(page.getByText("new", { exact: true }));
+
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const shrink = pane.getByRole("button", { name: "Shrink panel" });
+    const project = page.getByRole("button", { name: /^Switch project/ });
+    await page.locator("body").press("ControlOrMeta+t");
+    await pane.getByTestId("side-pane-new-tab").click();
+    await expect(pane.getByRole("tab")).toHaveCount(2);
+    await expand.click();
+
+    // The keys go to the rail: neither the page nor the panel has them.
+    await project.focus();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(300);
+    expect(await onDisk()).toBe("new\n");
+    // ⌘W is the panel's tab's, with no word on the file's unsaved edits.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane.getByRole("tab")).toHaveCount(1);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(shrink).toBeVisible();
+
+    // The last tab takes the panel with it. Seen again, the page has its keys.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane).toHaveCount(0);
+    await expect(revert).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert).toHaveCount(0);
+    expect(await onDisk()).not.toBe("new\n");
+    const path = page.getByRole("navigation", { name: "File path" });
+    await expect(path).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(path).toHaveCount(0);
+
+    // The panel's own Files, the same component, keeps them while expanded.
+    await page.goto("app://lanework/w/alpha/issues");
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    await pane.getByRole("treeitem", { name: "src" }).click();
+    await pane.getByRole("treeitem", { name: "router.tsx" }).click();
+    await type(pane.getByText("d", { exact: true }));
+    await expand.click();
+    await project.focus();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert).toHaveCount(0);
+    expect(await readFile(join(repo, "src", "router.tsx"), "utf8")).toContain(
+      "+",
+    );
+    // ⌘W closes its file, then its tab; with nothing left, not the window.
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(path).toHaveCount(0);
+    await expect(pane.getByRole("tab")).toHaveText(["Files"]);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(pane).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(project).toBeVisible();
+    expect(
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.isDestroyed()),
+      ),
+    ).toEqual([false]);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-306: one file on the Files page and in the side panel is one draft, whichever takes the keys", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "scratch.txt"), "one\ntwo\nthree\n");
+  await writeFile(join(repo, "page.html"), "drei\nvier\n");
+  const { page, cleanup } = await open(repo);
+  const onDisk = () => readFile(join(repo, "scratch.txt"), "utf8");
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    const main = page.getByRole("main");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await page.getByRole("treeitem", { name: "scratch.txt" }).click();
+    await expect(main.getByText("two", { exact: true })).toBeVisible();
+    const revert = (view: Locator) =>
+      view.getByRole("button", { name: "Revert File" });
+    /** The text of each line, as `view`'s editor draws it. */
+    const lines = (view: Locator) =>
+      view.locator("[data-content] [data-line]").allInnerTexts();
+    const both = async (text: string[]) => {
+      for (const view of [main, pane])
+        await expect
+          .poll(async () =>
+            (await lines(view)).map((line) => line.replace(/\n$/, "")),
+          )
+          .toEqual(text);
+    };
+    const click = async (view: Locator, line: string) => {
+      await view.getByText(line, { exact: true }).click();
+      // ⚠️ The editor takes the caret a moment after the press; a key as fast
+      // as a test's goes to where it was, with one editor as with two.
+      await page.waitForTimeout(200);
+    };
+    // ⚠️ Until it is taken: the text is drawn before the editor is ready.
+    const type = (view: Locator, line: string, typed: string) =>
+      expect(async () => {
+        await click(view, line);
+        await page.keyboard.press("End");
+        await page.keyboard.type(typed);
+        await expect(
+          view.getByText(`${line}${typed}`, { exact: true }),
+        ).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+
+    // The panel's Files shows the page's file: both stay.
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    await expect(pane.getByText("two", { exact: true })).toBeVisible();
+    await expect(main.getByText("two", { exact: true })).toBeVisible();
+
+    // Typed in either, seen in both; what the other holds is kept.
+    await type(main, "one", "A");
+    await both(["oneA", "two", "three", ""]);
+    await type(pane, "three", "B");
+    await both(["oneA", "two", "threeB", ""]);
+    await type(main, "two", "C");
+    await both(["oneA", "twoC", "threeB", ""]);
+    // An undo is the same edit to both, the other view's typing included.
+    await page.keyboard.press("ControlOrMeta+z");
+    await both(["oneA", "two", "threeB", ""]);
+    expect(await onDisk()).toBe("one\ntwo\nthree\n");
+
+    // Saved from the panel, it is saved for both.
+    await pane.getByText("two", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(main)).toHaveCount(0);
+    await expect(revert(pane)).toHaveCount(0);
+    expect(await onDisk()).toBe("oneA\ntwo\nthreeB\n");
+    // And from the page, on top of what the panel typed.
+    await type(pane, "two", "D");
+    await main.getByText("oneA", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(pane)).toHaveCount(0);
+    expect(await onDisk()).toBe("oneA\ntwoD\nthreeB\n");
+    // Reverted in one, both are back at the disk's.
+    await type(main, "twoD", "E");
+    await both(["oneA", "twoDE", "threeB", ""]);
+    await revert(pane).click();
+    await both(["oneA", "twoD", "threeB", ""]);
+
+    // A key is one view's: ⌘⇧F searches where it was pressed.
+    await pane.getByText("twoD", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+Shift+f");
+    const back = { name: "Back to files" };
+    await expect(pane.getByRole("button", back)).toBeVisible();
+    await expect(main.getByRole("button", back)).toHaveCount(0);
+
+    // Beside the panel the page shows one column: back to its tree (FE-313).
+    await main.getByRole("button", { name: "Back to the files" }).click();
+    await expect(
+      main.getByRole("treeitem", { name: "scratch.txt" }),
+    ).toBeFocused();
+
+    // A file's own tab beside the page that shows it: one draft again.
+    await main
+      .getByRole("treeitem", { name: "page.html" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Open in Browser" }).click();
+    const rail = page.getByRole("navigation").first();
+    await rail.getByRole("link", { name: "Issues", exact: true }).click();
+    await pane
+      .getByRole("toolbar", { name: "Page" })
+      .getByRole("button", { name: "More" })
+      .click();
+    await page.getByRole("menuitem", { name: "View code" }).click();
+    await expect(pane.getByRole("tab", { name: "page.html" })).toHaveCount(2);
+    await type(pane, "vier", "H");
+    // ⚠️ Past `JUST_NOW_MS` (use-opened.ts): a narrow page starts at its tree
+    // then, and at the file when that was opened less than a second before.
+    await page.waitForTimeout(1_200);
+    await rail.getByRole("link", { name: "Files", exact: true }).click();
+    await main.getByRole("treeitem", { name: "page.html" }).click();
+    await both(["drei", "vierH", ""]);
+    await type(main, "drei", "I");
+    await both(["dreiI", "vierH", ""]);
+    await type(pane, "vierH", "J");
+    await both(["dreiI", "vierHJ", ""]);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(revert(main)).toHaveCount(0);
+    expect(await readFile(join(repo, "page.html"), "utf8")).toBe(
+      "dreiI\nvierHJ\n",
+    );
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("a Markdown file opens as its page in the side panel, as its source on the Files page", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "guide.md"), "# Brewing\n\nPour it **slowly**.\n");
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/files");
+    const main = page.getByRole("main");
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    await page.getByRole("treeitem", { name: "guide.md" }).click();
+    await expect(main.getByText("# Brewing")).toBeVisible();
+    await page.locator("body").press("ControlOrMeta+t");
+    await page.getByTestId("side-pane-tile-files").click();
+    // The page draws a heading as a paragraph, without its "#".
+    const heading = pane.getByText("Brewing", { exact: true });
+    await expect(heading).toBeVisible();
+    await expect(pane.getByText("# Brewing")).toHaveCount(0);
+    await expect(main.getByText("# Brewing")).toBeVisible();
+
+    const preview = pane.getByRole("button", { name: "Preview" });
+    await expect(preview).toHaveAttribute("aria-pressed", "true");
+    await preview.click();
+    await expect(pane.getByText("# Brewing")).toBeVisible();
+    await preview.click();
+    await expect(heading).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: a rule that cannot be written, or does not win, is said", async () => {
+  const repo = await makeRepo();
+  await writeFile(join(repo, "src", ".gitignore"), "!keep.log\n");
+  await writeFile(join(repo, "src", "keep.log"), "x\n");
+  await symlink(join(repo, "elsewhere"), join(repo, ".gitignore"));
+  const { page, cleanup } = await open(repo);
+  try {
+    await page.goto("app://lanework/w/alpha/changes");
+    const row = page.locator('[data-path="src/keep.log"]').first();
+    await row.click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Add to .gitignore", exact: true })
+      .click();
+    await expect(
+      page.getByText("Could not add keep.log to .gitignore").first(),
+    ).toBeVisible();
+    await row.click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Add to .git/info/exclude", exact: true })
+      .click();
+    await expect(
+      page.getByText("git still does not ignore keep.log").first(),
+    ).toBeVisible();
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("FE-283: a permalink names the pushed commit, and only what is in it", async () => {
+  const { repo, origin } = await makeTrackedRepo();
+  const pushed = git(repo, "rev-parse", "HEAD").trim();
+  git(repo, "remote", "set-url", "origin", "https://me:tok@github.com/o/r.git");
+  git(repo, "commit", "-qam", "feat: not pushed");
+  const { app, page, cleanup } = await open(repo);
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as typeof globalThis & { opened: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
+    await page.goto("app://lanework/w/alpha/files");
+    await page
+      .getByRole("treeitem", { name: "scratch.txt" })
+      .click({ button: "right" });
+    await expect(item("Add to .gitignore")).toBeEnabled();
+    await expect(item("Open File Permalink")).toBeDisabled();
+    await expect(item("Copy File Permalink")).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    await page
+      .getByRole("treeitem", { name: "src" })
+      .click({ button: "right" });
+    await item("Open File Permalink").click();
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () => (globalThis as typeof globalThis & { opened: string[] }).opened,
+        ),
+      )
+      .toEqual([`https://github.com/o/r/tree/${pushed}/src`]);
+  } finally {
+    await cleanup();
+    await rm(repo, { recursive: true, force: true });
+    await rm(origin, { recursive: true, force: true });
+  }
+});
+
 test("switching projects never shows the last one's history, and a return is instant", async () => {
   const alpha = await makeRepo();
   const other = await makeRepo();
@@ -558,7 +1042,7 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
   const { repo, origin } = await makeTrackedRepo();
   git(repo, "commit", "-qm", "chore: first unpushed", "--allow-empty");
   git(repo, "commit", "-qam", "feat: unpushed");
-  const { page, cleanup } = await open(repo);
+  const { app, page, cleanup } = await open(repo);
   try {
     await page.goto("app://lanework/w/alpha/changes");
     // The rail's History row counts what the push will send.
@@ -579,16 +1063,57 @@ test("the sync button pushes local commits, then offers Fetch", async () => {
     );
 
     // The rest lives in the menu; Force Push asks before it does anything.
-    await page.getByRole("button", { name: "More sync actions" }).click();
+    const more = page.getByRole("button", { name: "More sync actions" });
+    // Again when it did not show: the button is drawn anew as a sync ends, and
+    // a pointer that came right then moved for the one before.
+    const tip = page.locator('[data-slot="tooltip-content"]');
+    const hint = (button: Locator, text: string) =>
+      expect(async () => {
+        await page.mouse.move(0, 0);
+        await button.hover();
+        await expect(tip.filter({ hasText: text })).toBeVisible({
+          timeout: 1_000,
+        });
+      }).toPass({ timeout: 15_000 });
+    await hint(more, "More sync actions");
+    await more.click();
     for (const item of ["Pull", "Pull (Rebase)", "Push", "Force Push"])
       await expect(
         page.getByRole("menuitem", { name: item, exact: true }),
       ).toBeVisible();
     await page.getByRole("menuitem", { name: "Force Push" }).click();
-    await expect(page.getByRole("alertdialog")).toContainText(
-      "Force push main?",
-    );
-    await page.getByRole("button", { name: "Cancel" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Force push main?" });
+    // Armed only once the branch's name is typed, letter for letter (FE-295).
+    const force = ask.getByRole("button", { name: "Force Push" });
+    const field = ask.getByLabel("Type main to confirm.");
+    await expect(field).toBeFocused();
+    await expect(force).toBeDisabled();
+    await field.fill("Main");
+    await expect(force).toBeDisabled();
+    await field.fill("main");
+    await expect(force).toBeEnabled();
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
+
+    // While it runs, the button says how far it is, and how fast on hover.
+    await app.evaluate(({ ipcMain }, { sync, syncProgress }) => {
+      ipcMain.removeHandler(sync);
+      ipcMain.handle(sync, ({ sender }) => {
+        sender.send(syncProgress, {
+          slug: "alpha",
+          action: "fetch",
+          phase: "Receiving objects",
+          percent: 62,
+          rate: "850.00 KiB/s",
+        } satisfies SyncProgress);
+        // Kept: Electron answers with an error once nothing holds the promise.
+        return new Promise((done) => Object.assign(globalThis, { done }));
+      });
+    }, worktreeChannels);
+    await page.getByRole("button", { name: "Fetch", exact: true }).click();
+    const running = page.getByRole("button", { name: /^Fetching ?62%$/ });
+    await expect(running).toBeDisabled();
+    await hint(running, "850.00 KiB/s");
   } finally {
     await cleanup();
     await rm(repo, { recursive: true, force: true });

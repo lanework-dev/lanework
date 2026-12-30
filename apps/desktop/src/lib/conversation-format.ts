@@ -1,5 +1,11 @@
-import type { ToolCall, ToolKind, Turn } from "#/../shared/conversation";
-import { laneworkToolName } from "#/../shared/tool-names";
+import { browserTool } from "../../shared/browser-agent";
+import type {
+  AgentStep,
+  ToolCall,
+  ToolKind,
+  Turn,
+} from "../../shared/conversation";
+import { laneworkToolName } from "../../shared/tool-names";
 
 /** `68`, `25.3k`, `2.9m` — a token count as the Usage tooltip says it (D7). */
 export function compact(value: number): string {
@@ -170,6 +176,60 @@ export function fileNameFor(text: string, fallback: string): string {
 const plural = (n: number, one: string, many: string) =>
   n === 1 ? one : `${n} ${many}`;
 
+/** What a call of each kind did, and what one still running does. */
+const VERBS: Record<ToolKind, readonly [did: string, does: string]> = {
+  edit: ["Edited", "Editing"],
+  command: ["Ran", "Running"],
+  read: ["Read", "Reading"],
+  search: ["Searched", "Searching"],
+  fetch: ["Fetched", "Fetching"],
+  agent: ["Ran", "Running"],
+  message: ["Messaged", "Messaging"],
+  mcp: ["Called", "Calling"],
+  other: ["Used", "Using"],
+};
+
+/**
+ * What an agent does now, in a few words (FE-299): `Editing links.mjs`,
+ * `Searching the web`, `Thinking`.
+ *
+ * @param mask Broadcast mode's mask, for the words the agent's work names.
+ */
+export function stepText(
+  step: AgentStep,
+  mask: (text: string) => string = (text) => text,
+): string {
+  const { kind } = step;
+  if (kind === "thinking") return "Thinking";
+  if (kind === "writing") return "Writing";
+  if (kind === "compacting") return "Compacting";
+  const tool = step.tool ?? "";
+  const detail = step.detail && mask(step.detail);
+  const does = VERBS[kind][1];
+  switch (kind) {
+    case "edit":
+    case "read":
+      return `${does} ${detail || "a file"}`;
+    case "command":
+      return `${does} ${detail || "a command"}`;
+    case "search":
+      if (/^web_?search$/i.test(tool)) return `${does} the web`;
+      return detail ? `${does} "${detail}"` : does;
+    case "fetch":
+      return `${does} a page`;
+    case "agent":
+      return `${does} ${detail || "a sub-agent"}`;
+    case "message":
+      return `${does} an agent`;
+    case "mcp":
+      return browserTool(tool)
+        ? `${VERBS.other[1]} a page`
+        : `${does} ${mask(mcpName(tool))}`;
+    default:
+      return `${does} ${tool ? mask(tool) : "a tool"}`;
+  }
+}
+
 /**
  * A folded group's title (D6): `Edited links.mjs, ran 3 commands, read 3
  * files`, its kinds in the order they were first called. A sentence, not a
@@ -188,39 +248,49 @@ export function groupTitle(calls: ToolCall[]): string {
     const files = new Set(
       list.map((call) => call.filePath).filter((path) => path !== null),
     );
+    const did = VERBS[kind][0];
     const only = files.size === 1 ? baseName([...files][0] ?? "") : null;
     switch (kind) {
       case "edit":
-        parts.push(only ? `Edited ${only}` : `Edited ${files.size || n} files`);
+        parts.push(only ? `${did} ${only}` : `${did} ${files.size || n} files`);
         break;
       case "command":
-        parts.push(`Ran ${plural(n, "a command", "commands")}`);
+        parts.push(`${did} ${plural(n, "a command", "commands")}`);
         break;
       case "read":
-        parts.push(only ? `Read ${only}` : `Read ${files.size || n} files`);
+        parts.push(only ? `${did} ${only}` : `${did} ${files.size || n} files`);
         break;
       case "search":
-        parts.push(`Searched ${plural(n, "once", "times")}`);
+        parts.push(`${did} ${plural(n, "once", "times")}`);
         break;
       case "fetch":
-        parts.push(`Fetched ${plural(n, "a page", "pages")}`);
+        parts.push(`${did} ${plural(n, "a page", "pages")}`);
         break;
       case "agent":
-        parts.push(`Ran ${plural(n, "a sub-agent", "sub-agents")}`);
+        parts.push(`${did} ${plural(n, "a sub-agent", "sub-agents")}`);
         break;
       case "message":
-        parts.push(`Messaged ${plural(n, "an agent", "agents")}`);
+        parts.push(`${did} ${plural(n, "an agent", "agents")}`);
         break;
-      case "mcp":
-        parts.push(
-          n === 1
-            ? `Called ${mcpName(list[0]?.tool ?? "")}`
-            : `Called ${n} MCP tools`,
-        );
+      case "mcp": {
+        // BE-77: a page's use reads as one thing, however many calls it took.
+        const rest = list.filter(({ tool }) => !browserTool(tool));
+        const pages = n - rest.length;
+        if (pages)
+          parts.push(
+            `${VERBS.other[0]} a page${pages > 1 ? ` ${pages} times` : ""}`,
+          );
+        if (rest.length)
+          parts.push(
+            rest.length === 1
+              ? `${did} ${mcpName(rest[0]?.tool ?? "")}`
+              : `${did} ${rest.length} MCP tools`,
+          );
         break;
+      }
       default:
         parts.push(
-          n === 1 ? `Used ${list[0]?.tool ?? "a tool"}` : `Used ${n} tools`,
+          n === 1 ? `${did} ${list[0]?.tool ?? "a tool"}` : `${did} ${n} tools`,
         );
     }
   }

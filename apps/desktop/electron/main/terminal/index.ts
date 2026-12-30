@@ -18,6 +18,7 @@ import {
   withoutAttachmentPlaceholders,
 } from "../../../shared/conversation";
 import type { HarnessAgent } from "../../../shared/harness";
+import { pickWords } from "../../../shared/pick";
 import {
   AGENT_SESSION_LIMIT,
   type AgentFacts,
@@ -60,6 +61,7 @@ import {
 import {
   openSessionStore,
   type SessionStore,
+  type StoredSession,
   sessionKey,
 } from "../../session-store";
 import {
@@ -74,7 +76,9 @@ import {
   registerTabInstanceReader,
   resolveInstance,
 } from "../accounts/instances";
+import { forgetAgent } from "../browser/agent";
 import { readAntigravityConversation } from "../conversation/antigravity-log";
+import { codexRolloutPath } from "../conversation/codex-transcript";
 import { sharedContextUsageStore } from "../conversation/context-usage-store";
 import { reportDatabaseError } from "../database-error";
 import { worktreeDirectory } from "../git/worktree-ipc";
@@ -98,6 +102,7 @@ import {
   healStuckBackground,
   type IngestSource,
   pullIntoStore,
+  readBehind,
 } from "../sessions";
 import { agentHomeDir } from "../test-seams";
 import { STALE_MS, SUBAGENT_STALE_MS } from "../transcripts/activity";
@@ -106,6 +111,7 @@ import { ingestSession, watchAgentActivity } from "./agent-activity";
 import {
   archiveAgentTranscript,
   deleteArchivedTranscript,
+  hasFolderChat,
   isFolderChat,
   listArchivedAgentSessions,
   unarchiveAgentTranscript,
@@ -137,12 +143,30 @@ import {
   stopBackgroundTask,
   taskOutputRequest,
 } from "./background-tasks";
+import { createEngineTurns, type EngineDoing } from "./engine-turns";
 import { runOpencode } from "./opencode-cli";
-import { opencodeDataDirOf, opencodeOwns } from "./opencode-sessions";
-import { listPorts, stopPort } from "./ports";
+import {
+  opencodeDataDirOf,
+  opencodeHas,
+  opencodeOwns,
+} from "./opencode-sessions";
+import { listPorts, type PortOwner, portOwner, stopPort } from "./ports";
 import { createTabKeeper, type SavedTab, type TabKeeper } from "./reopen-tabs";
 import { readSubagentTranscript, subagentRequest } from "./subagent-transcript";
-import { foldThreads, type RailThreads } from "./thread-rail";
+import {
+  archivedFiles,
+  deleteThread,
+  moveThread,
+  type ThreadFile,
+  threadFiles,
+} from "./thread-files";
+import {
+  chatOfSession,
+  foldThreads,
+  type RailThreadSession,
+  railThreads,
+  sessionsOfRow,
+} from "./thread-rail";
 import { registerUsage, runCodex } from "./usage";
 
 let host: UtilityProcess | null = null;
@@ -285,7 +309,7 @@ async function cardFor(
   if (!isCardBrief(value)) throw new Error("Unknown card");
   const { project: known } = await knownProject(project);
   if (!isBoardId(known.id))
-    throw new Error("This project has no board to take a card from.");
+    throw new Error("This project has no board to take an issue from.");
   // NOTE: Copied field by field, as `isCardBrief` checked them: the dial's
   // knobs (PD-08) become a CLI flag and fixed words in the host.
   const { autonomy } = value;
@@ -397,7 +421,7 @@ export function moveProjectSessions(from: string, to: string): void {
 
 /**
  * Read one conversation's new bytes into the store, and have the rail list
- * it again when that gave it its first title.
+ * it again when that gave it its first title or another count of jobs.
  *
  * @param create Read it in though the store has no row for it.
  */
@@ -414,8 +438,44 @@ async function readInto(
     home: agentHome(),
     create,
   });
-  if (read.appeared) touchRail(project);
+  if (read.appeared || read.counted) touchRail(project);
 }
+
+/** How often {@link checkBehind} looks at one project's rows, at most. */
+const BEHIND_MS = 30_000;
+/** By project: when its rows were last looked at, and the look to come. */
+const behind = new Map<string, { at: number; again: NodeJS.Timeout | null }>();
+
+/**
+ * Read on `project`'s rows that say something runs though their transcript
+ * grew since (`readBehind`), and have the rail list them again.
+ *
+ * NOTE: Asked by a listing and by a write heard in the project, never by a
+ * clock: an app at rest looks at nothing. Asked again within
+ * {@link BEHIND_MS}, it looks once more when that has passed.
+ */
+function checkBehind(project: string): void {
+  const last = behind.get(project);
+  if (last?.again) return;
+  const wait = last ? BEHIND_MS - (Date.now() - last.at) : 0;
+  if (last && wait > 0) {
+    last.again = setTimeout(() => {
+      last.again = null;
+      if (watching.has(project)) checkBehind(project);
+    }, wait);
+    // Never what keeps the process alive.
+    last.again.unref?.();
+    return;
+  }
+  behind.set(project, { at: Date.now(), again: null });
+  void (async () => {
+    if (await readBehind(sessionStore(), project, agentHome()))
+      touchRail(project);
+  })().catch(() => undefined);
+}
+
+/** How long {@link registerAgentSession} waits to look for a first prompt again. */
+const FIRST_PROMPT_MS = 2000;
 
 /**
  * Make a conversation Lanework starts or resumes known to its session store
@@ -477,6 +537,8 @@ export async function registerAgentSession(
     // not when a transcript read first finds a title.
     touchRail(project);
   }
+  // Its engine may have said its first turn started before it had a row.
+  if (railEngines?.(id) === "turn") engineSaid(id, true);
   if (agent === "antigravity") {
     // No watcher reads agy's history in: its title is its log's.
     await settleAntigravitySession(project, id);
@@ -485,7 +547,17 @@ export async function registerAgentSession(
   if (!where) return;
   watchProject(project, where);
   const read = sourceOf(agent, id, file);
-  if (read) await readInto(project, where, key, read);
+  if (!read) return;
+  await readInto(project, where, key, read);
+  // NOTE: Its first prompt is often not written yet, and a row with no title
+  // is not listed: were the watch deaf (BE-76), a new chat would stay out of
+  // the lists for its whole first turn. Read once more, only while it runs.
+  if (sessions.getSession(key)?.cliTitle !== "") return;
+  setTimeout(() => {
+    if (railEngines?.(id) !== "turn") return;
+    if (sessionStore().getSession(key)?.cliTitle !== "") return;
+    void readInto(project, where, key, read).catch(() => undefined);
+  }, FIRST_PROMPT_MS).unref();
 }
 
 /**
@@ -506,44 +578,149 @@ function sourceOf(
     : { agent: "codex", file };
 }
 
-/** How long {@link settleOpencodeSession} waits to read a turn again. */
+/** How long {@link readEnded} waits to read an OpenCode turn again. */
 const SETTLE_AGAIN_MS = 2000;
 
 /**
- * Read an OpenCode conversation whose turn the chat's engine just ended into
- * the store, and tell the rail where it stands.
- *
- * NOTE: The engine knows when its turn ends; the folder watch on OpenCode's
- * database may never hear the last write (FE-128: a conductor's session
- * stayed working on the rail after it finished). Only a row the store has in
- * `project` is read; OpenCode keeps no cards, so none is said.
+ * What the chat's engines do with a conversation (BE-78), once the
+ * conversation view registered: injected, as {@link railThreads} is.
  */
-export async function settleOpencodeSession(
-  project: string,
-  id: string,
-): Promise<void> {
-  if (!isAgentSessionIdOf("opencode", id)) return;
-  const key = sessionKey("opencode", id);
-  const row = sessionStore().getSession(key);
-  if (!row || row.project !== project) return;
+let railEngines: ((id: string) => EngineDoing | null) | null = null;
+
+/** Tell the rail which conversations an engine runs. */
+export function setRailEngines(
+  doing: ((id: string) => EngineDoing | null) | null,
+): void {
+  railEngines = doing;
+}
+
+/**
+ * Whether the end of `id`'s turn is told to no one: a turn Lanework asked
+ * for itself, that the user never sees (BE-80).
+ */
+let railHushed: ((id: string) => boolean) | null = null;
+
+/** Tell the rail whose turns end quietly. */
+export function setRailHushed(hushed: ((id: string) => boolean) | null): void {
+  railHushed = hushed;
+}
+
+/**
+ * Conversation `id`'s row, as an engine names it: by its id alone.
+ *
+ * NOTE: Not Antigravity's: its engine writes its row itself
+ * (`settleAntigravitySession`).
+ */
+function engineRowOf(id: string): StoredSession | null {
+  for (const agent of SESSION_AGENTS) {
+    if (agent === "antigravity" || !isAgentSessionIdOf(agent, id)) continue;
+    const row = sessionStore().getSession(sessionKey(agent, id));
+    if (row) return row;
+  }
+  return null;
+}
+
+/**
+ * Read a conversation whose turn the chat's engine just ended into the
+ * store, from where the last read stopped.
+ *
+ * NOTE: The engine knows when its turn ends; the watch on its transcript, or
+ * on OpenCode's database, may never hear the last write (FE-128, BE-76). Its
+ * title, its date and its count of jobs are right then all the same.
+ */
+async function readEnded(id: string): Promise<void> {
+  const row = engineRowOf(id);
+  if (!row?.project) return;
+  const { agent, project, key } = row;
   const folder =
     row.folder ?? (await terminalFolder(project).catch(() => null));
   if (!folder) return;
-  await readInto(project, folder, key, { agent: "opencode", id });
+  const file =
+    row.sourcePath ??
+    (agent === "claude"
+      ? claudeTranscriptOf(agentHome(), folder, id)
+      : agent === "codex"
+        ? await codexRolloutPath(agentHome(), folder, id)
+        : null);
+  const source = sourceOf(agent, id, file);
+  if (!source) return;
+  await readInto(project, folder, key, source);
   // Its service may say idle a moment before the last row is committed.
-  if (sessionStore().getSession(key)?.working) {
+  if (agent === "opencode" && sessionStore().getSession(key)?.working) {
     await new Promise((done) => setTimeout(done, SETTLE_AGAIN_MS));
-    await readInto(project, folder, key, { agent: "opencode", id });
+    await readInto(project, folder, key, source);
   }
-  broadcast(terminalChannels.agentActivity, {
-    project,
-    agent: "opencode",
-    id,
-    working: sessionStore().getSession(key)?.working ?? false,
-    card: null,
-    subagent: null,
-    at: Date.now(),
-  });
+}
+
+const engineTurns = createEngineTurns({
+  doing: (id) => railEngines?.(id) ?? null,
+  read: readEnded,
+  tell: (id, working) => {
+    const row = engineRowOf(id);
+    if (!row?.project) return false;
+    broadcast(terminalChannels.agentActivity, {
+      project: row.project,
+      agent: row.agent,
+      id,
+      working,
+      card: working ? row.card : null,
+      subagent: null,
+      at: Date.now(),
+    });
+    // A thread's row has its head's id, which this news does not name.
+    if (working && (railThreads()?.chainOf(id).length ?? 0) > 1)
+      touchRail(row.project);
+    return true;
+  },
+  relist: (id) => {
+    const project = engineRowOf(id)?.project;
+    if (project) touchRail(project);
+  },
+});
+
+/**
+ * The chat's engine of conversation `id` said whether it runs a turn: the
+ * rail hears of it from here, not only from the transcript (BE-78).
+ */
+export function engineSaid(id: string, running: boolean): void {
+  try {
+    engineTurns.heard(id, running);
+  } catch {
+    // The store is closing: no list is left to tell.
+  }
+}
+
+/** Whether `agent`'s conversation `id` works, its transcript saying `said`. */
+function workingNow(agent: HarnessAgent, id: string, said: boolean): boolean {
+  try {
+    const row = sessionStore().getSession(sessionKey(agent, id));
+    return engineTurns.working(
+      id,
+      said,
+      row?.updatedAt ?? new Date().toISOString(),
+    );
+  } catch {
+    return said;
+  }
+}
+
+/**
+ * A listed row as its engine says, when it has one (BE-78).
+ *
+ * NOTE: A thread's row has its newest session's activity (`foldThreads`),
+ * so that session's engine is the one asked.
+ */
+function withEngine(row: AgentSession): AgentSession {
+  const newest = railThreads()?.chainOf(row.id).at(-1);
+  if ((newest?.agent ?? row.agent) === "antigravity") return row;
+  const working = engineTurns.working(
+    newest?.conversation ?? row.id,
+    row.working,
+    row.updatedAt,
+  );
+  return working === row.working
+    ? row
+    : { ...row, working, card: working ? row.card : null };
 }
 
 /** The most of a first prompt an Antigravity row is titled by. */
@@ -598,7 +775,7 @@ export async function settleAntigravitySession(
   for (const turn of read?.turns ?? []) {
     if (turn.role !== "user") continue;
     const cleaned = withoutAttachmentPlaceholders(
-      mentionsAsNames(turn.text),
+      mentionsAsNames(pickWords(turn.text)),
       turn.attachments,
     )
       .replace(/\s+/g, " ")
@@ -866,21 +1043,25 @@ function watchProject(project: string, folder: string): void {
   const stop = watchAgentActivity(
     agentHome(),
     folder,
-    (agent, id, working, card, subagent) =>
+    (agent, id, said, card, subagent) => {
+      // A sub-agent's state is its own transcript's, whoever runs `id`.
+      const working = subagent ? said : workingNow(agent, id, said);
       broadcast(terminalChannels.agentActivity, {
         project,
         agent,
         id,
         working,
-        card,
+        card: working ? card : null,
         subagent,
         at: Date.now(),
-      }),
+      });
+    },
     // NOTE: EVERY write, not only a turn that changed state: a new Codex's
     // first rollout can be caught before its `session_meta` is whole, and
     // the next writes of that turn are no news (FE-31/D5).
     (agent, id) => {
       rebind(project);
+      checkBehind(project);
       // Also for a view showing its numbers, which move on every write of a
       // turn, most of which change no state.
       broadcast(terminalChannels.agentWritten, {
@@ -891,6 +1072,7 @@ function watchProject(project: string, folder: string): void {
       } satisfies AgentWrite);
     },
     (agent, id) => {
+      if (railHushed?.(id)) return;
       // Only a conversation Lanework holds for this project notifies, as
       // only those are on its rail (FE-112): one never pulled stays quiet.
       const row = sessionStore().getSession(sessionKey(agent, id));
@@ -917,8 +1099,8 @@ function watchProject(project: string, folder: string): void {
     {
       store: sessionStore,
       project,
-      onIngested: (_key, appeared) => {
-        if (appeared) touchRail(project);
+      onIngested: (_key, read) => {
+        if (read.appeared || read.counted) touchRail(project);
       },
     },
   );
@@ -980,17 +1162,6 @@ function railOf(listed: AgentSession[], now = Date.now()): AgentSession[] {
     });
   }
   return out;
-}
-
-/**
- * The threads the conversation view joined (`conversation.switchAgent`),
- * once it registered: injected, so this feature never imports that one.
- */
-let railThreads: RailThreads | null = null;
-
-/** Tell the rail how sessions are joined into threads. */
-export function setRailThreads(threads: RailThreads | null): void {
-  railThreads = threads;
 }
 
 /** A thread of `project` changed: its rail lists it again. */
@@ -1069,7 +1240,7 @@ function storedRail(project: string): AgentSession[] {
   // its head's row, never its own (`foldThreads`).
   return foldThreads(
     sessionStore().listRail(project, AGENT_SESSION_LIMIT * 2),
-    railThreads,
+    railThreads(),
     railRowOf,
   );
 }
@@ -1080,7 +1251,11 @@ function storedRail(project: string): AgentSession[] {
  *
  * NOTE: A SELECT, no CLI file read: a conversation started outside Lanework
  * joins through a Pull. Listing starts the project's watcher, which keeps
- * the rows it has up to date.
+ * the rows it has up to date, and has those left behind read on
+ * ({@link checkBehind}), after it answered.
+ *
+ * NOTE: What an engine says is laid over last, with nothing awaited after
+ * it: a turn told as started or ended meanwhile is in this answer too.
  */
 export async function agentSessionsOf(
   project: string,
@@ -1090,7 +1265,9 @@ export async function agentSessionsOf(
   const folder = await terminalFolder(project);
   if (!folder) return [];
   watchProject(project, folder);
-  return withManaged(railOf(storedRail(project)));
+  const listed = railOf(storedRail(project));
+  checkBehind(project);
+  return (await withManaged(listed)).map(withEngine);
 }
 
 /** `project`'s listed conversations as `agent:id`; none when unreadable. */
@@ -1162,6 +1339,29 @@ async function liveTerminalPids(project: string): Promise<number[]> {
   if (!host) return [];
   const listed = await request<TerminalSession[]>({ t: "list", project });
   return listed.filter((entry) => !entry.exit).map((entry) => entry.pid);
+}
+
+/**
+ * Whose `port` is, for an agent of `project` (BE-77), by what the ports strip
+ * goes by: the project's folders, `folder` (the caller's own, which may be a
+ * worktree) and its open terminals.
+ */
+export async function projectPortOwner(
+  project: string,
+  folder: string | null,
+  port: number,
+  own: ReadonlySet<number>,
+): Promise<PortOwner> {
+  const [folders, terminals] = await Promise.all([
+    projectFolders(project),
+    liveTerminalPids(project),
+  ]);
+  return portOwner(
+    folder ? [...folders, folder] : folders,
+    terminals,
+    port,
+    own,
+  );
 }
 
 /**
@@ -1246,23 +1446,213 @@ function markable(args: unknown[]): {
   if (!isSessionAgent(agent)) throw new Error("A valid agent is required");
   if (!isAgentSessionIdOf(agent, id))
     throw new Error("A valid conversation is required");
-  const mark = sessionKey(agent, id);
-  const row = sessionStore().getSession(mark);
-  if (!row || row.project !== project || row.archivedAt !== null)
+  // A thread is on the rail while any session of it is, by its first one's id.
+  const listed = sessionsOfRow(agent, id).some((part) => {
+    const row = sessionStore().getSession(
+      sessionKey(part.agent, part.conversation),
+    );
+    return row?.project === project && row.archivedAt === null;
+  });
+  if (!listed)
     throw new Error("That conversation is not one of this project's");
-  return { project, agent, id, key: mark };
+  return { project, agent, id, key: sessionKey(agent, id) };
 }
 
-/** The project's archived conversations, with Lanework's names. */
+/**
+ * Do `act` to every session of the rail row `id`, the whole chat (BE-80):
+ * with none of them in a tab, no process of it left, and nothing moving it
+ * or sending to it until `act` is over.
+ *
+ * @param doing What is being done, for the refusal.
+ * @param by Who asked: a roll-over is called off for the user, and refuses
+ *   an agent; so do messages paused in its queue.
+ */
+async function onWholeChat<T>(
+  project: string | null,
+  agent: HarnessAgent,
+  id: string,
+  doing: string,
+  act: (sessions: readonly RailThreadSession[]) => Promise<T>,
+  by: "user" | "agent" = "user",
+): Promise<T> {
+  if (by === "user") await railThreads()?.settle?.(id);
+  const letGo = await railThreads()?.hold?.(id, by);
+  try {
+    const sessions = sessionsOfRow(agent, id);
+    for (const part of sessions)
+      if (
+        project &&
+        (await runningInTab(project, part.agent, part.conversation))
+      )
+        throw new Error(`Stop this conversation before ${doing} it.`);
+    return await act(sessions);
+  } finally {
+    letGo?.();
+  }
+}
+
+/**
+ * Whether the CLI has a chat's `part` in `folder`, or in its archive.
+ *
+ * @throws When that could not be read: never the same as "no".
+ */
+async function hasFile(
+  folder: string,
+  { agent, id }: ThreadFile,
+  where: "live" | "archive",
+): Promise<boolean> {
+  if (agent === "opencode")
+    return (
+      where === "live" &&
+      opencodeHas(opencodeDataDirOf(agentHome()), folder, id)
+    );
+  const rollout =
+    agent === "codex" && where === "live" ? await codexRolloutOfId(id) : null;
+  return hasFolderChat(agentHome(), folder, agent, id, where, rollout);
+}
+
+const archivable = (agent: HarnessAgent): agent is TerminalAgent =>
+  agent === "claude" || agent === "codex";
+
+/** Move every session of a chat into its CLI's archive, or none of them. */
+async function archiveChat(
+  folder: string,
+  sessions: readonly RailThreadSession[],
+): Promise<ThreadFile[]> {
+  const store = sessionStore();
+  const files = threadFiles(
+    sessions,
+    archivable,
+    "A part of this chat ran on an agent that keeps no archive.",
+  );
+  const moved = await moveThread(
+    files,
+    (part) => hasFile(folder, part, "live"),
+    ({ agent, id }) =>
+      archiveAgentTranscript(agentHome(), folder, agent, id, runCodex, store),
+    async ({ agent, id }) => {
+      await unarchiveAgentTranscript(
+        agentHome(),
+        folder,
+        agent,
+        id,
+        runCodex,
+        store,
+      );
+    },
+  );
+  for (const { agent, id } of files) {
+    // One with no file left has a row still, which would list the chat again.
+    store.setArchived(sessionKey(agent, id), true);
+    forgetAgent(id);
+  }
+  return moved;
+}
+
+/** Bring back every session of a chat its CLI's archive has, or none. */
+async function restoreChat(
+  project: string | null,
+  folder: string,
+  sessions: readonly RailThreadSession[],
+): Promise<ThreadFile[]> {
+  const store = sessionStore();
+  const unread: ThreadFile[] = [];
+  const moved = await moveThread(
+    archivedFiles(sessions, archivable),
+    (part) => hasFile(folder, part, "archive"),
+    async (part) => {
+      const had = await unarchiveAgentTranscript(
+        agentHome(),
+        folder,
+        part.agent,
+        part.id,
+        runCodex,
+        store,
+      );
+      if (!had) unread.push(part);
+    },
+    ({ agent, id }) =>
+      archiveAgentTranscript(agentHome(), folder, agent, id, runCodex, store),
+  );
+  // Archive marked the parts with no file too: left so, a chat whose first
+  // one is such came back without the user's name and could not be opened.
+  for (const part of sessions)
+    store.setArchived(sessionKey(part.agent, part.conversation), false);
+  // Archived before the store kept it (FE-112): read in now, so the rail
+  // lists it again without a Pull.
+  if (project)
+    for (const { agent, id } of unread)
+      await readBackIn(project, folder, agent, id);
+  return moved;
+}
+
+/**
+ * Forget a chat deleted for good: a part whose file was gone before too, and
+ * what joined them.
+ */
+async function forgetChat(
+  id: string,
+  sessions: readonly RailThreadSession[],
+): Promise<void> {
+  for (const part of sessions) {
+    sessionStore().removeSession(sessionKey(part.agent, part.conversation));
+    forgetAgent(part.conversation);
+    // FE-224: its last context count goes with it.
+    if (part.agent === "claude")
+      await sharedContextUsageStore()
+        ?.forget(part.conversation)
+        .catch(() => undefined);
+  }
+  if (sessions.length > 1)
+    await railThreads()
+      ?.forget?.(id)
+      .catch(() => undefined);
+}
+
+/**
+ * A tab as the page knows it: one on a chat's newest session is that chat's,
+ * by the id its rail row has.
+ */
+function shownTab(entry: TerminalSession): TerminalSession {
+  const chat = entry.resume ? chatOfSession(entry.resume) : null;
+  return chat?.harness === entry.kind
+    ? { ...entry, resume: chat.sessionId }
+    : entry;
+}
+
+/**
+ * The project's archived conversations, with Lanework's names: a thread
+ * once, by the first of its sessions that is there.
+ */
 async function archivedOf(project: string): Promise<ArchivedAgentSession[]> {
   const folder = await terminalFolder(project);
   if (!folder) return [];
   const archived = await listArchivedAgentSessions(agentHome(), folder);
+  const byKey = new Map(archived.map((entry) => [agentKey(entry), entry]));
   const sessions = sessionStore();
-  return archived.map((entry) => ({
-    ...entry,
-    title: sessions.getSession(agentKey(entry))?.name ?? entry.title,
-  }));
+  return archived.flatMap((entry) => {
+    const parts = sessionsOfRow(entry.agent, entry.id).flatMap((part) => {
+      const found = byKey.get(sessionKey(part.agent, part.conversation));
+      return found ? [found] : [];
+    });
+    if (parts[0] !== entry) return [];
+    // Titled by its first session, as on the rail, also when that one has no
+    // file any more: a later one starts with Lanework's own text.
+    const head = sessionsOfRow(entry.agent, entry.id)[0];
+    const row =
+      head && sessions.getSession(sessionKey(head.agent, head.conversation));
+    return [
+      {
+        ...entry,
+        title:
+          row?.name ??
+          ((head?.conversation !== entry.id && row?.cliTitle) || entry.title),
+        updatedAt: parts
+          .map((part) => part.updatedAt)
+          .reduce((last, at) => (at > last ? at : last)),
+      },
+    ];
+  });
 }
 
 /**
@@ -1345,6 +1735,13 @@ async function projectOfFolder(folder: string): Promise<string | null> {
   return null;
 }
 
+/** What the rail calls chat `id`; null for one Lanework does not know. */
+export function chatName(agent: string, id: string): string | null {
+  if (!isSessionAgent(agent)) return null;
+  const row = sessionStore().getSession(sessionKey(agent, id));
+  return row?.name ?? row?.cliTitle ?? null;
+}
+
 /**
  * Archive or restore chats `lwk` named over the kit socket (FE-153), the way
  * the rail's own Archive and Unarchive do: the CLI's files move
@@ -1364,8 +1761,14 @@ export async function moveChatsForKit(
   const out: KitChatsMoved = { done: [], failed: [] };
   const fail = (chat: KitChat, message: string) =>
     out.failed.push({ agent: chat.agent, id: chat.id, message });
+  /** Sessions moved already, with the chat another one named. */
+  const moved = new Set<string>();
   for (const chat of chats) {
     const { agent, id, cwd: folder } = chat;
+    if (moved.has(id)) {
+      out.done.push({ agent, id });
+      continue;
+    }
     if (agent === "opencode") {
       fail(
         chat,
@@ -1382,7 +1785,16 @@ export async function moveChatsForKit(
       continue;
     }
     try {
-      const row = sessionStore().getSession(sessionKey(agent, id));
+      // By any session of the chat: the one named may have no row.
+      const listedIn =
+        sessionsOfRow(agent, id)
+          .map((part) =>
+            sessionStore().getSession(
+              sessionKey(part.agent, part.conversation),
+            ),
+          )
+          .find((row) => row?.project)?.project ??
+        (await projectOfFolder(folder));
       if (action === "archive") {
         const rollout = agent === "codex" ? await codexRolloutOfId(id) : null;
         if (
@@ -1391,38 +1803,27 @@ export async function moveChatsForKit(
           fail(chat, `No active chat with this id in ${folder}.`);
           continue;
         }
-        if (row?.project && (await runningInTab(row.project, agent, id))) {
-          fail(chat, "It is running in a Lanework tab: stop it first.");
-          continue;
-        }
-        await archiveAgentTranscript(
-          agentHome(),
-          folder,
+        // The whole chat goes, as from the rail (BE-80), whichever of its
+        // sessions was named.
+        const gone = await onWholeChat(
+          listedIn,
           agent,
           id,
-          runCodex,
-          sessionStore(),
+          "archiving",
+          (parts) => archiveChat(folder, parts),
+          "agent",
         );
-        if (row?.project) touchRail(row.project);
+        for (const part of gone) moved.add(part.id);
+        if (listedIn) touchRail(listedIn);
       } else {
         if (!(await isFolderChat(agentHome(), folder, agent, id, "archive"))) {
           fail(chat, `No archived chat with this id in ${folder}.`);
           continue;
         }
-        const had = await unarchiveAgentTranscript(
-          agentHome(),
-          folder,
-          agent,
-          id,
-          runCodex,
-          sessionStore(),
-        );
-        const project =
-          had && row?.project ? row.project : await projectOfFolder(folder);
-        if (project) {
-          if (!had) await readBackIn(project, folder, agent, id);
-          touchRail(project);
-        }
+        const parts = sessionsOfRow(agent, id);
+        for (const part of await restoreChat(listedIn, folder, parts))
+          moved.add(part.id);
+        if (listedIn) touchRail(listedIn);
       }
       out.done.push({ agent, id });
     } catch (error) {
@@ -2001,7 +2402,7 @@ export function registerTerminal(devUrl?: string): void {
       const project = key(args[0], "project");
       // Nothing was ever started: no reason to start a process to say so.
       if (!host) return [];
-      return agentTerminals(project);
+      return (await agentTerminals(project)).map(shownTab);
     },
   );
   handle(
@@ -2015,25 +2416,52 @@ export function registerTerminal(devUrl?: string): void {
       const rows = clampGeometry(args[2], 24);
       // NOTE: One of three names, checked here: what an agent tab types is
       // decided by the host from the name, never sent (FE-19/D8).
-      const kind = args[3] ?? "shell";
-      if (!isTerminalKind(kind)) throw new Error("Unknown kind of terminal");
+      const asked = args[3] ?? "shell";
+      if (!isTerminalKind(asked)) throw new Error("Unknown kind of terminal");
+      let kind: TerminalKind = asked;
       // NOTE: A resume id is one Lanework's session store lists for this
       // project, for that agent, not merely one shaped right (FE-23,
       // FE-112). The host checks the shape again. `null` is "none", sent
       // only to put a card behind it.
-      const resume = (args[4] ?? undefined) as string | undefined;
+      let resume = (args[4] ?? undefined) as string | undefined;
+      let picked = args[6];
       if (resume !== undefined) {
         if (kind === "shell" || !isAgentSessionIdOf(kind, resume))
           throw new Error("Unknown conversation");
-        const row = sessionStore().getSession(sessionKey(kind, resume));
-        if (!row || row.project !== project || row.archivedAt !== null)
+        // As `markable`: a thread is listed while any session of it is.
+        const rows = sessionsOfRow(kind, resume).flatMap((part) => {
+          const row = sessionStore().getSession(
+            sessionKey(part.agent, part.conversation),
+          );
+          return row?.project === project && row.archivedAt === null
+            ? [row]
+            : [];
+        });
+        if (rows.length === 0)
           throw new Error("That conversation is not in this project.");
         // A terminal is the user typing into it: a session a conductor
         // started is the conductor's until it lets the user in.
-        if (await managerOf(row.launchedBy))
-          throw new Error(
-            "A conductor manages this session. Ask it to give you access first.",
+        for (const row of rows)
+          if (await managerOf(row.launchedBy))
+            throw new Error(
+              "A conductor manages this session. Ask it to give you access first.",
+            );
+        // BE-80: the page names a thread by its first session; the one to
+        // go on with is its newest, on whichever agent that runs.
+        await railThreads()?.settle?.(resume);
+        const newest = sessionsOfRow(kind, resume).at(-1);
+        if (newest && newest.conversation !== resume) {
+          if (!isTerminalAgent(newest.agent))
+            throw new Error("This chat cannot be opened in a terminal.");
+          if (newest.agent !== kind) picked = undefined;
+          kind = newest.agent;
+          resume = newest.conversation;
+          const on = (host ? await agentTerminals(project) : []).find(
+            (entry) =>
+              entry.kind === kind && entry.resume === resume && !entry.exit,
           );
+          if (on) return shownTab(on);
+        }
       }
       // The sixth is the card, or `null` before an instance.
       const card =
@@ -2041,7 +2469,7 @@ export function registerTerminal(devUrl?: string): void {
           ? await cardFor(project, args[5])
           : null;
       // FE-197: the seventh names the harness instance it runs on.
-      const instance = spawnInstance(kind, resume, args[6]);
+      const instance = spawnInstance(kind, resume, picked);
       if (card && (kind === "shell" || resume !== undefined))
         throw new Error("A card starts a new agent.");
       const cwd = await terminalFolder(project);
@@ -2070,7 +2498,7 @@ export function registerTerminal(devUrl?: string): void {
         void registerAgentSession(project, agent, session.resume, cwd).catch(
           () => undefined,
         );
-      return session;
+      return shownTab(session);
     },
   );
   // Files' Open in Terminal: a shell, in a folder main resolves and checks
@@ -2104,8 +2532,6 @@ export function registerTerminal(devUrl?: string): void {
       });
     },
   );
-  // Asked from the panel's + menu, which only exists beside a running
-  // terminal — so starting the host here starts nothing it did not have.
   handle(
     terminalChannels.agents,
     devUrl,
@@ -2168,7 +2594,8 @@ export function registerTerminal(devUrl?: string): void {
       if (args.length !== 3)
         throw new Error("A project and a conversation are required");
       const { project, key: mark } = markable(args);
-      releaseConductor(sessionStore(), mark);
+      // Told, for the plan it may have left waiting (FE-194).
+      if (releaseConductor(sessionStore(), mark)) touchRail(project);
       return agentSessionsOf(project);
     },
   );
@@ -2189,23 +2616,28 @@ export function registerTerminal(devUrl?: string): void {
         throw new Error(
           "An Antigravity chat cannot be deleted here. Remove it from Lanework instead.",
         );
-      if (await runningInTab(project, agent, id))
-        throw new Error("Stop this conversation before deleting it.");
       const folder = await terminalFolder(project);
       if (!folder) throw new Error("This project has no folder here.");
-      await deleteAgentTranscript(
-        agentHome(),
-        folder,
-        agent,
-        id,
-        runOpencode,
-        sessionStore(),
-      );
-      // FE-224: its last context count goes with it.
-      if (agent === "claude")
-        await sharedContextUsageStore()
-          ?.forget(id)
-          .catch(() => undefined);
+      await onWholeChat(project, agent, id, "deleting", async (sessions) => {
+        await deleteThread(
+          threadFiles(
+            sessions,
+            isTerminalAgent,
+            "A part of this chat ran on Antigravity, which cannot be deleted here.",
+          ),
+          (part) => hasFile(folder, part, "live"),
+          (part) =>
+            deleteAgentTranscript(
+              agentHome(),
+              folder,
+              part.agent,
+              part.id,
+              runOpencode,
+              sessionStore(),
+            ),
+        );
+        await forgetChat(id, sessions);
+      });
       return agentSessionsOf(project);
     },
   );
@@ -2219,10 +2651,16 @@ export function registerTerminal(devUrl?: string): void {
     async (args): Promise<AgentSession[]> => {
       if (args.length !== 3)
         throw new Error("A project and a conversation are required");
-      const { project, agent, id, key: mark } = markable(args);
-      if (await runningInTab(project, agent, id))
-        throw new Error("Stop this conversation before removing it.");
-      sessionStore().removeSession(mark);
+      const { project, agent, id } = markable(args);
+      // NOTE: What joins them stays: a later Pull finds one chat again.
+      await onWholeChat(project, agent, id, "removing", async (sessions) => {
+        for (const part of sessions) {
+          sessionStore().removeSession(
+            sessionKey(part.agent, part.conversation),
+          );
+          forgetAgent(part.conversation);
+        }
+      });
       return agentSessionsOf(project);
     },
   );
@@ -2305,17 +2743,10 @@ export function registerTerminal(devUrl?: string): void {
       // agy has no archive of its own to move it into (BE-25).
       if (!isTerminalAgent(agent))
         throw new Error("An Antigravity chat cannot be archived here.");
-      if (await runningInTab(project, agent, id))
-        throw new Error("Stop this conversation before archiving it.");
       const folder = await terminalFolder(project);
       if (!folder) throw new Error("This project has no folder here.");
-      await archiveAgentTranscript(
-        agentHome(),
-        folder,
-        agent,
-        id,
-        runCodex,
-        sessionStore(),
+      await onWholeChat(project, agent, id, "archiving", (sessions) =>
+        archiveChat(folder, sessions),
       );
       return agentSessionsOf(project);
     },
@@ -2333,17 +2764,7 @@ export function registerTerminal(devUrl?: string): void {
     devUrl,
     async (args): Promise<ArchivedAgentSession[]> => {
       const { project, folder, agent, id } = await archivedOne(args);
-      const had = await unarchiveAgentTranscript(
-        agentHome(),
-        folder,
-        agent,
-        id,
-        runCodex,
-        sessionStore(),
-      );
-      // Archived before the store kept it (FE-112): read in now, so the rail
-      // lists it again without a Pull.
-      if (!had) await readBackIn(project, folder, agent, id);
+      await restoreChat(project, folder, sessionsOfRow(agent, id));
       return archivedOf(project);
     },
   );
@@ -2352,13 +2773,30 @@ export function registerTerminal(devUrl?: string): void {
     devUrl,
     async (args): Promise<ArchivedAgentSession[]> => {
       const { project, folder, agent, id } = await archivedOne(args);
-      await deleteArchivedTranscript(
-        agentHome(),
-        folder,
-        agent,
-        id,
-        sessionStore(),
+      const sessions = sessionsOfRow(agent, id);
+      const live = await Promise.all(
+        sessions.map(({ agent: on, conversation }) =>
+          isTerminalAgent(on)
+            ? hasFile(folder, { agent: on, id: conversation }, "live")
+            : sessionStore().getSession(sessionKey(on, conversation)) !== null,
+        ),
       );
+      await deleteThread(
+        archivedFiles(sessions, archivable),
+        (part) => hasFile(folder, part, "archive"),
+        (part) =>
+          deleteArchivedTranscript(
+            agentHome(),
+            folder,
+            part.agent,
+            part.id,
+            sessionStore(),
+          ),
+      );
+      // One still on the rail keeps the rest: a part the CLI brought back,
+      // or one on a CLI with no archive.
+      if (sessions.length > 1 && !live.includes(true))
+        await forgetChat(id, sessions);
       return archivedOf(project);
     },
   );

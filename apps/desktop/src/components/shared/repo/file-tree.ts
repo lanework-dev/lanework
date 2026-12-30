@@ -11,12 +11,13 @@ export const MARK: Record<
   WorktreeFileStatus,
   { letter: string; tone: string }
 > = {
-  added: { letter: "A", tone: "text-emerald-600 dark:text-emerald-400" },
-  untracked: { letter: "U", tone: "text-emerald-600 dark:text-emerald-400" },
-  modified: { letter: "M", tone: "text-amber-600 dark:text-amber-400" },
-  deleted: { letter: "D", tone: "text-rose-600 dark:text-rose-400" },
+  added: { letter: "A", tone: "text-emerald-800 dark:text-emerald-400" },
+  untracked: { letter: "U", tone: "text-emerald-800 dark:text-emerald-400" },
+  // 800, not 700: on a hovered or open row 700 is under 4.5:1.
+  modified: { letter: "M", tone: "text-amber-800 dark:text-amber-400" },
+  deleted: { letter: "D", tone: "text-rose-700 dark:text-rose-400" },
   renamed: { letter: "R", tone: "text-violet-600 dark:text-violet-400" },
-  conflicted: { letter: "!", tone: "text-rose-600 dark:text-rose-400" },
+  conflicted: { letter: "!", tone: "text-rose-700 dark:text-rose-400" },
 };
 
 /**

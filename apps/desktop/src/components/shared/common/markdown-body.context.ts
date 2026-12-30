@@ -7,8 +7,11 @@ import type { ImagePreview } from "#/../shared/conversation";
  * Only the chat provides one, since it alone knows the project a path is
  * relative to, so every other reader's badges stay plain.
  */
-/** Opens `path`; `line` (1-based) scrolls to it (`file.ts:42`, FE-257/D5). */
-type FileOpener = (path: string, line?: number) => void;
+/**
+ * Opens `path`; `line` (1-based) scrolls to it (`file.ts:42`, FE-257/D5). An
+ * .html file opens as a page (FE-290), but as its code with a line or `"code"`.
+ */
+type FileOpener = (path: string, line?: number, as?: "code") => void;
 
 export const FileOpenerContext = createContext<FileOpener | null>(null);
 
@@ -45,6 +48,12 @@ export const FileActionsContext = createContext<FileActions | null>(null);
 export interface ImageSource {
   read: (path: string) => Promise<ImagePreview>;
   cached: (path: string) => ImagePreview | undefined;
+  /**
+   * An image a sent message carries without a path, by its turn and its place
+   * among the turn's attachments: its URL, or null when it is gone.
+   */
+  sent: (turn: string, index: number) => Promise<string | null>;
+  sentCached: (turn: string, index: number) => string | undefined;
 }
 
 export const ImageSourceContext = createContext<ImageSource | null>(null);

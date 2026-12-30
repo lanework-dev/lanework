@@ -127,25 +127,32 @@ export function DocumentSkeleton({
  * Painted on the surfaces the real screen uses, so nothing changes colour
  * when it arrives: `side` is the side list's (`background` for Files and
  * Git, `sidebar` for Memory and Instructions).
+ *
+ * @param stacks It becomes a `ListDetail`: under its limit, the list alone.
  */
 export function SplitSkeleton({
   label,
   lines = 1,
   side = "background",
+  stacks = false,
 }: {
   label: string;
   lines?: 1 | 2;
   side?: "background" | "sidebar";
+  stacks?: boolean;
 }) {
   return (
     <div
       role="status"
       aria-label={label}
-      className="bg-background flex min-h-0 flex-1"
+      className={cn(
+        "bg-background flex min-h-0 flex-1",
+        stacks && "@container/split",
+      )}
     >
       <div
         className={cn(
-          "flex w-[280px] shrink-0 flex-col border-r",
+          "flex w-[280px] shrink-0 flex-col border-r @max-[640px]/split:w-full",
           side === "sidebar" ? "bg-sidebar" : "bg-background",
         )}
       >
@@ -159,7 +166,11 @@ export function SplitSkeleton({
           className="px-0"
         />
       </div>
-      <DocumentSkeleton label={label} code />
+      <DocumentSkeleton
+        label={label}
+        code
+        className="@max-[640px]/split:hidden"
+      />
     </div>
   );
 }

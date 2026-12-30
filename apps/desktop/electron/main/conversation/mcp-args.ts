@@ -5,6 +5,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { BROWSER_TOOLS_ENV } from "../../../shared/browser-agent";
 import { SESSIONS_ENV } from "../../../shared/conductor-sessions";
 import { MCP_ROLE_ENV, MCP_ROLE_WORKER } from "../../../shared/mcp-role";
 import { CONTROL_ENV } from "../../../shared/orchestration";
@@ -26,6 +27,7 @@ export const CONTROL_FORWARD = [
   CONTROL_ENV.endpoint,
   SESSIONS_ENV.cli,
   "LANEWORK_CONTROL_AS",
+  BROWSER_TOOLS_ENV,
 ] as const;
 
 /**
@@ -91,6 +93,13 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
   "memory_write",
   "models_list",
   "thread_read",
+  "file_history",
+  // PD-14: a suggestion only waits for the user's approval in the app.
+  "rules_read",
+  "rules_suggest",
+  // BE-77: see ANY_ALLOWED_TOOLS.
+  "browser_open",
+  "browser_look",
   "conversations_list",
   "conversation_message",
   // FE-180: a chain only starts the conductor's own sessions, as
@@ -107,10 +116,20 @@ export const CONDUCTOR_ALLOWED_TOOLS = [
 /**
  * The control tools EVERY process with the control server calls without a
  * permission prompt: `thread_read` (BE-03) only reads back the caller's own
- * thread, which its transcript already holds.
+ * thread, which its transcript already holds; `file_history` (BE-66) only
+ * reads the git log of its own project's folder and that project's board.
  */
 export const ANY_ALLOWED_TOOLS = [
   "thread_read",
+  "file_history",
+  // PD-14: a suggestion only waits for the user's approval in the app.
+  "rules_read",
+  "rules_suggest",
+  // BE-77: seeing a page of the project's own server; main decides which.
+  // browser_act is left out on purpose: in an asking mode the user confirms
+  // what an agent does there.
+  "browser_open",
+  "browser_look",
   // PD-06: the app decides who may message whom, and asks the user on a
   // pair's first message, so the tool itself needs no prompt.
   "conversations_list",

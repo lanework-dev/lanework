@@ -175,7 +175,7 @@ export function TokensSection({
     <ReportSection
       id="reports-tokens"
       title="Tokens"
-      hint="Read from Claude Code, Codex and OpenCode transcripts on this Mac. Uncached input includes cache writes."
+      named={false}
       controls={
         rows.length > 0 && (
           <>
@@ -200,7 +200,7 @@ export function TokensSection({
           <StatRow>
             <StatTile
               label="Processed tokens"
-              hint={`${formatWhole(total.total)} tokens`}
+              hint={`${formatWhole(total.total)} tokens, read from Claude Code, Codex and OpenCode transcripts on this Mac.`}
               value={formatCompact(total.total)}
             />
             <StatTile

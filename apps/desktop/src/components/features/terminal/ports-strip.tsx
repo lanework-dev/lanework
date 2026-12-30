@@ -1,8 +1,10 @@
 import {
   ArrowUpRight01Icon,
   Cancel01Icon,
+  Globe02Icon,
   PlugSocketIcon,
   Refresh01Icon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -13,6 +15,7 @@ import {
   useState,
 } from "react";
 import type { ListeningPort } from "#/../shared/terminal";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,7 +34,8 @@ import {
   PopoverTrigger,
 } from "#/components/ui/popover";
 import { ipcMessage } from "#/lib/ipc-error";
-import { cn } from "#/lib/utils";
+import { findDesktopSurface } from "#/server/desktop";
+import { openPort } from "#/stores/browser";
 
 /** How often the ports are read again while the window has focus (FE-68/D7). */
 const POLL_MS = 3000;
@@ -77,6 +81,7 @@ export function PortsStrip({ project }: { project: string }) {
 function ProjectPorts({ project }: { project: string }) {
   const [ports, setPorts] = useState<ListeningPort[]>([]);
   const [loading, setLoading] = useState(false);
+  const [listed, setListed] = useState(false);
   const [confirming, setConfirming] = useState<Confirm | null>(null);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -158,13 +163,13 @@ function ProjectPorts({ project }: { project: string }) {
 
   return (
     <div className="flex shrink-0 items-center">
-      <Popover>
+      <Popover open={listed} onOpenChange={setListed}>
         <PopoverTrigger
           render={<button type="button" />}
           data-testid="ports-strip"
           aria-label={`Listening ports: ${ports.map((row) => row.port).join(", ")}`}
           title="Ports this project listens on"
-          className="text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground aria-expanded:bg-foreground/[0.04] aria-expanded:text-foreground flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+          className="text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground aria-expanded:bg-foreground/[0.04] aria-expanded:text-foreground flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
         >
           <HugeiconsIcon
             icon={PlugSocketIcon}
@@ -197,14 +202,15 @@ function ProjectPorts({ project }: { project: string }) {
               aria-busy={loading}
               onClick={() => void load()}
             >
-              <HugeiconsIcon
-                icon={Refresh01Icon}
-                className={cn(
-                  "size-3",
-                  loading && "animate-spin motion-reduce:animate-none",
-                )}
-                strokeWidth={2}
-              />
+              {loading ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon
+                  icon={Refresh01Icon}
+                  className="size-3"
+                  strokeWidth={2}
+                />
+              )}
             </Button>
           </div>
           <ul className="-mx-1 flex max-h-72 flex-col overflow-y-auto">
@@ -241,9 +247,27 @@ function ProjectPorts({ project }: { project: string }) {
                     className="text-muted-foreground"
                     aria-label={`Open localhost:${row.port}`}
                     title={`Open http://localhost:${row.port}`}
-                    // Main opens a localhost URL in the OS browser.
+                    onClick={() => {
+                      setListed(false);
+                      openPort(row.port);
+                    }}
+                  >
+                    <HugeiconsIcon
+                      icon={Globe02Icon}
+                      className="size-3.5"
+                      strokeWidth={2}
+                    />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground"
+                    aria-label={`Open localhost:${row.port} in your browser`}
+                    title={`Open http://localhost:${row.port} in your browser`}
                     onClick={() =>
-                      window.open(`http://localhost:${row.port}`, "_blank")
+                      void findDesktopSurface("links")
+                        ?.openOutside(`http://localhost:${row.port}`)
+                        .catch(() => {})
                     }
                   >
                     <HugeiconsIcon
@@ -299,7 +323,7 @@ function ProjectPorts({ project }: { project: string }) {
           if (!open && !stopping) setConfirming(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {target
@@ -325,11 +349,7 @@ function ProjectPorts({ project }: { project: string }) {
             <AlertDialogCancel disabled={stopping}>
               Keep it running
             </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={stopping}
-              onClick={() => void stop()}
-            >
+            <AlertDialogAction disabled={stopping} onClick={() => void stop()}>
               Stop
             </AlertDialogAction>
           </AlertDialogFooter>

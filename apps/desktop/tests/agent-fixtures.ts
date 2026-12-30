@@ -2,8 +2,14 @@
 // and Codex would have written for a project's folder.
 import { appendFile, mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { claudeProjectDir } from "../electron/main/terminal/agent-sessions";
+import { conversationChannels } from "../shared/conversation";
 
 export const CLAUDE_ID = "11111111-2222-4333-8444-555555555555";
 export const CODEX_ID = "01a0db07-52f1-7020-abe9-92d305f1ecd4";
@@ -25,6 +31,28 @@ export async function showSessions(within: Page | Locator) {
   if ((await toggle.getAttribute("aria-expanded")) === "false")
     await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
+/**
+ * Counts how often a page asks for the files a session edited, which reads its
+ * transcript. Main still answers it.
+ */
+export async function countSessionFiles(app: ElectronApplication) {
+  await app.evaluate(({ ipcMain }, channel) => {
+    const { _invokeHandlers: handlers } = ipcMain as unknown as {
+      _invokeHandlers: Map<string, (...args: unknown[]) => unknown>;
+    };
+    const answer = handlers.get(channel);
+    (globalThis as { asked?: number }).asked = 0;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (...args) => {
+      (globalThis as { asked?: number }).asked =
+        ((globalThis as { asked?: number }).asked ?? 0) + 1;
+      return answer?.(...args);
+    });
+  }, conversationChannels.sessionFiles);
+  return () =>
+    app.evaluate(() => (globalThis as { asked?: number }).asked ?? 0);
 }
 
 /**

@@ -9,6 +9,7 @@ import {
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { usePreferences } from "#/stores/preferences";
+import { useUsageAccounts } from "./usage-accounts";
 
 const MARGIN_LABELS: Record<(typeof MARGIN_MINUTES)[number], string> = {
   15: "15 minutes",
@@ -18,7 +19,8 @@ const MARGIN_LABELS: Record<(typeof MARGIN_MINUTES)[number], string> = {
 };
 
 /**
- * Settings → Usage forecast (FE-181).
+ * Settings → Usage: every account's quota (FE-199), then the forecast
+ * warnings (FE-181).
  *
  * The choice lives in the renderer's preferences: the island reads it there.
  */
@@ -26,12 +28,14 @@ export function UsageForecastSection() {
   const settings = usePreferences((s) => s.usageForecast);
   const setUsageForecast = usePreferences((s) => s.setUsageForecast);
   const off = !settings.enabled;
+  const accounts = useUsageAccounts();
 
   return (
     <SettingsPage
-      title="Usage forecast"
-      description="Get a warning on the island when Claude or Codex is on pace to hit a usage limit before it resets."
+      title="Usage"
+      description="What each account has left, and a warning on the island when one is on pace to run out before it resets."
       sections={[
+        ...(accounts ? [accounts] : []),
         {
           title: "Warnings",
           rows: [

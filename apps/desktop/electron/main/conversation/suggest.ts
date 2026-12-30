@@ -8,6 +8,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
+  CLAUDE_COMMANDS,
   type CommandSource,
   type ConversationAgent,
   commandLabel,
@@ -43,25 +44,9 @@ function builtIns(items: readonly { value: string; detail: string }[]) {
 }
 
 /** Claude's built-in commands that work in a headless session. */
-const BUILT_IN: Suggestion[] = builtIns([
-  {
-    value: "/compact",
-    detail: "Compact the conversation, keeping a summary",
-  },
-  { value: "/context", detail: "Show what fills the context window" },
-  { value: "/cost", detail: "Show this session's cost and duration" },
-  { value: "/init", detail: "Write a CLAUDE.md for this codebase" },
-  { value: "/review", detail: "Review a pull request" },
-  {
-    value: "/security-review",
-    detail: "Security review of the pending changes",
-  },
-  {
-    value: "/pr-comments",
-    detail: "Get comments from a GitHub pull request",
-  },
-  { value: "/release-notes", detail: "Show the release notes" },
-]);
+const BUILT_IN: Suggestion[] = builtIns(
+  Object.entries(CLAUDE_COMMANDS).map(([value, detail]) => ({ value, detail })),
+);
 
 /** OpenCode's built-in commands, as it describes them (FE-105/D3). */
 const OPENCODE_BUILT_IN: Suggestion[] = builtIns([

@@ -1,12 +1,12 @@
 import {
   GitBranchIcon,
   GithubIcon,
-  Loading03Icon,
   RefreshIcon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useState } from "react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { EmptyActionLink } from "#/components/shared/navigation/empty-action-link";
 import { FindOnThisMacButton } from "#/components/shared/projects/relink-dialog";
 import { Alert, AlertDescription } from "#/components/ui/alert";
@@ -147,17 +147,21 @@ export function RepoEmpty({
             if (!init.busy) init.onInit();
           }}
         >
-          <HugeiconsIcon
-            icon={init.busy ? Loading03Icon : GithubIcon}
-            className={
-              init.busy
-                ? "size-3.5 animate-spin motion-reduce:animate-none"
-                : "size-3.5"
-            }
-            strokeWidth={1.5}
-            aria-hidden="true"
-            data-icon="inline-start"
-          />
+          {init.busy ? (
+            <Spinner
+              kind="sending"
+              className="size-3.5"
+              data-icon="inline-start"
+            />
+          ) : (
+            <HugeiconsIcon
+              icon={GithubIcon}
+              className="size-3.5"
+              strokeWidth={1.5}
+              aria-hidden="true"
+              data-icon="inline-start"
+            />
+          )}
           {init.busy ? "Initializing…" : "Initialize Git"}
         </Button>
         {openSettings}

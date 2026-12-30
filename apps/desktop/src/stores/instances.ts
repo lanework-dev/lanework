@@ -91,7 +91,15 @@ export const useInstances = create<InstancesState>((set) => ({
       const quota = await surface.quota({ id });
       set((state) => ({ quotas: { ...state.quotas, [id]: quota } }));
     } catch {
-      // No quota line for it: nothing else depends on the read.
+      // Said on its own row; nothing else depends on the read.
+      const failed: InstanceQuota = {
+        id,
+        signedIn: true,
+        windows: {},
+        failed: "failed",
+        at: Date.now(),
+      };
+      set((state) => ({ quotas: { ...state.quotas, [id]: failed } }));
     }
   },
 }));

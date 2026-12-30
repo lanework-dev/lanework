@@ -59,11 +59,18 @@ import {
   rename,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   defaultInstanceId,
   type HarnessInstance,
 } from "../../../shared/accounts";
+import {
+  BROWSER_TOOLS_ENV,
+  type BrowserToolAction,
+  type BrowserToolInputs,
+  type BrowserToolResult,
+  isBrowserAction,
+} from "../../../shared/browser-agent";
 import type { ChainEvent } from "../../../shared/conductor-chains";
 import {
   type CacheTtl,
@@ -341,6 +348,42 @@ export interface ConductorSessionsDeps {
     input: SessionInputs["thread.read"],
   ) => Promise<SessionResults["thread.read"]>;
   /**
+   * `files.history` (BE-66) for a path in `folder`, the caller's own: refused
+   * with an error whose message is told to the caller.
+   */
+  fileHistory?: (
+    project: string,
+    folder: string,
+    path: string,
+  ) => Promise<SessionResults["files.history"]>;
+  /**
+   * `rules.read` and `rules.suggest` (PD-14) for the caller's project. A
+   * suggestion only waits for the user: nothing here makes a rule.
+   */
+  rules?: {
+    read: (
+      project: string,
+      path?: string,
+    ) => Promise<SessionResults["rules.read"]>;
+    suggest: (
+      project: string,
+      suggestion: SessionInputs["rules.suggest"],
+    ) => Promise<SessionResults["rules.suggest"]>;
+  };
+  /**
+   * `browser.*` (BE-77) for the caller's own conversation, on a page of its
+   * own project: refused with an error whose message is told to the caller.
+   */
+  browser?: {
+    /** Whether a process that starts now is offered them. */
+    offered: () => boolean;
+    call: (
+      caller: { project: string; folder: string | null; conversation: string },
+      action: BrowserToolAction,
+      input: BrowserToolInputs[BrowserToolAction],
+    ) => Promise<BrowserToolResult>;
+  };
+  /**
    * `conversations.list` and `conversations.message` (PD-06) for the
    * caller's own conversation: refused with an error whose message is told
    * to the caller.
@@ -349,6 +392,7 @@ export interface ConductorSessionsDeps {
     list: (
       project: string,
       conversation: string,
+      input: SessionInputs["conversations.list"],
     ) => Promise<SessionResults["conversations.list"]>;
     send: (
       project: string,
@@ -464,6 +508,8 @@ interface Conductor {
 /** A process's credential: the conversation it runs. */
 interface Caller {
   project: string;
+  /** The folder its process runs in, as main started it. */
+  folder?: string;
   conversation: () => string | null;
 }
 
@@ -796,6 +842,7 @@ export class ConductorSessions {
             .permission === "bypassPermissions",
         conductorOf: (project, agent, conversation) =>
           this.deps.conductorOf(project, agent, conversation),
+        headOf: (conversation) => this.head(conversation),
         notify: (project, conversation, notice) =>
           this.oweChainNotice(project, conversation, notice),
         emit: (event) => this.deps.emitChain?.(event),
@@ -814,6 +861,7 @@ export class ConductorSessions {
     const fixed = target.conversation;
     this.callers.set(hash(token), {
       project: target.project,
+      folder: target.folder,
       conversation: () => fixed ?? target.named?.() ?? null,
     });
     if (this.callers.size > TOKENS_MAX)
@@ -822,6 +870,7 @@ export class ConductorSessions {
       [CONTROL_ENV.endpoint]: endpoint,
       [SESSIONS_ENV.token]: token,
       [SESSIONS_ENV.cli]: this.deps.cliPath,
+      ...(this.deps.browser?.offered() ? { [BROWSER_TOOLS_ENV]: "1" } : {}),
     };
   }
 
@@ -912,6 +961,12 @@ export class ConductorSessions {
     this.requests.set(key, answer);
     if (this.requests.size > REQUESTS_MAX)
       this.requests.delete(this.requests.keys().next().value as string);
+    // A page is never the same twice, and its picture is too large to keep.
+    if (isBrowserAction(call.action))
+      answer.then(
+        () => this.requests.delete(key),
+        () => {},
+      );
     // A refusal may be fixed and sent again under the same id.
     answer.catch(() => this.requests.delete(key));
     return answer;
@@ -940,7 +995,7 @@ export class ConductorSessions {
       if (!messaging) refuse("Messaging is not available here.");
       try {
         return call.action === "conversations.list"
-          ? await messaging.list(caller.project, conversation)
+          ? await messaging.list(caller.project, conversation, call.input)
           : await messaging.send(caller.project, conversation, call.input);
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));
@@ -961,6 +1016,60 @@ export class ConductorSessions {
       } catch (error) {
         refuse(error instanceof Error ? error.message : String(error));
       }
+    }
+    // BE-66: any conversation may ask what its project's commits say of a
+    // file, in the folder main started it in, never one it names.
+    if (call.action === "files.history") {
+      if (!this.deps.fileHistory)
+        refuse("files.history is not available here.");
+      try {
+        return await this.deps.fileHistory(
+          caller.project,
+          caller.folder ?? (await this.deps.folderOf(caller.project)),
+          call.input.path,
+        );
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    }
+    // PD-14: any conversation may read its project's rules and suggest one.
+    if (call.action === "rules.read" || call.action === "rules.suggest") {
+      const rules = this.deps.rules;
+      if (!rules) refuse("Rules are not available here.");
+      try {
+        if (call.action === "rules.suggest")
+          return await rules.suggest(caller.project, call.input);
+        const { path } = call.input;
+        // An absolute path is read from the folder the process runs in.
+        return await rules.read(
+          caller.project,
+          path && isAbsolute(path)
+            ? relative(
+                caller.folder ?? (await this.deps.folderOf(caller.project)),
+                path,
+              )
+            : path,
+        );
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    }
+    // BE-77: any conversation may use its own page of its own project. Which
+    // page, and whether it may still, is main's alone (`browser/agent.ts`).
+    if (isBrowserAction(call.action)) {
+      const conversation = caller.conversation();
+      if (!conversation)
+        refuse("This conversation has no id yet. Try again in a moment.");
+      if (!this.deps.browser) refuse("Pages are not available here.");
+      return this.deps.browser.call(
+        {
+          project: caller.project,
+          folder: caller.folder ?? null,
+          conversation,
+        },
+        call.action,
+        call.input as BrowserToolInputs[BrowserToolAction],
+      );
     }
     // FE-172: only a self-paced routine's run sets its own pace; the
     // routines runner knows which conversation that is.
@@ -1300,7 +1409,7 @@ export class ConductorSessions {
   ): Promise<void> {
     await this.adopt();
     for (const conversation of conversations)
-      this.held.add(keyOf(project, conversation));
+      this.held.add(this.ear(project, conversation));
     // FE-223: nor does a start waiting on the user.
     this.dropPaidStarts(project, conductorId);
     // FE-180: no chain starts its next step behind the Stop.
@@ -1313,7 +1422,7 @@ export class ConductorSessions {
     for (const launch of await this.all()) {
       if (launch.project !== project || launch.conductorId !== conductorId)
         continue;
-      this.held.add(keyOf(project, launch.conductor));
+      this.held.add(this.ear(project, launch.conductor));
       const key = keyOf(project, launch.session);
       if (!this.watches.delete(key) && !launch.notify) continue;
       launch.notify = null;
@@ -1789,11 +1898,12 @@ export class ConductorSessions {
 
   /** A conductor conversation's starts waiting on the user, oldest first. */
   paidStartsOf(project: string, conversation: string): PaidStartInfo[] {
+    const head = this.head(conversation);
     return [...this.paidStarts.values()]
       .filter(
         (entry) =>
           entry.conductor.project === project &&
-          entry.conductor.conversation === conversation,
+          this.head(entry.conductor.conversation) === head,
       )
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((entry) => this.paidStartInfo(entry));
@@ -1876,7 +1986,8 @@ export class ConductorSessions {
     return {
       approvalId: entry.id,
       project: entry.conductor.project,
-      conductorConversation: entry.conductor.conversation,
+      // As the page names it: by its thread.
+      conductorConversation: this.head(entry.conductor.conversation),
       specialist: entry.specialist,
       agent: entry.agent,
       model: entry.model,
@@ -1890,7 +2001,7 @@ export class ConductorSessions {
     this.deps.emitChain?.({
       type: "paid-start",
       project: entry.conductor.project,
-      conductorConversation: entry.conductor.conversation,
+      conductorConversation: this.head(entry.conductor.conversation),
       approvalId: entry.id,
     });
   }
@@ -2107,8 +2218,8 @@ export class ConductorSessions {
       ? { behavior: "allow" }
       : {
           behavior: "deny",
-          // NOTE: Not the engine's default ("The user denied this."): the
-          // user never saw it.
+          // NOTE: Not the engine's default (`USER_DENIED`): the user never
+          // saw it.
           message: input.message ?? "The conductor that started you denied it.",
         };
     try {
@@ -2128,6 +2239,20 @@ export class ConductorSessions {
   /** The session a launch's thread runs on now: its newest. */
   private newest(session: string): string {
     return this.deps.newestOf?.(session) ?? session;
+  }
+
+  /** The id a conversation's thread keeps: its first session's. */
+  private head(session: string): string {
+    return this.deps.headOf?.(session) ?? session;
+  }
+
+  /**
+   * Where what a conductor is owed waits: by its thread, never by the native
+   * session that started the work. The sessions under a thread change (a
+   * switch of agent, a roll-over), and only the newest one is told (BE-80).
+   */
+  private ear(project: string, conductor: string): string {
+    return keyOf(project, this.head(conductor));
   }
 
   /** One of the conductor's sessions, or refused with `refusal`. */
@@ -2241,12 +2366,47 @@ export class ConductorSessions {
       since: Date.now(),
       ...(jobsDone ? { jobsDone } : {}),
     };
-    const key = keyOf(launch.project, launch.conductor);
+    const key = this.ear(launch.project, launch.conductor);
     const list = this.reports.get(key) ?? [];
     list.push({ launch, error, cut, owed, ...(jobsDone ? { jobsDone } : {}) });
     this.reports.set(key, list);
     launch.owed = owed;
     void this.save();
+  }
+
+  /**
+   * Whether a conductor's chat still has to do with a session it started
+   * (BE-80): one runs or waits on an answer, its turn's end or its
+   * background jobs are waited on, or a report is owed or being sent.
+   */
+  async engaged(
+    project: string,
+    conversation: string,
+    conductorId: string,
+  ): Promise<boolean> {
+    await this.adopt();
+    const ear = this.ear(project, conversation);
+    const engines = this.deps.engines();
+    for (const launch of await this.all()) {
+      if (launch.project !== project) continue;
+      if (
+        launch.conductorId !== conductorId &&
+        this.ear(project, launch.conductor) !== ear
+      )
+        continue;
+      if (launch.notify || launch.owed || launch.jobs) return true;
+      const native = this.newest(launch.session);
+      if (
+        engines.pending(project, native)?.working ||
+        engines.permissions(project, native).length
+      )
+        return true;
+    }
+    return (
+      this.sending.has(ear) ||
+      this.reports.has(ear) ||
+      this.chainNotices.has(ear)
+    );
   }
 
   /** Every engine event, as the chat's own listener hears it. */
@@ -2314,7 +2474,7 @@ export class ConductorSessions {
       );
       return;
     }
-    const target = keyOf(project, launch.conductor);
+    const target = this.ear(project, launch.conductor);
     const list = this.reports.get(target) ?? [];
     list.push({
       launch,
@@ -2355,10 +2515,11 @@ export class ConductorSessions {
     engine: EngineState,
   ): void {
     const key = keyOf(project, conversation);
+    const ear = this.ear(project, conversation);
     // A stopped conductor that runs again was sent a message: what it is
     // owed goes when that turn ends.
     if (engine.state === "running" || engine.state === "starting")
-      this.held.delete(key);
+      this.held.delete(ear);
     const watch = this.watches.get(key);
     // The memory hears every turn end of a session a conductor started,
     // watched or not.
@@ -2408,7 +2569,7 @@ export class ConductorSessions {
     }
     if (
       (engine.state === "idle" || engine.state === "error") &&
-      (this.reports.has(key) || this.chainNotices.has(key))
+      (this.reports.has(ear) || this.chainNotices.has(ear))
     )
       void this.flush(project, conversation);
   }
@@ -2469,7 +2630,7 @@ export class ConductorSessions {
           moved = true;
           continue;
         }
-        const target = keyOf(launch.project, launch.conductor);
+        const target = this.ear(launch.project, launch.conductor);
         if (launch.owed) {
           const { owed } = launch;
           const list = this.reports.get(target) ?? [];
@@ -2628,7 +2789,7 @@ export class ConductorSessions {
     conductor: string,
     notice: ChainNotice,
   ): void {
-    const key = keyOf(project, conductor);
+    const key = this.ear(project, conductor);
     const list = this.chainNotices.get(key) ?? [];
     if (list.some((entry) => entry.key === notice.key)) return;
     list.push(notice);
@@ -2636,9 +2797,13 @@ export class ConductorSessions {
     void this.flush(project, conductor);
   }
 
-  /** Tell an idle conductor what its sessions did; a busy one hears later. */
+  /**
+   * Tell an idle conductor what its sessions did; a busy one hears later.
+   *
+   * @param conductor Any session of its thread: the newest one is told.
+   */
   private async flush(project: string, conductor: string): Promise<void> {
-    const key = keyOf(project, conductor);
+    const key = this.ear(project, conductor);
     const owed = this.reports.get(key) ?? [];
     const notices = this.chainNotices.get(key) ?? [];
     if (
@@ -2650,7 +2815,7 @@ export class ConductorSessions {
     this.sending.add(key);
     try {
       const engines = this.deps.engines();
-      const state = await engines.state(project, conductor);
+      const state = await engines.state(project, this.newest(conductor));
       if (state.state !== "idle" && state.state !== "error") return;
       // NOTE: Taken out of line before anything is awaited: a report owed
       // meanwhile starts a new line, never one dropped here.
@@ -2675,11 +2840,18 @@ export class ConductorSessions {
           );
       }
       if (!taken.length && !chainTexts.length) return;
-      const agent =
-        taken[0]?.launch.conductorAgent ??
-        chainTexts[0]?.notice.agent ??
-        "claude";
       try {
+        const folder = await this.deps.folderOf(project);
+        // NOTE: Asked now, not where the report was first owed: the thread
+        // may have moved on to another session, on another CLI. A swap that
+        // starts after this is the engines' gate's to catch (BE-80).
+        const told = this.newest(conductor);
+        const agent =
+          engines.pending(project, told)?.agent ??
+          (await this.deps.agentOf(folder, told).catch(() => null)) ??
+          taken[0]?.launch.conductorAgent ??
+          chainTexts[0]?.notice.agent ??
+          "claude";
         // NOTE: One turn for all of it: the chains' blocks first, as a
         // conductor's turn is told by its first block (`isConductorTurn`).
         const text = [
@@ -2688,9 +2860,9 @@ export class ConductorSessions {
         ].join("\n\n");
         const next = await engines.send(
           project,
-          conductor,
-          await this.deps.folderOf(project),
-          outgoing(text, await this.settingsOf(conductor, agent)),
+          told,
+          folder,
+          outgoing(text, await this.settingsOf(told, agent)),
           agent,
         );
         if (next.state === "terminal")
@@ -2701,9 +2873,9 @@ export class ConductorSessions {
         for (const report of taken) {
           if (report.launch.owed === report.owed) report.launch.owed = null;
           if (!report.waiting) continue;
-          const told = this.toldKey(report.launch, report.waiting.requestId);
-          this.telling.delete(told);
-          this.told.add(told);
+          const asked = this.toldKey(report.launch, report.waiting.requestId);
+          this.telling.delete(asked);
+          this.told.add(asked);
           if (this.told.size > TOLD_MAX)
             this.told.delete(this.told.values().next().value as string);
         }

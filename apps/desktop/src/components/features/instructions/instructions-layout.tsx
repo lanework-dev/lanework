@@ -1,20 +1,17 @@
 import { Folder01Icon } from "@hugeicons/core-free-icons";
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { InstructionsMessage } from "#/components/shared/instructions/instructions-message";
 import { SplitSkeleton } from "#/components/shared/loading/skeletons";
 import { EmptyActionLink } from "#/components/shared/navigation/empty-action-link";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
 import {
   ProjectBar,
   ProjectPicker,
+  useSettingsList,
   useSettingsProject,
 } from "#/components/shared/settings/project-picker";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { useListDetail } from "#/hooks/use-list-detail";
 import { useInstructions, useInstructionsWatch } from "#/stores/instructions";
 import { InstructionsList } from "./instructions-list";
 
@@ -51,10 +48,14 @@ export function InstructionsLayout() {
   const error = useInstructions((state) =>
     state.slug === slug ? state.error : null,
   );
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:instructions",
-    ["list", "detail"],
-  );
+  const { id, agent } = useParams({ strict: false });
+  const control = useListDetail({
+    id: "lanework:instructions",
+    size: "320px",
+    open: id ?? agent ?? null,
+    back: "Back to the instructions",
+    onBack: useSettingsList("/settings/instructions"),
+  });
 
   if (!slug)
     return (
@@ -75,7 +76,7 @@ export function InstructionsLayout() {
         />
       </Framed>
     ) : (
-      <SplitSkeleton label="Reading instructions" side="sidebar" />
+      <SplitSkeleton label="Reading instructions" side="sidebar" stacks />
     );
   if (!list.folder)
     return (
@@ -105,23 +106,16 @@ export function InstructionsLayout() {
     );
 
   return (
-    <ResizablePanelGroup
-      id="lanework:instructions"
-      defaultLayout={defaultLayout}
-      onLayoutChanged={onLayoutChanged}
-    >
-      <ResizablePanel
-        id="list"
-        defaultSize="320px"
-        minSize="280px"
-        maxSize="45%"
-        groupResizeBehavior="preserve-pixel-size"
-      >
+    <ListDetail
+      control={control}
+      handle="Resize instructions list"
+      windowRow={false}
+      list={
         <aside
           aria-label="Instructions"
           className="bg-sidebar flex h-full min-h-0 flex-col"
         >
-          <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-3.5 pe-2">
+          <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-3 pe-2">
             <h2 className="text-[length:calc(13px*var(--lw-font-scale,1))] font-medium">
               Instructions
             </h2>
@@ -131,13 +125,12 @@ export function InstructionsLayout() {
           </header>
           <InstructionsList slug={slug} list={list} />
         </aside>
-      </ResizablePanel>
-      <ResizableHandle aria-label="Resize instructions list" />
-      <ResizablePanel id="detail" minSize="40%">
+      }
+      detail={
         <div className="flex h-full min-h-0">
           <Outlet />
         </div>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+      }
+    />
   );
 }

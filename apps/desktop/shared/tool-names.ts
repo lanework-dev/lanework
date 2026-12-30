@@ -14,6 +14,7 @@ const SINGULAR: Record<string, string> = {
   models: "model",
   chains: "chain",
   runs: "run",
+  rules: "rule",
   reviews: "review",
   boards: "board",
 };
@@ -38,6 +39,18 @@ export function laneworkToolName(tool: string): string | null {
   return match && match.index === 0 && match[0] === tool && match[1]
     ? pascal(match[1])
     : null;
+}
+
+/**
+ * A lanework-control tool as each CLI's transcript names it: `mcp__<server>__`
+ * ahead of it for Claude Code, Codex and Antigravity, `<server>_` for OpenCode
+ * (`OPENCODE_CONTROL`).
+ */
+const CONTROL_TOOL = /^(?:mcp__lanework_control__|lanework_control_)([a-z_]+)$/;
+
+/** Which lanework-control tool `tool` is, `conversation_message`; else null. */
+export function controlTool(tool: string): string | null {
+  return CONTROL_TOOL.exec(tool)?.[1] ?? null;
 }
 
 /** A tool's name for people: Lanework's short, any other as it is. */

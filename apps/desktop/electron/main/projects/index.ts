@@ -145,6 +145,8 @@ import {
   type SyncRepo,
   syncLocalProject,
 } from "./sync-to-cloud";
+import { waitingCards } from "./waiting-cards";
+import { followWaitingCards, readLocalWaiting } from "./waiting-local";
 
 // Moved to `session.ts` (FE-82/D1); re-exported so the features that import
 // them from here keep compiling unchanged.
@@ -604,6 +606,7 @@ async function exportToLocal(projectId: string): Promise<CloudExportResult> {
     if (paths.length)
       await writeFolders(LOCAL_RECORD, outcome.project.slug, paths);
     const snapshot = await load(source.id);
+    void readLocalWaiting([outcome.project.id]);
     return {
       cloudId: source.id,
       localId: outcome.project.id,
@@ -790,6 +793,7 @@ async function board(
       head,
     };
     await writeBoardCache(record, projectId, view);
+    waitingCards.board(view, query);
     return view;
   } catch (error) {
     // Logged even though the caller is answered normally. Serving the cache
@@ -1192,11 +1196,13 @@ export function registerProjects(devUrl?: string): void {
         // A tombstone: its cards stay in the file, unreachable, like the
         // cloud's own delete leaves an audit trail behind.
         writeLocal((store) => store.deleteProject(id));
+        void readLocalWaiting([id]);
         await writeFolders(LOCAL_RECORD, local.project.slug, null);
         return load();
       }
       const record = await authorizedRecord();
       await deleteProject(record, id);
+      waitingCards.forget([id]);
       // `load` re-reads the account and drops a saved selection that no longer
       // exists, which is the state deleting the open project leaves.
       const snapshot = await load();
@@ -1218,6 +1224,16 @@ export function registerProjects(devUrl?: string): void {
       return snapshot;
     },
   );
+  // FE-194: the menu bar's list hears this window's own writes here. The
+  // store's watch skips them, and the cloud's feed tells them a poll later.
+  const wrote = <T>(projectId: string, result: T): T => {
+    void readLocalWaiting([projectId]);
+    return result;
+  };
+  const heard = <T extends BoardMoveWrite>(projectId: string, result: T): T => {
+    waitingCards.write(projectId, result);
+    return result;
+  };
   handle(projectChannels.board, devUrl, async (args) => {
     if (args.length < 1 || args.length > 2)
       throw new Error("A valid project is required");
@@ -1260,7 +1276,9 @@ export function registerProjects(devUrl?: string): void {
       config?.categories ?? [],
     ).find((entry) => entry.key === group);
     if (!spec) throw new Error("That group is not on this board");
-    return fetchGroup(record, projectId, spec, cursor);
+    const page = await fetchGroup(record, projectId, spec, cursor);
+    waitingCards.cards(projectId, page.cards);
+    return page;
   });
   handle(projectChannels.stats, devUrl, async (args) => {
     if (args.length !== 2) throw new Error("A valid project is required");
@@ -1289,7 +1307,9 @@ export function registerProjects(devUrl?: string): void {
     const [projectId, cardId] = requireId(args, 2);
     const local = await localTarget(projectId);
     if (local) return local.card(cardId);
-    return fetchCard(await authorizedRecord(), projectId, cardId);
+    const card = await fetchCard(await authorizedRecord(), projectId, cardId);
+    waitingCards.cards(projectId, [card]);
+    return card;
   });
   handle(
     projectChannels.lookup,
@@ -1298,7 +1318,13 @@ export function registerProjects(devUrl?: string): void {
       const [projectId, taskId] = requireId(args, 2);
       const local = await localTarget(projectId);
       if (local) return local.lookup(taskId);
-      return lookupCard(await authorizedRecord(), projectId, taskId);
+      const card = await lookupCard(
+        await authorizedRecord(),
+        projectId,
+        taskId,
+      );
+      if (card) waitingCards.cards(projectId, [card]);
+      return card;
     },
   );
   handle(projectChannels.update, devUrl, async (args): Promise<BoardWrite> => {
@@ -1316,13 +1342,16 @@ export function registerProjects(devUrl?: string): void {
     // eventually leave.
     const patch = parsePatch(args[2]);
     const local = await localTarget(projectId);
-    if (local) return local.update(cardId, patch, args[3]);
-    return updateCard(
-      await authorizedRecord(),
+    if (local) return wrote(projectId, local.update(cardId, patch, args[3]));
+    return heard(
       projectId,
-      cardId,
-      patch,
-      args[3],
+      await updateCard(
+        await authorizedRecord(),
+        projectId,
+        cardId,
+        patch,
+        args[3],
+      ),
     );
   });
   handle(
@@ -1346,14 +1375,18 @@ export function registerProjects(devUrl?: string): void {
         throw new Error("A move needs a column or a placement");
       const local = await localTarget(projectId);
       // A local board keeps no history, so it has nowhere to put a reason.
-      if (local) return local.move(cardId, columnKey, placement);
-      return moveCard(
-        await authorizedRecord(),
+      if (local)
+        return wrote(projectId, local.move(cardId, columnKey, placement));
+      return heard(
         projectId,
-        cardId,
-        columnKey,
-        placement,
-        reason,
+        await moveCard(
+          await authorizedRecord(),
+          projectId,
+          cardId,
+          columnKey,
+          placement,
+          reason,
+        ),
       );
     },
   );
@@ -1371,7 +1404,13 @@ export function registerProjects(devUrl?: string): void {
       const [projectId] = requireId(args.slice(0, 1), 1);
       const local = await localTarget(projectId);
       if (local) return local.changes(args[1]);
-      return fetchChanges(await authorizedRecord(), projectId, args[1]);
+      const feed = await fetchChanges(
+        await authorizedRecord(),
+        projectId,
+        args[1],
+      );
+      waitingCards.changes(projectId, feed);
+      return feed;
     },
   );
   handle(projectChannels.toggle, devUrl, async (args): Promise<BoardWrite> => {
@@ -1386,14 +1425,18 @@ export function registerProjects(devUrl?: string): void {
       );
     const [projectId, cardId, key] = requireId(args.slice(0, 3), 3);
     const local = await localTarget(projectId);
-    if (local) return local.toggle(cardId, key, args[3], args[4]);
-    return toggleChecklistItem(
-      await authorizedRecord(),
+    if (local)
+      return wrote(projectId, local.toggle(cardId, key, args[3], args[4]));
+    return heard(
       projectId,
-      cardId,
-      key,
-      args[3],
-      args[4],
+      await toggleChecklistItem(
+        await authorizedRecord(),
+        projectId,
+        cardId,
+        key,
+        args[3],
+        args[4],
+      ),
     );
   });
   handle(
@@ -1411,13 +1454,17 @@ export function registerProjects(devUrl?: string): void {
       // must not be reported as "sign in".
       const items = parseChecklistDraft(args[2]);
       const local = await localTarget(projectId);
-      if (local) return local.setChecklist(cardId, items, args[3]);
-      return replaceChecklist(
-        await authorizedRecord(),
+      if (local)
+        return wrote(projectId, local.setChecklist(cardId, items, args[3]));
+      return heard(
         projectId,
-        cardId,
-        items,
-        args[3],
+        await replaceChecklist(
+          await authorizedRecord(),
+          projectId,
+          cardId,
+          items,
+          args[3],
+        ),
       );
     },
   );
@@ -1481,7 +1528,7 @@ export function registerProjects(devUrl?: string): void {
     if (args.length !== 3 || typeof args[2] !== "boolean")
       throw new Error("A card and a state are required");
     const [projectId, cardId] = requireId(args.slice(0, 2), 2);
-    if (await localTarget(projectId)) cloudOnly("Following a card");
+    if (await localTarget(projectId)) cloudOnly("Following an issue");
     return setSubscription(
       await authorizedRecord(),
       projectId,
@@ -1493,7 +1540,7 @@ export function registerProjects(devUrl?: string): void {
     if (args.length !== 3 || typeof args[2] !== "boolean")
       throw new Error("A card and a state are required");
     const [projectId, cardId] = requireId(args.slice(0, 2), 2);
-    if (await localTarget(projectId)) cloudOnly("Starring a card");
+    if (await localTarget(projectId)) cloudOnly("Starring an issue");
     return setFavorite(await authorizedRecord(), projectId, cardId, args[2]);
   });
   handle(
@@ -1524,14 +1571,17 @@ export function registerProjects(devUrl?: string): void {
   handle(projectChannels.archive, devUrl, async (args): Promise<void> => {
     const [projectId, cardId] = requireId(args, 2);
     const local = await localTarget(projectId);
-    if (local) return local.archive(cardId);
-    return archiveCard(await authorizedRecord(), projectId, cardId);
+    if (local) return wrote(projectId, local.archive(cardId));
+    await archiveCard(await authorizedRecord(), projectId, cardId);
+    waitingCards.gone(projectId, cardId);
   });
   handle(projectChannels.purge, devUrl, async (args) => {
     const [projectId, slug] = requireId(args, 2);
     const local = await localTarget(projectId);
-    if (local) return local.purge(slug);
-    return purgeIssues(await authorizedRecord(), projectId, slug);
+    if (local) return wrote(projectId, local.purge(slug));
+    const purged = await purgeIssues(await authorizedRecord(), projectId, slug);
+    waitingCards.forget([projectId]);
+    return purged;
   });
   handle(projectChannels.create, devUrl, async (args): Promise<BoardWrite> => {
     if (args.length !== 2)
@@ -1541,8 +1591,11 @@ export function registerProjects(devUrl?: string): void {
     const [projectId] = requireId(args.slice(0, 1), 1);
     const draft = parseDraft(args[1]);
     const local = await localTarget(projectId);
-    if (local) return local.create(draft);
-    return createCard(await authorizedRecord(), projectId, draft);
+    if (local) return wrote(projectId, local.create(draft));
+    return heard(
+      projectId,
+      await createCard(await authorizedRecord(), projectId, draft),
+    );
   });
   handle(
     projectChannels.syncToCloud,
@@ -1636,7 +1689,7 @@ export function registerProjects(devUrl?: string): void {
         return {
           summary: {},
           receipts: [],
-          error: "That folder holds no review cards to send.",
+          error: "That folder holds no review files to send.",
         };
 
       // The lanes and categories go FIRST: a card cannot land in a lane the
@@ -1693,7 +1746,8 @@ export function registerProjects(devUrl?: string): void {
         return {
           summary: {},
           receipts: [],
-          error: "Send the cards first — there is no result to verify against.",
+          error:
+            "Send the issues first — there is no result to verify against.",
         };
 
       const sealed = await sealBoardMigration(
@@ -1872,6 +1926,7 @@ export function registerProjects(devUrl?: string): void {
     await revealFolder(path);
   });
 
+  followWaitingCards();
   // The offline MCP server and the Stop hook write the local board from other
   // processes. Polled only while a window is open to show it.
   watchLocalStore(

@@ -39,6 +39,7 @@ function requestOf(request: PermissionRequest): AwaitingEntry["requests"][0] {
     id: request.id,
     tool: request.tool,
     summary: request.summary,
+    input: request.input,
     question: request.questions?.[0]?.question ?? null,
   };
 }

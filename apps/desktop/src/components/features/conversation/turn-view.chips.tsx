@@ -21,7 +21,11 @@ import {
   ImageSourceContext,
   ImageViewerContext,
 } from "#/components/shared/common/markdown-body.context";
-import { AttachmentPreview } from "#/components/shared/conversation/composer.attachments";
+import {
+  AttachmentPreview,
+  AttachmentTile,
+  PickCard,
+} from "#/components/shared/conversation/composer.attachments";
 import { useKnown } from "#/components/shared/conversation/composer.known";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import {
@@ -29,10 +33,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
-import { sentAttachment } from "#/lib/attachment-previews";
+import { sentAttachment, sentPicture } from "#/lib/attachment-previews";
 import { fileSize } from "#/lib/file-size";
 import { leadIcon } from "#/lib/orchestration-prompt";
 import { fileName, mentionOf, type Placed } from "#/lib/prompt-markdown";
+import type { PlacedPick } from "#/lib/prompt-picks";
 import { cn } from "#/lib/utils";
 
 /** An attachment the prompt's text does not place, above the bubble's text. */
@@ -57,6 +62,83 @@ export function AttachmentChip({ attachment }: { attachment: Attachment }) {
         {attachment.path ?? attachment.name}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** The message a bubble draws: its turn's id and time. */
+export interface SentTurn {
+  id: string;
+  /** ISO time it was sent. */
+  at: string;
+}
+
+/**
+ * A picked element in a sent message (FE-288): the composer's card, with
+ * nothing to remove.
+ *
+ * Its picture is the one sent from here, else the file at its path, else the
+ * copy in the transcript. While that is read a plain square holds its place;
+ * a picture that is gone leaves the two lines alone.
+ */
+export function SentPick({
+  pick,
+  turn,
+}: {
+  pick: PlacedPick;
+  /** Null for a message still being sent. */
+  turn: SentTurn | null;
+}) {
+  const source = useContext(ImageSourceContext);
+  const file = pick.picture?.file;
+  const index = pick.picture?.index ?? 0;
+  const name = pick.name ?? "";
+  const id = turn?.id;
+  const path = file?.path ?? null;
+  const [read, setRead] = useState<string | null | undefined>(() => {
+    if (!source) return undefined;
+    const cached = path ? source.cached(path) : undefined;
+    if (cached?.found) return cached.url;
+    return path || !id ? undefined : source.sentCached(id, index);
+  });
+  const sent = file && sentPicture(name, file.size, turn?.at ?? null);
+  const asks = Boolean(file && !sent && read === undefined && source);
+  useEffect(() => {
+    if (!asks || !source) return;
+    let live = true;
+    const reading = path
+      ? source.read(path).then((found) => (found.found ? found.url : null))
+      : id
+        ? source.sent(id, index)
+        : Promise.resolve(null);
+    reading
+      .catch(() => null)
+      .then((url) => {
+        if (live) setRead(url);
+      });
+    return () => {
+      live = false;
+    };
+  }, [asks, source, path, id, index]);
+  const preview = sent ?? read ?? undefined;
+  return (
+    <PickCard
+      hints={pick.hints}
+      picture={
+        preview ? (
+          <AttachmentTile
+            file={{ name, image: true }}
+            preview={preview}
+            compact
+          />
+        ) : asks ? (
+          <span
+            aria-hidden="true"
+            className="bg-foreground/[0.06] size-10 shrink-0 rounded-lg"
+            data-bubble-ink="chip"
+          />
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -114,7 +196,7 @@ export function PromptToken({
                     ? "text-tone-teal"
                     : command && !skill
                       ? "text-muted-foreground"
-                      : "text-primary",
+                      : "text-accent-brand",
               )}
             />
           )
@@ -215,7 +297,7 @@ export function PlacedChip({ file }: { file: Placed }) {
         : null;
   // On the user's bubble, its text colour (`data-bubble-ink`, app.css).
   const className =
-    "text-primary mx-px inline-flex items-baseline gap-1 align-baseline font-medium";
+    "text-accent-brand mx-px inline-flex items-baseline gap-1 align-baseline font-medium";
   const body = (
     <>
       {preview ? (

@@ -54,7 +54,7 @@ import { useSettingsProject } from "#/stores/settings-project";
 const TITLE = "Autonomy";
 
 const DESCRIPTION =
-  "How far an agent handed one of this project's cards may go on its own. One level sets the permission it starts in, whether decisions are approved for it, whether it commits, and whether it moves the card to review.";
+  "How far an agent handed one of this project's issues may go on its own. One level sets the permission it starts in, whether decisions are approved for it, whether it commits, and whether it moves the issue to review.";
 
 /** The level a fresh dial starts at from the empty state. */
 const FIRST_LEVEL: AutonomyLevel = "recommended";
@@ -70,7 +70,7 @@ const SWITCHES: {
     key: "autoApprove",
     label: "Approve recommended decisions",
     description:
-      "When a card is assigned, approve its recommended options without asking first.",
+      "When an issue is assigned, approve its recommended options without asking first.",
     keywords: "auto approve approval decisions recommended dialog assign skip",
   },
   {
@@ -84,7 +84,7 @@ const SWITCHES: {
     key: "toReview",
     label: "Move to review",
     description:
-      "The agent moves the card to the review lane once its work is verified.",
+      "The agent moves the issue to the review lane once its work is verified.",
     keywords: "review lane move status hand off handoff verified done",
   },
 ];
@@ -160,7 +160,7 @@ function LevelList({
         {AUTONOMY_LEVELS.map((entry) => {
           const id = `autonomy-level-${entry}`;
           return (
-            <div key={entry} className="flex items-start gap-3 px-4 py-3.5">
+            <div key={entry} className="flex items-start gap-3 px-4 py-3">
               <RadioGroupItem id={id} value={entry} className="mt-0.5" />
               <label htmlFor={id} className="flex min-w-0 flex-col gap-1">
                 <span className="flex items-center gap-2 text-sm font-medium">

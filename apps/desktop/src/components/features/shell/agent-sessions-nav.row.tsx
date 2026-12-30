@@ -4,7 +4,7 @@ import {
   PinIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { AGENT_LABELS } from "#/../shared/conversation";
 import type {
   OrchestrationRun,
@@ -25,6 +25,7 @@ import {
   TASK_KIND_ICONS,
   taskLabel,
 } from "#/components/shared/agents/background-tasks.utils";
+import { BRANCH, Branch, BranchGuide } from "#/components/shared/agents/branch";
 import {
   SessionPreviewCard,
   SessionPreviewTrigger,
@@ -55,6 +56,7 @@ import { useAgentTerminals } from "#/stores/agent-terminals";
 import { awaitingKey, useAwaiting } from "#/stores/awaiting";
 import { useChatEngines } from "#/stores/chat-engines";
 import { useLastConversation } from "#/stores/last-conversation";
+import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
 import { CodexGoalBadge } from "./codex-goal-badge";
 
 const NO_TASKS: OrchestrationTask[] = [];
@@ -63,35 +65,37 @@ const SUBAGENTS_FOLDED = 3;
 /**
  * A sub-agent row: shorter than a conversation's, and indented so its icon
  * sits under its conversation's title (`px-2` + the 12px icon + `gap-2.5`).
+ * 26px over a line of 18px: 4px above and below, as the rail's rows. The line
+ * is 22px at font size 16.
  */
-const SUB_ROW = "h-[26px] w-full ps-[30px] text-left text-xs";
+const SUB_ROW =
+  "h-[26px] w-full ps-[30px] text-left text-xs leading-[calc(round(up,18px*var(--lw-font-scale,1)_-_2px,4px)_+_2px)]";
 
-/**
- * A child row's branch: a curve off the parent's guide into its icon, so a
- * sub-agent, worker or shell reads as the row above's, not a sibling.
- *
- * NOTE: Drawn as an element, not a `::before`: the rail row's own hover
- * styles use the pseudo-elements. Solid `border` colour, not a translucent
- * one, so where it meets the guide the two do not darken each other.
- */
-const BRANCH = "relative";
-
-/** The curve of {@link BRANCH}: from above the row's middle into its icon. */
-function Branch() {
-  return (
-    <span
-      aria-hidden="true"
-      className="border-border pointer-events-none absolute start-[14px] top-[calc(50%-6px)] h-[6px] w-[10px] rounded-es-[6px] border-s border-b"
-    />
-  );
+/** The tab the side pane shows, when it is one of `conversation`'s. */
+function paneTabOf(
+  {
+    open,
+    tabs,
+    activeId,
+  }: { open: boolean; tabs: SidePaneTab[]; activeId: string | null },
+  slug: string,
+  conversation: string,
+) {
+  if (!open) return null;
+  const tab = tabs.find((entry) => entry.key === activeId);
+  return (tab?.kind === "task" || tab?.kind === "subagent") &&
+    tab.slug === slug &&
+    tab.conversation === conversation
+    ? tab
+    : null;
 }
 
 /**
  * A conversation's background shells and monitors still running, as rows
  * under it beside its sub-agents' (FE-42/D1).
  *
- * Its background agents are already sub-agent rows. A row opens the task's
- * own page. Mounted only for a conversation whose listing counts one running,
+ * Its background agents are already sub-agent rows. A row opens the task in
+ * the side pane, its chat beside it (FE-294). Mounted only for a conversation whose listing counts one running,
  * so the rail reads no task list for the rest.
  */
 function BackgroundShellRows({
@@ -101,6 +105,7 @@ function BackgroundShellRows({
   row,
   active,
   viewingTask,
+  onShowChat,
   now,
 }: {
   project: string;
@@ -108,11 +113,12 @@ function BackgroundShellRows({
   session: AgentSession;
   row: string;
   active: string;
-  /** The task whose page is on screen, if one is. */
-  viewingTask: string | undefined;
+  /** The task on screen beside this conversation, if one is. */
+  viewingTask: string | null;
+  /** Puts this conversation in the main view, where it may be already. */
+  onShowChat: () => void;
   now: number;
 }) {
-  const navigate = useNavigate();
   const stopping = useStopBackgroundTask(project, session.id);
   const { tasks } = useBackgroundTasks(
     project,
@@ -136,12 +142,10 @@ function BackgroundShellRows({
               render={
                 <button
                   type="button"
-                  onClick={() =>
-                    void navigate({
-                      to: "/w/$slug/agents/task/$conversation/$task",
-                      params: { slug, conversation: session.id, task: task.id },
-                    })
-                  }
+                  onClick={() => {
+                    onShowChat();
+                    useSidePane.getState().openTask(slug, session.id, task);
+                  }}
                   aria-current={viewed ? "page" : undefined}
                   aria-label={`${name}, a background ${task.kind} of “${session.title}”. ${task.kind === "workflow" ? "Open its agents" : "Open its output"}`}
                   title={`${task.command ?? name}\nBackground ${task.kind}${pid ? ` (${pid})` : ""}, running since ${relativeTime(task.startedAt, now)}`}
@@ -284,17 +288,9 @@ export function SessionRow({
   onConfirmStop: (confirm: StopConfirm) => void;
 }) {
   const navigate = useNavigate();
-  const {
-    conversation: viewing,
-    sub: viewingSub,
-    task: viewingTask,
-  } = useParams({ strict: false }) as {
+  const { conversation: viewing } = useParams({ strict: false }) as {
     conversation?: string;
-    sub?: string;
-    task?: string;
   };
-  // The sub-agent viewer's: which CLI's conversation `viewing` is.
-  const { agent: viewingAgent } = useSearch({ strict: false });
   const key = agentKey(session);
   const live = useAgentSessions((state) => state.live);
   const unread = useAgentSessions((state) => Boolean(state.unread[key]));
@@ -349,6 +345,24 @@ export function SessionRow({
   // Unset follows them: open while one is going (FE-33/D2).
   const open = nested && (openState ?? (childrenGoing > 0 || background > 0));
   const shownSubagents = all ? ordered : ordered.slice(0, SUBAGENTS_FOLDED);
+  // Its running task or its sub-agent beside it in the side pane: that row is
+  // the lit one, unless it is folded away.
+  const paneTask = useSidePane((state) => {
+    const tab = paneTabOf(state, slug, session.id);
+    return tab?.kind === "task" && tab.task.status === "running"
+      ? tab.task.id
+      : null;
+  });
+  const paneSub = useSidePane((state) => {
+    const tab = paneTabOf(state, slug, session.id);
+    return tab?.kind === "subagent" ? tab.sub : null;
+  });
+  const viewingTask = current && open && background > 0 ? paneTask : null;
+  const viewingSub =
+    current && open && shownSubagents.some(({ sub }) => sub.id === paneSub)
+      ? paneSub
+      : null;
+  const lit = current && viewingTask === null && viewingSub === null;
   const isPinned = session.pinnedAt !== null;
   // Exempt from Settings → Power saver's idle limit (FE-126/D5).
   const isKept = useChatEngines(
@@ -412,21 +426,24 @@ export function SessionRow({
                   ),
             })
         : undefined;
-  /** A sub-agent opens read-only, in the main view (FE-35/D9). */
+  /** This conversation in the main view, not under an expanded side pane. */
+  const showChat = () => {
+    if (current) useSidePane.getState().setExpanded(false);
+    else onResume();
+  };
+  /** A sub-agent opens read-only beside its chat (FE-303). */
   const view = (sub: AgentSubagent) => {
     // Only a terminal agent's transcript lists sub-agents.
-    const of = session.agent;
-    if (!isTerminalAgent(of)) return;
-    void navigate({
-      to: "/w/$slug/agents/sub/$conversation/$sub",
-      params: { slug, conversation: session.id, sub: sub.id },
-      search: { agent: of },
+    if (!isTerminalAgent(session.agent)) return;
+    showChat();
+    useSidePane.getState().openSubagent({
+      slug,
+      conversation: session.id,
+      sub: sub.id,
+      agent: session.agent,
+      title: sub.title,
     });
   };
-  const viewed = (sub: AgentSubagent) =>
-    viewing === session.id &&
-    viewingSub === sub.id &&
-    (viewingAgent ?? "claude") === session.agent;
   return (
     <>
       <div className="group/row relative">
@@ -452,11 +469,11 @@ export function SessionRow({
                   render={
                     <button
                       type="button"
-                      onClick={onResume}
-                      aria-current={current ? "page" : undefined}
+                      onClick={showChat}
+                      aria-current={lit ? "page" : undefined}
                       aria-label={`Open “${session.title}”${awaiting ? ", waiting for you" : unread ? ", unread" : ""}`}
                       aria-busy={working || undefined}
-                      className={`${row} w-full text-left ${current ? activeClass : ""}`}
+                      className={`${row} w-full text-left ${lit ? activeClass : ""}`}
                     />
                   }
                 />
@@ -656,14 +673,7 @@ export function SessionRow({
         {open &&
           (background > 0 ||
             shownSubagents.length > 0 ||
-            workers.length > 0) && (
-            // Down to where the last child's curve begins: half a row and
-            // the curve's height short of the bottom.
-            <span
-              aria-hidden="true"
-              className="bg-border pointer-events-none absolute start-[14px] top-0 bottom-[19px] w-px"
-            />
-          )}
+            workers.length > 0) && <BranchGuide />}
         {open && background > 0 && (
           <BackgroundShellRows
             project={project}
@@ -671,25 +681,27 @@ export function SessionRow({
             session={session}
             row={row}
             active={activeClass}
-            viewingTask={viewing === session.id ? viewingTask : undefined}
+            viewingTask={viewingTask}
+            onShowChat={showChat}
             now={now}
           />
         )}
         {open &&
           shownSubagents.map(({ sub, working: busy }) => (
-            // Opens its transcript, read-only (FE-35/D9), not its
-            // conversation: that is usually the one on screen already, so a
-            // click would look like it did nothing. A sub-agent has nothing of
-            // its own to resume; its conversation's row still resumes.
             <button
               key={sub.id}
               type="button"
               onClick={() => view(sub)}
-              aria-current={viewed(sub) ? "page" : undefined}
+              aria-current={viewingSub === sub.id ? "page" : undefined}
               aria-busy={busy || undefined}
               aria-label={`${sub.title}, a sub-agent of “${session.title}”. Open its transcript`}
               title={`${sub.title}\n${sub.type ?? "Sub-agent"}, ${busy ? "working" : relativeTime(sub.updatedAt, now)}`}
-              className={cn(row, SUB_ROW, BRANCH, viewed(sub) && activeClass)}
+              className={cn(
+                row,
+                SUB_ROW,
+                BRANCH,
+                viewingSub === sub.id && activeClass,
+              )}
             >
               <Branch />
               <span className="relative flex shrink-0">
@@ -700,7 +712,7 @@ export function SessionRow({
                 {busy && <StatusPing tone="working" />}
               </span>
               <span
-                className={`min-w-0 flex-1 truncate ${busy ? "text-breathe" : viewed(sub) ? "" : "text-muted-foreground"}`}
+                className={`min-w-0 flex-1 truncate ${busy ? "text-breathe" : viewingSub === sub.id ? "" : "text-muted-foreground"}`}
               >
                 {sub.title}
               </span>
@@ -711,10 +723,7 @@ export function SessionRow({
             const busy =
               task.status === "running" || task.status === "cancelling";
             const seen =
-              task.conversation !== null &&
-              viewing === task.conversation &&
-              !viewingSub &&
-              !viewingTask;
+              task.conversation !== null && viewing === task.conversation;
             return (
               // A worker opens its own conversation, read-only: the lead is
               // the one that talks to it. Not started yet, it has none.

@@ -41,7 +41,7 @@ export function ComposerCard({
           className={cn(
             "flex size-8 items-center justify-center rounded-full transition-colors",
             ready
-              ? "bg-accent-brand text-accent-brand-foreground hover:opacity-90"
+              ? "bg-accent-brand text-accent-brand-foreground hover:bg-[color-mix(in_oklch,var(--accent-brand),black_12%)]"
               : "bg-foreground/[0.08] text-muted-foreground cursor-not-allowed",
           )}
         >

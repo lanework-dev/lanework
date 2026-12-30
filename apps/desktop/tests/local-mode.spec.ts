@@ -74,7 +74,7 @@ async function createProjectAndCard(page: Page) {
   await page.getByRole("option", { name: "Frontend" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => page.url()).toContain("/issues/FE-01");
-  await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "Issue title" })).toHaveValue(
     CARD,
   );
 }

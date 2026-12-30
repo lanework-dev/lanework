@@ -110,7 +110,7 @@ export function BaseBranchPicker({
           </button>
         }
       />
-      <PopoverContent variant="menu" align="start" sideOffset={6}>
+      <PopoverContent layout="list" align="start" sideOffset={6}>
         <BranchMenu
           placeholder="Switch base branch…"
           current={base}

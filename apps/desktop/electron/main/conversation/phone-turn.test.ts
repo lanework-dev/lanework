@@ -75,6 +75,18 @@ describe("a phone's message to a conductor", () => {
     assert.equal(readConductorEnvelope(second.text)?.request, "and tomorrow?");
   });
 
+  test("a command goes as typed and does not lose the pending context", () => {
+    const phones = createPhoneTurns();
+    phones.wrap("p\0c", input());
+    assert.equal(
+      phones.wrap("p\0c", input({ typed: "/compact" })).text,
+      "/compact",
+    );
+    const next = phones.wrap("p\0c", input({ typed: "and now?" }));
+    assert.match(next.text, REMINDER);
+    assert.doesNotMatch(next.text, RULES);
+  });
+
   test("once the transcript holds the turn, the turns settle the context", () => {
     const phones = createPhoneTurns();
     const first = phones.wrap("p\0c", input());

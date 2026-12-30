@@ -5,7 +5,6 @@
 // down, so no renderer can point a read at a file of its choosing. No channel
 // writes.
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import {
   isMemoryFile,
   type MemoryFile,
@@ -13,31 +12,10 @@ import {
   memoryChannels,
 } from "../../../shared/memory";
 import { broadcast, handle } from "../ipc";
-import { terminalFolder } from "../projects";
 import { revealFolder } from "../projects/folder-chooser";
-import { agentHomeDir } from "../test-seams";
-import { listMemory, memoryDir, readMemory, watchMemory } from "./read";
-
-/**
- * Claude Code's own home, where its `projects/` are.
- *
- * `$CLAUDE_CONFIG_DIR`, as Claude reads it, or `~/.claude`. In a dev build
- * that is under the test's fake home.
- */
-function claudeHome(): string {
-  if (process.env.CLAUDE_CONFIG_DIR) return process.env.CLAUDE_CONFIG_DIR;
-  return join(agentHomeDir(), ".claude");
-}
-
-/** The project's folder here and its memory folder. Nulls without a folder. */
-async function resolveDir(
-  project: string,
-): Promise<{ folder: string | null; dir: string | null }> {
-  const folder = await terminalFolder(project);
-  return folder
-    ? { folder, dir: await memoryDir(claudeHome(), folder) }
-    : { folder: null, dir: null };
-}
+import { resolveDir } from "./claude-dir";
+import { listMemory, readMemory, watchMemory } from "./read";
+import { registerRules } from "./rules";
 
 const exists = (path: string) =>
   stat(path).then(
@@ -112,6 +90,8 @@ function projectArg(value: unknown): string {
 }
 
 export function registerMemory(devUrl?: string): void {
+  // PD-14: the rules on the same screen; those the user does change.
+  registerRules(devUrl);
   handle(memoryChannels.list, devUrl, (args) => {
     if (args.length !== 1) throw new Error("list takes one project");
     return list(projectArg(args[0]));

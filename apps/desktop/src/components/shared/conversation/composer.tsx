@@ -37,6 +37,12 @@ import {
 import { insertDictation } from "#/../shared/dictation";
 import type { HarnessAgent } from "#/../shared/harness";
 import type { LeadsList, TeamLead } from "#/../shared/orchestration";
+import {
+  type PickHints,
+  pickBlock,
+  readPickHtml,
+  splitPicks,
+} from "#/../shared/pick";
 import { useInstanceChoice } from "#/components/shared/accounts/instance-picker";
 import { StatusPing } from "#/components/shared/agents/status-ping";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
@@ -45,11 +51,13 @@ import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { BranchSwitcher } from "#/components/shared/repo/branch-switcher";
 import { Kbd } from "#/components/ui/kbd";
+import { GLASS_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { useCovered } from "#/hooks/use-covered";
 import { rememberSent } from "#/lib/attachment-previews";
 import { fileSize } from "#/lib/file-size";
 import {
@@ -65,7 +73,8 @@ import {
   useComposerDraft,
 } from "#/stores/conversation-sends";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
-import { AttachmentTile } from "./composer.attachments";
+import { type PendingPick, useDraftPicks } from "#/stores/pick";
+import { AttachmentTile, PickCard } from "./composer.attachments";
 import {
   DictationBar,
   DictationButton,
@@ -108,6 +117,7 @@ const GLASS_STOP =
   "text-destructive-foreground flex size-8 items-center justify-center rounded-xl border border-[color-mix(in_oklch,var(--destructive),black_18%)] bg-[linear-gradient(180deg,color-mix(in_oklch,var(--destructive),white_24%),var(--destructive)_70%)] shadow-[inset_0_1px_0_rgb(255_255_255/0.38),inset_0_-1px_0_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.14),0_4px_10px_-4px_color-mix(in_oklch,var(--destructive),transparent_45%)] transition-[filter] duration-150 hover:brightness-[1.06] active:brightness-95";
 
 export interface ComposerHandle {
+  focus: () => void;
   /** Put `text` in the composer and focus it. */
   insert: (text: string) => void;
   /**
@@ -116,6 +126,12 @@ export interface ComposerHandle {
    * the composer, sent as `> ` quotes ahead of what is typed.
    */
   quote: (text: string, kind: Quote["kind"]) => void;
+  /**
+   * Attach a picked element's picture with its hints, and focus it.
+   *
+   * @returns False when its harness is off: it has no field to attach it to.
+   */
+  pick: (picture: File, hints: PickHints) => boolean;
   /** Put a queued message back in the composer to be edited. */
   restore: (taken: Unqueued) => void;
 }
@@ -813,6 +829,12 @@ export const Composer = forwardRef<
     setSending,
     isSending,
   } = useComposerDraft(project, draftKey);
+  // FE-280: the hints of each picked element pasted here. One goes with its
+  // picture, found by its key; one that came back without it stands alone.
+  const [picks, setPicks] = useDraftPicks(project, draftKey);
+  const pickOf = (key: string) =>
+    picks.find((pick) => pick.picture && pick.key === key);
+  const loosePicks = picks.filter((pick) => !pick.picture);
   const [dragging, setDragging] = useState(false);
   /**
    * The harness a send was refused for, drawn as the red ear. It is not the
@@ -1059,10 +1081,13 @@ export const Composer = forwardRef<
     };
   });
   // ⌘⇧M: from the field, or from nowhere in particular — never while another
-  // field has the caret.
+  // field has the caret. One composer answers a press; one under the expanded
+  // side panel only to end its own dictation.
+  const covered = useCovered();
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (
+        event.defaultPrevented ||
         event.key.toLowerCase() !== "m" ||
         !event.metaKey ||
         !event.shiftKey ||
@@ -1077,12 +1102,13 @@ export const Composer = forwardRef<
         !root.current?.contains(focused)
       )
         return;
+      if (covered() && !dictatingRef.current) return;
       event.preventDefault();
       toggleDictation.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [covered]);
   const shown = dictating
     ? insertDictation(text, dictation.heard, anchor.current).text
     : text;
@@ -1129,23 +1155,53 @@ export const Composer = forwardRef<
       caret.current = next.length;
       setText(next);
     },
+    pick: (picture, hints) => {
+      // Its harness is off: a note stands in place of the field.
+      if (agent && !enabledHarnesses[agent]) return false;
+      field.current?.focus();
+      void addFiles([picture], true, undefined, hints);
+      return true;
+    },
+    focus: () => field.current?.focus(),
     restore: (taken) => {
       // A queued `/orchestrate` comes back as it was typed, never as the
       // planning prompt it became (FE-91/U1); sending it again plans anew. A
       // repair has nothing typed to give back.
-      const queued =
+      const { text: queued, picks: picked } = splitPicks(
         readEnvelope(taken.text)?.kind === "repair"
           ? ""
-          : visibleText(taken.text);
+          : visibleText(taken.text),
+      );
       // Typed meanwhile: kept, after what was queued before it.
       const current = latest.current;
       const next = current.trim() ? `${queued}\n\n${current}`.trim() : queued;
       caret.current = next.length;
       setText(next);
-      setAttachments((previous) => [
+      const files = taken.attachments.map((file) => ({
+        key: `a${++keys}`,
+        ...file,
+      }));
+      setAttachments((previous) => [...previous, ...files]);
+      setPreviews((previous) => ({
         ...previous,
-        ...taken.attachments.map((file) => ({ key: `a${++keys}`, ...file })),
-      ]);
+        ...Object.fromEntries(
+          files.flatMap(({ key, out }) =>
+            out.kind === "data"
+              ? [[key, `data:${out.mediaType};base64,${out.data}`]]
+              : [],
+          ),
+        ),
+      }));
+      // A picked element is a tile again, not its block in the field.
+      const back = picked.map(({ hints, picture }) => {
+        const file = files.find(({ name }) => name === picture);
+        return {
+          key: file?.key ?? `a${++keys}`,
+          hints,
+          picture: file !== undefined,
+        };
+      });
+      if (back.length) setPicks((previous) => [...previous, ...back]);
     },
   }));
 
@@ -1346,6 +1402,8 @@ export const Composer = forwardRef<
     files: File[],
     pasted: boolean,
     folders: ReadonlySet<File> = new Set(),
+    /** The one image pasted is a picked element (FE-280), and its hints. */
+    hints: PickHints | null = null,
   ) => {
     const surface = window.desktop?.conversation;
     if (!surface) return;
@@ -1384,16 +1442,20 @@ export const Composer = forwardRef<
         }
         const data = await readBase64(file);
         const key = `a${++keys}`;
+        // Numbered, so its hints say which picture they are of.
+        const name = hints ? `element-${key.slice(1)}.png` : file.name;
+        if (hints)
+          setPicks((previous) => [...previous, { key, hints, picture: true }]);
         seen[key] = `data:${file.type};base64,${data}`;
         added.push({
           key,
-          name: file.name || "image.png",
+          name: name || "image.png",
           image,
           size: file.size,
           inline: true,
           out: {
             kind: "data",
-            name: file.name || "image.png",
+            name: name || "image.png",
             mediaType: file.type,
             data,
           },
@@ -1414,7 +1476,31 @@ export const Composer = forwardRef<
     if (!dictatingRef.current) placeInline(added.map((file) => file.key));
   };
 
-  const empty = !text.trim() && attachments.length === 0;
+  /** Nothing goes with the words. */
+  const bare = attachments.length === 0 && loosePicks.length === 0;
+  const empty = !text.trim() && bare;
+
+  const removePick = (key: string) =>
+    setPicks((previous) => previous.filter((pick) => pick.key !== key));
+
+  /**
+   * One hint of a picked element removed. The last one takes the card with
+   * it: its picture stays, as any attached picture.
+   */
+  const removeHint = (pick: PendingPick, hint: keyof PickHints) => {
+    const { [hint]: _gone, ...hints } = pick.hints;
+    if (Object.keys(hints).length) {
+      setPicks((previous) =>
+        previous.map((entry) =>
+          entry.key === pick.key ? { ...entry, hints } : entry,
+        ),
+      );
+      return;
+    }
+    removePick(pick.key);
+    // The list it was removed in is gone: the focus goes to the words.
+    field.current?.focus();
+  };
 
   /**
    * The team lead `/orchestrate` runs under: the one named with `@`, else the
@@ -1467,32 +1553,28 @@ export const Composer = forwardRef<
     if (empty || isSending()) return;
     // `/clear` alone is the page's, and asks first: the words go, nothing is
     // sent. With attachments it is a message, and goes as written.
-    if (onClear && text.trim() === CLEAR.value && attachments.length === 0) {
+    if (onClear && text.trim() === CLEAR.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onClear();
       return;
     }
-    if (onWrap && text.trim() === WRAP.value && attachments.length === 0) {
+    if (onWrap && text.trim() === WRAP.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onWrap();
       return;
     }
-    if (onMcp && text.trim() === MCP.value && attachments.length === 0) {
+    if (onMcp && text.trim() === MCP.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
       onMcp();
       return;
     }
-    if (
-      onContext &&
-      text.trim() === CONTEXT.value &&
-      attachments.length === 0
-    ) {
+    if (onContext && text.trim() === CONTEXT.value && bare) {
       setText("");
       setSuggest(null);
       setError(null);
@@ -1510,7 +1592,21 @@ export const Composer = forwardRef<
     setOffAgent(null);
     // What is sent names each attachment where its chip is; the draft kept
     // to restore on a failure keeps the chips.
-    const plain = withIssues(withoutMarks(text, attachments), issues);
+    const words = withIssues(withoutMarks(text, attachments), issues);
+    // In the order their chips are in the text, then the rest: the chat
+    // matches the n-th image named in the text to the n-th image sent.
+    const files = inTextOrder(text, attachments);
+    // FE-280: after the words, each picked element's hints.
+    const picked = [
+      ...files.flatMap((file) => {
+        const pick = pickOf(file.key);
+        return pick ? [pickBlock(pick.hints, file.name)] : [];
+      }),
+      ...loosePicks.map((pick) => pickBlock(pick.hints, null)),
+    ];
+    const plain = picked.length
+      ? [words.trim(), ...picked].filter(Boolean).join("\n\n")
+      : words;
     // A handoff's message goes as typed: `/orchestrate` plans here, on this
     // chat's CLI, never in the session the handoff starts.
     const handing = handingTo !== null;
@@ -1562,9 +1658,6 @@ export const Composer = forwardRef<
     // The reply goes with a plain message, ahead of it as a quote; an
     // `/orchestrate` plans what was typed, and the reply waits for the next.
     const quoted = request === null ? quoteBlock(quotes) : "";
-    // In the order their chips are in the text, then the rest: the chat
-    // matches the n-th image named in the text to the n-th image sent.
-    const files = inTextOrder(text, attachments);
     rememberSent(
       files.map((file) => ({
         name: file.name,
@@ -1574,6 +1667,7 @@ export const Composer = forwardRef<
     );
     setText("");
     setAttachments([]);
+    setPicks(() => []);
     setSuggest(null);
     let ok = false;
     try {
@@ -1605,6 +1699,7 @@ export const Composer = forwardRef<
       setError("Could not send. Your message has been restored.");
       setText((current) => (current ? `${sent}\n\n${current}` : sent));
       setAttachments((current) => [...files, ...current]);
+      setPicks((current) => [...picks, ...current]);
     }
   };
 
@@ -1975,7 +2070,10 @@ export const Composer = forwardRef<
                         ? "Conductors and files"
                         : "Files"
               }
-              className="bg-popover text-popover-foreground ring-foreground/10 absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-xl p-1 shadow-lg ring-1"
+              className={cn(
+                GLASS_SURFACE,
+                "absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-56 overflow-y-auto p-1",
+              )}
             >
               {suggest.kind === "lead" && !leads && (
                 <ListSkeleton label="Reading the conductors" rows={2} />
@@ -2018,18 +2116,49 @@ export const Composer = forwardRef<
           )}
 
           <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 px-1.5 pt-1 text-[length:calc(13px*var(--lw-font-scale,1))] empty:hidden">
-            {attachments.length > 0 && (
+            {!bare && (
               <div className="flex min-w-0 flex-wrap items-end gap-2 pt-1.5 pr-1.5">
-                {attachments.map((file) => (
-                  <AttachmentTile
-                    key={file.key}
-                    file={file}
-                    preview={previews[file.key]}
-                    onRemove={() =>
-                      setAttachments((previous) =>
-                        previous.filter((entry) => entry.key !== file.key),
-                      )
-                    }
+                {attachments.map((file) => {
+                  const pick = pickOf(file.key);
+                  const preview = previews[file.key];
+                  const remove = () =>
+                    setAttachments((previous) =>
+                      previous.filter((entry) => entry.key !== file.key),
+                    );
+                  return pick ? (
+                    <PickCard
+                      key={file.key}
+                      hints={pick.hints}
+                      picture={
+                        preview ? (
+                          <AttachmentTile
+                            file={file}
+                            preview={preview}
+                            compact
+                          />
+                        ) : undefined
+                      }
+                      onRemove={() => {
+                        removePick(pick.key);
+                        remove();
+                      }}
+                      onRemoveHint={(hint) => removeHint(pick, hint)}
+                    />
+                  ) : (
+                    <AttachmentTile
+                      key={file.key}
+                      file={file}
+                      preview={preview}
+                      onRemove={remove}
+                    />
+                  );
+                })}
+                {loosePicks.map((pick) => (
+                  <PickCard
+                    key={pick.key}
+                    hints={pick.hints}
+                    onRemove={() => removePick(pick.key)}
+                    onRemoveHint={(hint) => removeHint(pick, hint)}
                   />
                 ))}
               </div>
@@ -2038,7 +2167,7 @@ export const Composer = forwardRef<
 
           <div
             className={cn(
-              "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-x-1",
+              "@container/field grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-x-1",
               stacked
                 ? "[grid-template-areas:'field_field_field'_'plus_gap_actions']"
                 : "[grid-template-areas:'plus_field_actions']",
@@ -2084,6 +2213,7 @@ export const Composer = forwardRef<
                     ? "Listening…"
                     : "Ask, build, / for commands, @ for references…"
               }
+              shortPlaceholder={dictating ? undefined : "Ask or build…"}
               onChange={(next, at) => {
                 lastCaret.current = at;
                 setText(next);
@@ -2099,7 +2229,11 @@ export const Composer = forwardRef<
                 const files = [...event.clipboardData.files];
                 if (!files.length) return;
                 event.preventDefault();
-                void addFiles(files, true);
+                const hints =
+                  files.length === 1
+                    ? readPickHtml(event.clipboardData.getData("text/html"))
+                    : null;
+                void addFiles(files, true, undefined, hints);
               }}
               className={cn(
                 "font-content max-h-60 min-h-9 min-w-0 overflow-y-auto py-1.5 text-[length:calc(14px*var(--lw-font-scale,1))] leading-relaxed [grid-area:field]",

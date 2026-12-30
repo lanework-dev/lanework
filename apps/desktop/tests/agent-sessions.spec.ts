@@ -26,6 +26,7 @@ import {
   test,
 } from "@playwright/test";
 import type { MachineRecord } from "../electron/main/auth/store";
+import { unprivate } from "../electron/main/conversation/turn-edits";
 import { writeFolders } from "../electron/main/projects/store";
 import { pullIntoStore } from "../electron/main/sessions";
 import { watchAgentActivity } from "../electron/main/terminal/agent-activity";
@@ -509,6 +510,37 @@ test("working is a turn left open — not a transcript being written", async () 
       { type: "system", subtype: "informational" },
     ]),
   ).toBe(false);
+  // BE-75: a compaction's summary is no prompt. After a `/compact` the closed
+  // turn before it decides; compacted midway, the turn is still open.
+  const compacted = [
+    { type: "system", subtype: "compact_boundary" },
+    {
+      type: "user",
+      isCompactSummary: true,
+      message: { content: "This session is being continued from…" },
+    },
+  ];
+  expect(
+    claudeWorking([
+      user,
+      answered,
+      closed,
+      ...compacted,
+      {
+        type: "user",
+        message: { content: "<command-name>/compact</command-name>" },
+      },
+      {
+        type: "user",
+        message: {
+          content: "<local-command-stdout>Compacted</local-command-stdout>",
+        },
+      },
+      { type: "attachment" },
+    ]),
+  ).toBe(false);
+  expect(claudeWorking([user, toolCall, toolResult, ...compacted])).toBe(true);
+  expect(claudeWorking([user, ...compacted])).toBe(true);
 
   const event = (type: string) => ({ type: "event_msg", payload: { type } });
   expect(codexWorking([])).toBe(false);
@@ -2589,6 +2621,7 @@ test("FE-39: a Claude conversation's files — file history or its tools alone, 
       id: CLAUDE_EDITS_ID,
     }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
@@ -2617,6 +2650,7 @@ test("FE-39: a Claude conversation's files — file history or its tools alone, 
       id: CLAUDE_TOOLS_ID,
     }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
@@ -2651,6 +2685,7 @@ test("FE-39: a Codex conversation's patches — add, update, delete and move —
   expect(
     await readAgentFiles(home, folder, { agent: "codex", id: CODEX_EDITS_ID }),
   ).toEqual({
+    top: unprivate(folder),
     partial: false,
     files: [
       {
@@ -3251,16 +3286,17 @@ test("FE-53/FE-54: the terminal bar shows the usage of the agent on screen — C
     await expect(strip).toHaveAccessibleName(
       "Claude usage: 5h 17% used, weekly 23% used",
     );
-    // The panel open, the strip stays where it was: one, in the bar under
-    // the page's card, not in the panel's header (FE-144).
-    // Opened by View › New Terminal (⌃⇧`): the folded bar's "Terminal" button
-    // went with 69b6ea4d.
+    // A terminal open, the strip stays where it was: one, in the bar under
+    // the page's card, not in the side pane.
     await app.evaluate(({ Menu }) => {
       Menu.getApplicationMenu()?.getMenuItemById("terminal-new")?.click();
     });
-    const panel = page.getByRole("region", { name: "Terminal" });
-    await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("claude-quota")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("complementary", { name: /^Side panel/ })
+        .getByTestId("claude-quota"),
+    ).toHaveCount(0);
     await expect(strip).toHaveAccessibleName(
       "Claude usage: 5h 17% used, weekly 23% used",
     );
@@ -3381,7 +3417,7 @@ test("FE-53: refresh asks main through IPC, spins while it waits, and an error k
     await refresh.click();
     await expect.poll(() => claudeRefreshCalls(app)).toBe(1);
     await expect(refresh).toBeDisabled();
-    await expect(refresh.locator("svg")).toHaveClass(/animate-spin/);
+    await expect(refresh.locator("[data-spinner]")).toBeVisible();
     const now = Date.now();
     const snapshot: ClaudeUsage = {
       primary: { usedPercent: 3, windowMinutes: 300, resetsAt: now - 1_000 },
@@ -3400,7 +3436,7 @@ test("FE-53: refresh asks main through IPC, spins while it waits, and an error k
     };
     await answerClaudeRefresh(app, snapshot);
     await expect(refresh).toBeEnabled();
-    await expect(refresh.locator("svg")).not.toHaveClass(/animate-spin/);
+    await expect(refresh.locator("[data-spinner]")).toHaveCount(0);
     await expect(page.getByTestId("claude-usage-plan")).toHaveText("Team");
     await expect(page.getByTestId("claude-usage-updated")).toHaveText(
       "Updated just now",

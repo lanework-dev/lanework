@@ -1,8 +1,8 @@
 import { Clock01Icon, SmartPhone01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { MobileHeldSend } from "#/../shared/mobile-settings";
-import { PERMISSION_PILL } from "#/components/shared/conversation/permission-card";
+import { PERMISSION_PILL } from "#/components/shared/conversation/permission-card.shell";
 import { Button } from "#/components/ui/button";
 
 /** m:ss, rounded up so the last second reads 0:01, never 0:00 while it waits. */
@@ -11,38 +11,36 @@ function clock(ms: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-/** Time left until `expiresAt`, ticking once a second. */
-function useRemaining(expiresAt: number): number {
+/** Time left until `expiresAt` as m:ss, ticking once a second. */
+export function useTimeLeft(expiresAt: number): string {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return expiresAt - now;
+  return clock(expiresAt - now);
 }
 
 /**
  * One prompt waiting on the Mac: who sent it, to which project, what it says,
  * how long is left, and Allow or Deny.
  *
- * The in-app card and the Settings list draw the shell round it. The device's
- * name is the phone's own text, so it is plain text and truncated; the
- * preview is plain text in a block like the permission card's command.
+ * For the Settings list, which draws the shell round it; the island has its
+ * own look (`held-sends-island.tsx`). The device's name is the phone's own
+ * text, so it is plain text and truncated; the preview is plain text in a
+ * block like the permission card's command.
  */
 export function HeldSendBody({
   send,
   busy,
   onAnswer,
-  aside,
 }: {
   send: MobileHeldSend;
   busy: boolean;
   onAnswer: (id: string, decision: "allow" | "deny") => void;
-  /** Beside the title: "1 of 3" on the in-app card. */
-  aside?: ReactNode;
 }) {
-  const remaining = useRemaining(send.expiresAt);
+  const left = useTimeLeft(send.expiresAt);
   return (
     <>
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -57,7 +55,6 @@ export function HeldSendBody({
             <span className="truncate">{send.deviceName}</span>
             <span className="shrink-0">wants to send a prompt</span>
           </span>
-          {aside}
         </h3>
         <p className="text-muted-foreground ps-6 text-[length:calc(13px*var(--lw-font-scale,1))] [overflow-wrap:anywhere]">
           To {send.projectName}
@@ -78,7 +75,7 @@ export function HeldSendBody({
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          {clock(remaining)} left
+          {left} left
         </span>
         <span className="ml-auto" />
         <Button

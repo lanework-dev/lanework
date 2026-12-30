@@ -1,14 +1,19 @@
 // FE-237: the body of a Lanework tool's permission prompt. Display only: the
 // summary comes from `laneworkPrompt`, long text is folded (never dropped),
-// and the raw input stays in the card's Input row.
+// and the raw input stays under the card's ⋯ menu.
+import { useEffect, useState } from "react";
+import { unnamed } from "#/../shared/browser-steps";
+import { RecommendedBadge } from "#/components/shared/conversation/recommended-badge";
 import { Badge } from "#/components/ui/badge";
+import { useBroadcast } from "#/hooks/use-broadcast";
 import { cn } from "#/lib/utils";
+import { findDesktopSurface } from "#/server/desktop";
 import type {
   LanePrompt,
   PromptChecklist,
   PromptItem,
 } from "./lanework-prompt";
-import { Clamp, LaneworkBody, LaneworkLine } from "./lanework-row";
+import { Clamp, LaneworkBody } from "./lanework-row";
 import { CopyButton, Risk } from "./permission-card.command";
 
 function Item({ item }: { item: PromptItem }) {
@@ -28,12 +33,11 @@ function Item({ item }: { item: PromptItem }) {
             {item.stream}
           </span>
         )}
+        {item.note && (
+          <span className="text-muted-foreground block">{item.note}</span>
+        )}
       </span>
-      {item.recommended && (
-        <Badge variant="secondary" className="shrink-0">
-          Recommended
-        </Badge>
-      )}
+      {item.recommended && <RecommendedBadge />}
     </li>
   );
 }
@@ -88,33 +92,122 @@ function Checklist({ checklist }: { checklist: PromptChecklist }) {
   );
 }
 
-/** A message in a muted block, with its own small copy. */
-function MessageBlock({ to, text }: { to: string; text: string }) {
+/** A message, a fact or notes in a muted block, with its own small copy. */
+function MessageBlock({ text }: { text: string }) {
   return (
-    <div className="bg-foreground/[0.04] rounded-lg">
-      <div className="text-muted-foreground flex items-center gap-2 ps-2.5 pe-1 pt-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
-        <span className="min-w-0 truncate">To {to}</span>
-        <span className="ml-auto" />
-        <CopyButton text={text} label="Copy message" className="size-5" />
-      </div>
-      <div className="text-foreground/90 px-2.5 pt-0.5 pb-2 font-sans text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-relaxed">
+    <div className="bg-foreground/[0.04] flex items-start gap-1 rounded-lg py-1.5 ps-2.5 pe-1.5">
+      <div className="text-foreground/90 min-w-0 flex-1 font-sans text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-relaxed">
         <Clamp text={text} />
       </div>
+      <CopyButton text={text} label="Copy text" className="size-5" />
     </div>
   );
 }
 
-export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
-  const lead = prompt.lead.length > 0 || prompt.warning;
+/**
+ * The control an act is for, as the page showed it when the card `card` came
+ * up: `the button "Save"`. Its ref until main has said, and where no page was
+ * read.
+ */
+export function PageControl({
+  conversation,
+  card,
+  control,
+  inline = false,
+}: {
+  conversation: string | null;
+  card: string;
+  control: string;
+  /** Inside a sentence. */
+  inline?: boolean;
+}) {
+  const { maskText } = useBroadcast();
+  const [said, setSaid] = useState<{ of: string; name: string | null }>();
+  // Another card in this place never shows the name of the one before it.
+  const of = `${card} ${control}`;
+  useEffect(() => {
+    if (!conversation) return;
+    let disposed = false;
+    void findDesktopSurface("browser")
+      ?.refName(conversation, control, card)
+      .then((name) => {
+        if (!disposed) setSaid({ of, name });
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [conversation, control, card, of]);
+  const words = (said?.of === of && said.name) || unnamed(control);
+  return maskText(
+    inline ? words : words.charAt(0).toUpperCase() + words.slice(1),
+  );
+}
+
+/** Every step one Allow is for (BE-81), what is typed whole under its own. */
+function Steps({
+  steps,
+  conversation,
+  card,
+}: {
+  steps: LanePrompt["steps"];
+  conversation: string | null;
+  card: string;
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-3 ps-6">
-      {lead && (
-        <div className="flex min-w-0 items-center gap-2 text-[length:calc(13px*var(--lw-font-scale,1))]">
-          <div className="min-w-0 flex-1">
-            <LaneworkLine row={{ line: prompt.lead, fields: [] }} />
+    <ol className="flex flex-col gap-2 text-[length:calc(12.5px*var(--lw-font-scale,1))] leading-snug">
+      {steps.map((step, index) => (
+        <li
+          // biome-ignore lint/suspicious/noArrayIndexKey: steps of one fixed call, never reordered.
+          key={index}
+          className="flex min-w-0 items-start gap-2"
+        >
+          <span className="text-muted-foreground min-w-3 shrink-0 text-end tabular-nums">
+            {index + 1}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="[overflow-wrap:anywhere]">
+              {step.does}
+              {step.ref && (
+                <>
+                  {" "}
+                  <PageControl
+                    conversation={conversation}
+                    card={card}
+                    control={step.ref}
+                    inline
+                  />
+                </>
+              )}
+            </span>
+            {step.text && (
+              <div className="bg-foreground/[0.04] text-foreground/90 rounded-md px-2 py-1">
+                <Clamp text={step.text} />
+              </div>
+            )}
           </div>
-          {prompt.warning && <Risk labels={[prompt.warning]} />}
-        </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function LanePromptBody({
+  prompt,
+  conversation,
+  card,
+}: {
+  prompt: LanePrompt;
+  conversation: string | null;
+  /** The request's id. */
+  card: string;
+}) {
+  return (
+    <>
+      {prompt.warning && (
+        <span className="flex">
+          <Risk labels={[prompt.warning]} />
+        </span>
       )}
       {prompt.headline && (
         <p className="text-[length:calc(13px*var(--lw-font-scale,1))] leading-snug font-medium [overflow-wrap:anywhere]">
@@ -136,8 +229,11 @@ export function LanePromptBody({ prompt }: { prompt: LanePrompt }) {
         </div>
       )}
       {prompt.checklist && <Checklist checklist={prompt.checklist} />}
-      {prompt.message && <MessageBlock {...prompt.message} />}
+      {prompt.message && <MessageBlock text={prompt.message} />}
+      {prompt.steps.length > 0 && (
+        <Steps steps={prompt.steps} conversation={conversation} card={card} />
+      )}
       <LaneworkBody row={prompt} clamp />
-    </div>
+    </>
   );
 }

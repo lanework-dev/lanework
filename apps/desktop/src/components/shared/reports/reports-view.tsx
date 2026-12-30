@@ -1,7 +1,6 @@
 import {
   Calendar03Icon,
   ChartHistogramIcon,
-  Loading03Icon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -21,6 +20,7 @@ import {
 } from "#/../shared/reports";
 import { ErrorState } from "#/components/shared/common/error-state";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import {
   WINDOW_TITLE,
@@ -151,11 +151,11 @@ function ScanButton({
           />
         }
       >
-        <HugeiconsIcon
-          icon={Refresh01Icon}
-          strokeWidth={2}
-          className={cn(scanning && "animate-spin motion-reduce:animate-none")}
-        />
+        {scanning ? (
+          <Spinner kind="scanning" className="size-3.5" />
+        ) : (
+          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} />
+        )}
       </TooltipTrigger>
       <TooltipContent>Scan again</TooltipContent>
     </Tooltip>
@@ -252,9 +252,10 @@ function ReportsView({
 
   const scan = () => void reports.scan();
   // The window and the section: the page header's right side, as t3code's
-  // Usage bar has them.
+  // Usage bar has them. One wraps under the other where even a row of their
+  // own is too narrow.
   const switches = (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <SegmentedControl<ReportPreset>
         label="Report window"
         value={preset}
@@ -308,11 +309,7 @@ function ReportsView({
             role="status"
             className="text-muted-foreground flex items-center gap-1.5"
           >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              strokeWidth={2}
-              className="size-3.5 animate-spin motion-reduce:animate-none"
-            />
+            <Spinner kind="reading" className="size-3.5" />
             <HintLabel hint="Lanework is still reading your history, so older days may still grow.">
               Reading history
             </HintLabel>
@@ -375,8 +372,17 @@ function ReportsView({
 
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", SERIES_SCOPE)}>
-      <WindowTitlebar className="justify-between">
-        <h1 className={WINDOW_TITLE}>
+      {/* The switches go under the title when the row does not hold both; the
+          title's own line keeps the bar's height, so it stands still: 48px,
+          or 44px beside the window's buttons (app.css, "clear the window's
+          buttons", whose fixed height this row must not keep). */}
+      <WindowTitlebar className="h-auto! flex-wrap justify-between gap-y-0">
+        <h1
+          className={cn(
+            WINDOW_TITLE,
+            "leading-12 [html[data-vibrancy=true][data-rail-hidden=true]_&]:leading-11",
+          )}
+        >
           Reports
           {project !== null && (
             <span className="text-muted-foreground ml-2 font-normal">

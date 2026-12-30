@@ -149,7 +149,7 @@ export function CostSection({
     <ReportSection
       id="reports-cost"
       title="Cost"
-      hint={APPROXIMATE_HINT}
+      named={false}
       controls={
         rows.length > 0 && (
           <>

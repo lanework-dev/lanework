@@ -1,4 +1,5 @@
 import {
+  AiChipIcon,
   Cancel01Icon,
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
@@ -457,7 +458,7 @@ export function ModelSwitchDialog({
       open={tokens !== null}
       onOpenChange={(next) => !next && onCancel()}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={AiChipIcon}>
         <AlertDialogHeader>
           <AlertDialogTitle>Switch model?</AlertDialogTitle>
           <AlertDialogDescription>

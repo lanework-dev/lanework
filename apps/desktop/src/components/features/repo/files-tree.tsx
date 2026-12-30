@@ -15,8 +15,10 @@
 // - The blank space below the rows is the top folder: a right click there
 //   offers New File, New Folder and Refresh, and a drop there moves to the
 //   top (the library itself has no drop target off a row).
+
 import {
   Cancel01Icon,
+  Delete02Icon,
   FileAddIcon,
   FolderAddIcon,
   RefreshIcon,
@@ -38,6 +40,7 @@ import {
   LIST_ACTION_ICON,
   ListSearch,
 } from "#/components/shared/common/list-search";
+import { Spinner } from "#/components/shared/common/spinner";
 import {
   FILE_TREE_ICONS,
   TREE_ICON_TINT_CSS,
@@ -77,7 +80,6 @@ import {
 } from "#/components/ui/tooltip";
 import { useDark } from "#/hooks/use-dark";
 import { ipcMessage } from "#/lib/ipc-error";
-import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
 import {
   type MovedPath,
@@ -215,6 +217,8 @@ export function FilesTree({
   base,
   loaded,
   changes,
+  newFile,
+  onNewFile,
   onRefresh,
   refreshing,
 }: {
@@ -223,6 +227,10 @@ export function FilesTree({
   base: FileListing;
   loaded: Record<string, FileListing>;
   changes: WorktreeFile[];
+  /** Name a new file at the top now, as this tree's own New file does. */
+  newFile: boolean;
+  /** `newFile` was taken. */
+  onNewFile: () => void;
   /** Reads the tree again: the same read as the title bar's Refresh. */
   onRefresh: () => void;
   refreshing: boolean;
@@ -254,7 +262,7 @@ export function FilesTree({
       : undefined;
     return found ? (found.id ?? found.slug) : null;
   });
-  const openTerminalAt = useTerminal((state) => state.openAt);
+  const startTerminal = useTerminal((state) => state.start);
 
   const paths = useMemo(() => {
     const seen = new Set(base.paths);
@@ -496,6 +504,12 @@ export function FilesTree({
     }
     model.scrollToPath(placeholder, { offset: "nearest" });
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per press
+  useEffect(() => {
+    if (!newFile) return;
+    onNewFile();
+    newEntry("", "file");
+  }, [newFile]);
 
   /**
    * Moves `from` into `toDir` (`''` for the top) once main has, then rebuilds
@@ -764,9 +778,11 @@ export function FilesTree({
 
   /** Open in Terminal: a shell in this folder, or a file's own. */
   const openInTerminal = (path: string) => {
-    if (!terminalKey) return;
+    if (!slug || !terminalKey) return;
     const dir = path.endsWith("/") ? path : parentDir(path);
-    void openTerminalAt(terminalKey, dir.replace(/\/$/, ""), folderIndex);
+    void startTerminal(slug, terminalKey, {
+      at: { path: dir.replace(/\/$/, ""), folder: folderIndex },
+    });
   };
 
   /**
@@ -907,12 +923,16 @@ export function FilesTree({
                   />
                 }
               >
-                <HugeiconsIcon
-                  icon={RefreshIcon}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                  className={cn(LIST_ACTION_ICON, refreshing && "animate-spin")}
-                />
+                {refreshing ? (
+                  <Spinner kind="scanning" className={LIST_ACTION_ICON} />
+                ) : (
+                  <HugeiconsIcon
+                    icon={RefreshIcon}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                    className={LIST_ACTION_ICON}
+                  />
+                )}
               </TooltipTrigger>
               <TooltipContent>Refresh</TooltipContent>
             </Tooltip>
@@ -1264,7 +1284,6 @@ function DeleteDialog({
   onClose: () => void;
   onDelete: (targets: string[]) => void;
 }) {
-  const cancel = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(targets);
   if (targets !== null && targets !== shown) setShown(targets);
   const rows = targets ?? shown ?? [];
@@ -1285,9 +1304,9 @@ function DeleteDialog({
       open={targets !== null}
       onOpenChange={(open) => !open && onClose()}
     >
-      <AlertDialogContent initialFocus={cancel}>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
-          <AlertDialogTitle className="break-all">
+          <AlertDialogTitle>
             {single
               ? `Delete ${name}?`
               : `Delete ${rows.length.toLocaleString()} items?`}
@@ -1323,12 +1342,8 @@ function DeleteDialog({
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel ref={cancel}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            // As every destructive confirmation here: see
-            // `projects-section.tsx`.
-            className="border-0"
             onClick={() => targets !== null && onDelete(targets)}
           >
             Delete

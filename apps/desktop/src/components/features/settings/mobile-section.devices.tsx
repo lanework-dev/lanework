@@ -5,8 +5,9 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MOBILE_LIMITS } from "@lanework/contracts";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { MobileDevice } from "#/../shared/mobile-settings";
+import type { NotificationPermission } from "#/../shared/notifications";
 import { SETTINGS_BUTTON } from "#/components/shared/settings/settings-page";
 import {
   AlertDialog,
@@ -38,6 +39,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 import { notify } from "#/stores/notify";
 import { ProjectChecklist } from "./mobile-section.projects";
@@ -114,9 +116,9 @@ function DeviceProjects({
     void window.desktop?.mobile
       .setDeviceProjects(device.id, projects)
       .then(onSaved)
-      .catch(() =>
+      .catch((error: unknown) =>
         notify("error", "Could not change the projects", {
-          description: "That project is not on this Mac any more.",
+          description: ipcMessage(error, "Try again."),
         }),
       )
       .finally(() => setBusy(false));
@@ -153,6 +155,80 @@ function DeviceProjects({
         />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Under an approval switch that is on: nothing outside the window will say a
+ * prompt waits, and the way to change that (FE-281). A prompt waits 2 minutes
+ * only, and "Needs your input" is off until somebody turns it on.
+ *
+ * Draws nothing while notifications can show, or on a system without them.
+ */
+function ApprovalNotice() {
+  const [pushed, setPushed] = useState<boolean | null>(null);
+  const [permission, setPermission] = useState<NotificationPermission | null>(
+    null,
+  );
+  const read = useCallback(() => {
+    const api = window.desktop?.notifications;
+    if (!api) return;
+    void Promise.all([api.get(), api.permission()])
+      .then(([settings, allowed]) => {
+        setPushed(settings.input === "push");
+        setPermission(allowed);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    read();
+    // Back from System Settings, the answer may be another one.
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [read]);
+
+  const denied = permission === "denied";
+  if (pushed === null || permission === "unsupported" || (pushed && !denied))
+    return null;
+
+  const turnOn = async () => {
+    const api = window.desktop?.notifications;
+    if (!api) return;
+    try {
+      if (denied) {
+        if (!(await api.openSystemSettings())) throw new Error("not opened");
+        return;
+      }
+      // The system is asked first, as Settings > Notifications does.
+      const answer = await api.requestPermission();
+      setPermission(answer);
+      if (answer === "denied" || answer === "unsupported") return;
+      setPushed((await api.set("input", "push")).input === "push");
+    } catch {
+      notify(
+        "error",
+        denied
+          ? "Couldn't open System Settings."
+          : "Couldn't turn on notifications. Try again.",
+      );
+    }
+  };
+  return (
+    <div className="bg-foreground/[0.02] flex items-center justify-between gap-6 pr-4 pb-3 pl-11">
+      <p className="text-muted-foreground min-w-0 text-xs">
+        {denied
+          ? "System Settings blocks Lanework’s notifications, so a prompt asks only in its window."
+          : "“Needs your input” notifications are off, so a prompt asks only in Lanework’s window."}
+      </p>
+      <Button
+        size="lg"
+        variant="outline"
+        className={`${SETTINGS_BUTTON} shrink-0`}
+        onClick={() => void turnOn()}
+      >
+        {denied ? "Open System Settings" : "Turn on"}
+      </Button>
+    </div>
   );
 }
 
@@ -240,7 +316,11 @@ function RevokeDialog({
         onChange(next);
         onClose();
       })
-      .catch(() => notify("error", "Could not revoke"))
+      .catch(() =>
+        notify("error", "Could not revoke access", {
+          description: "The phone may still be connected. Try again.",
+        }),
+      )
       .finally(() => setBusy(false));
   };
 
@@ -249,7 +329,7 @@ function RevokeDialog({
       open={target !== null}
       onOpenChange={(open) => (open ? null : onClose())}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Unlink02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {one ? `Revoke ${one.name}?` : "Revoke all devices?"}
@@ -263,8 +343,6 @@ function RevokeDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Keep</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             disabled={busy}
             onClick={(event) => {
               event.preventDefault();
@@ -399,7 +477,7 @@ export function MobileDevices({
       <ul className="border-border divide-border flex flex-col divide-y overflow-hidden rounded-xl border">
         {devices.map((device) => (
           <li key={device.id} className="flex flex-col">
-            <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-6 px-4 py-3">
               <div className="flex min-w-0 items-start gap-3">
                 <HugeiconsIcon
                   icon={SmartPhone01Icon}
@@ -443,6 +521,7 @@ export function MobileDevices({
               </div>
             </div>
             <DeviceApproval device={device} onSaved={saved} />
+            {device.sendNeedsApproval && <ApprovalNotice />}
           </li>
         ))}
       </ul>

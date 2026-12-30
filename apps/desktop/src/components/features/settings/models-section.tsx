@@ -302,7 +302,7 @@ function ModelRow({
                 type="button"
                 onClick={onSetDefault}
                 aria-label={`${entry.label} is default. Click to use CLI default`}
-                className="text-primary hover:bg-primary/10 inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors"
+                className="text-accent-brand hover:bg-primary/10 hover:text-foreground inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors"
               >
                 <HugeiconsIcon
                   icon={Tick02Icon}

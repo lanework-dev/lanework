@@ -37,6 +37,7 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { Switch } from "#/components/ui/switch";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 
 /** The section's content: what it remembers, the switch, and the editor. */
@@ -63,7 +64,12 @@ export function AboutYou() {
       })
       .catch((reason: unknown) => {
         if (!gone)
-          setError(reason instanceof Error ? reason.message : String(reason));
+          setError(
+            ipcMessage(
+              reason,
+              "Could not read what it remembers. Open this page again.",
+            ),
+          );
       });
     return () => {
       gone = true;
@@ -85,7 +91,7 @@ export function AboutYou() {
       setDraft(null);
       setClearing(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(ipcMessage(reason, "Could not save it. Try again."));
     } finally {
       setBusy(false);
     }
@@ -99,7 +105,7 @@ export function AboutYou() {
       setProfile(await surface.setProfileEnabled(enabled));
     } catch (reason) {
       setProfile({ ...profile, enabled: !enabled });
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(ipcMessage(reason, "Could not change Use memory. Try again."));
     }
   };
 
@@ -249,24 +255,23 @@ export function AboutYou() {
           if (!next && !busy) setClearing(false);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={Brain02Icon}
+          tone="destructive"
+          phrase="clear memory"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               Clear what the Assistant remembers?
             </AlertDialogTitle>
             <AlertDialogDescription>
               It forgets everything it kept about you, in every project. Its
-              notes on each project stay.
+              notes on each project stay. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              className="border-0"
-              disabled={busy}
-              onClick={() => void save("")}
-            >
+            <AlertDialogAction disabled={busy} onClick={() => void save("")}>
               Clear memory
             </AlertDialogAction>
           </AlertDialogFooter>

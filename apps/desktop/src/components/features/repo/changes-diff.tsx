@@ -1,7 +1,9 @@
 import { Undo02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useMemo, useState } from "react";
+import { HiddenLabelTooltip } from "#/components/shared/common/hidden-label-tooltip";
 import { type LoadSides, PatchView } from "#/components/shared/diff/patch-view";
+import { parsePatch } from "#/components/shared/diff/patch-view.lines";
 import { DocumentSkeleton } from "#/components/shared/loading/skeletons";
 import { RestoreDialog } from "#/components/shared/repo/restore-dialog";
 import { StageBox } from "#/components/shared/repo/stage-box";
@@ -10,6 +12,16 @@ import { desktopSurface } from "#/server/desktop";
 import { useWorktree } from "#/stores/worktree";
 import { isImagePath, type WorktreeFile } from "../../../../shared/worktree";
 import { ChangesImage } from "./changes-image";
+import {
+  DiffCommentPlaces,
+  LostDiffComments,
+  useDiffCommentLines,
+} from "./diff-comments/diff-comments";
+import { DiffCommentsBar } from "./diff-comments/diff-comments.bar";
+import type { Place } from "./diff-comments/diff-comments.utils";
+
+/** Before the diff is read, no comment is known to be outdated. */
+const NOT_READ = new Map<string, Place>();
 
 /**
  * Every current change as one diff, beside the list that steers it.
@@ -77,11 +89,16 @@ export function ChangesDiff({
       const file = byPath.get(path);
       if (!file) return null;
       return (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setRestoring([file])}
-          aria-label={`Discard changes to ${path}`}
+        <HiddenLabelTooltip
+          label="Restore"
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setRestoring([file])}
+              aria-label={`Discard changes to ${path}`}
+            />
+          }
         >
           <HugeiconsIcon
             icon={Undo02Icon}
@@ -89,12 +106,21 @@ export function ChangesDiff({
             data-icon="inline-start"
             aria-hidden="true"
           />
-          Restore
-        </Button>
+          <span data-hidden-label className="@max-[18rem]/file:sr-only">
+            Restore
+          </span>
+        </HiddenLabelTooltip>
       );
     },
     [byPath],
   );
+
+  const text = patch?.patch ?? "";
+  const parsed = useMemo(() => parsePatch(text), [text]);
+  const { lines, places } = useDiffCommentLines(slug, parsed, loadSides);
+  const read = patch !== null || patchError !== null;
+  const lost =
+    patch !== null && [...places.values()].some((place) => place.at === null);
 
   const counts = byPath;
   const previewPaths = useMemo(
@@ -105,44 +131,59 @@ export function ChangesDiff({
     [files],
   );
 
+  const skipped = patchError !== null || (patch?.skipped ?? 0) > 0;
   const notes =
-    patchError || (patch?.skipped ?? 0) > 0 ? (
-      <div className="p-4 pb-2">
-        <p className="text-muted-foreground bg-foreground/[0.04] rounded-md px-3 py-2 text-xs/relaxed">
-          {patchError ??
-            `${patch?.skipped} more untracked files are listed but not shown here.`}
-        </p>
-      </div>
+    skipped || lost ? (
+      <>
+        {skipped && (
+          <div className="p-4 pb-2">
+            <p className="text-muted-foreground bg-foreground/[0.04] rounded-md px-3 py-2 text-xs/relaxed">
+              {patchError ??
+                `${patch?.skipped} more untracked files are listed but not shown here.`}
+            </p>
+          </div>
+        )}
+        {lost && <LostDiffComments slug={slug} places={places} />}
+      </>
     ) : undefined;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {patch === null && !patchError ? (
+      {!read ? (
         <DocumentSkeleton label="Reading the diff" code />
       ) : (
-        <PatchView
-          patch={patch?.patch ?? ""}
-          counts={counts}
-          loadSides={loadSides}
-          diffStyle={diffStyle}
-          focus={focus}
-          header={notes}
-          fileLeading={fileLeading}
-          fileActions={fileActions}
-          preview={{
-            paths: previewPaths,
-            render: (path, previousPath) => (
-              <ChangesImage
-                slug={slug}
-                path={path}
-                previousPath={previousPath}
-                status={byPath.get(path)?.status}
-                refresh={patch}
-              />
-            ),
-          }}
-        />
+        <DiffCommentPlaces places={places}>
+          <PatchView
+            patch={text}
+            files={parsed}
+            lines={lines}
+            counts={counts}
+            loadSides={loadSides}
+            diffStyle={diffStyle}
+            focus={focus}
+            header={notes}
+            fileLeading={fileLeading}
+            fileActions={fileActions}
+            preview={{
+              paths: previewPaths,
+              render: (path, previousPath) => (
+                <ChangesImage
+                  slug={slug}
+                  path={path}
+                  previousPath={previousPath}
+                  status={byPath.get(path)?.status}
+                  refresh={patch}
+                />
+              ),
+            }}
+          />
+        </DiffCommentPlaces>
       )}
+      <DiffCommentsBar
+        slug={slug}
+        places={patch ? places : NOT_READ}
+        className="border-border h-10 shrink-0 border-t px-4"
+      />
       <RestoreDialog files={restoring} onClose={() => setRestoring(null)} />
     </div>
   );

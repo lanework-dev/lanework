@@ -150,7 +150,8 @@ async function gather(slug: string): Promise<ReadinessFacts> {
       readText(join(path, "AGENTS.md")),
       readText(join(path, "CLAUDE.md")),
       readText(join(path, ".mcp.json")),
-      hasLegacyReviews(path),
+      // Only a cloud board can import them.
+      record === LOCAL_RECORD ? false : hasLegacyReviews(path),
     ]);
     let repo: { remote: string | null; board: BoardLink } | undefined;
     if (record !== LOCAL_RECORD && project.id) {

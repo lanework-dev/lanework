@@ -158,7 +158,7 @@ const board = {
 
 async function openIssue(page: Page, taskId: string, title: string) {
   await page.goto(`app://lanework/w/cloud-project/issues/${taskId}`);
-  await expect(page.getByLabel("Card title")).toHaveValue(title);
+  await expect(page.getByLabel("Issue title")).toHaveValue(title);
 }
 
 test("a card's streams render as a work breakdown, wave by wave", async () => {

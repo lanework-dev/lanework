@@ -1,5 +1,3 @@
-import { Loading03Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "cn";
 import {
   useCallback,
@@ -9,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { CatalogModelPicker } from "#/components/shared/conversation/composer.model-selector";
 import {
   ListSkeleton,
@@ -896,14 +895,7 @@ export function JevSection() {
                 aria-describedby="jev-test-result"
                 onClick={() => void test()}
               >
-                {testing && (
-                  <HugeiconsIcon
-                    icon={Loading03Icon}
-                    className="size-3.5 animate-spin motion-reduce:animate-none"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                )}
+                {testing && <Spinner kind="scanning" className="size-3.5" />}
                 {testing ? "Asking…" : "Test connection"}
               </Button>
               {/* Always mounted: a live region must exist before its text

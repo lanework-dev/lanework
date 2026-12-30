@@ -1,3 +1,5 @@
+import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import type { TeamLead } from "#/../shared/orchestration";
 import {
   MarkdownBlocks,
@@ -128,6 +130,123 @@ export function PeerAvatar({
 }
 
 /**
+ * What a folded line says after its mark: who, the newest message in a few
+ * words, its time and a chevron, all on the line's middle.
+ */
+export function PeerLine({
+  name,
+  tone,
+  text,
+  card = null,
+  at,
+  open = false,
+}: {
+  name: string;
+  /** The colour `name` is in; the text's own when left out. */
+  tone?: string;
+  text: string;
+  card?: string | null;
+  at: string | null;
+  /** Unfolded under it: the chevron points down. */
+  open?: boolean;
+}) {
+  const time = at ? clock(at) : null;
+  return (
+    <>
+      <span className="min-w-0 flex-1 truncate">
+        <span className={cn("mr-2 font-medium", tone)}>{name}</span>
+        <span className="text-muted-foreground decoration-foreground/30 underline-offset-2 group-hover/peer-line:text-foreground group-hover/peer-line:underline group-focus-visible/peer-line:text-foreground group-focus-visible/peer-line:underline">
+          {text}
+        </span>
+      </span>
+      {card && (
+        <span className="bg-foreground/[0.06] text-muted-foreground shrink-0 rounded-md px-1.5 text-[length:calc(11px*var(--lw-font-scale,1))]">
+          {card}
+        </span>
+      )}
+      {time && (
+        <span className="text-muted-foreground group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground shrink-0 text-xs tabular-nums">
+          {time}
+        </span>
+      )}
+      <HugeiconsIcon
+        icon={ArrowRight01Icon}
+        className={cn(
+          "text-muted-foreground/80 group-hover/peer-line:text-foreground group-focus-visible/peer-line:text-foreground size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+          open && "rotate-90",
+        )}
+        strokeWidth={1.8}
+        aria-hidden="true"
+      />
+    </>
+  );
+}
+
+/**
+ * A message's text in bubbles of the class `bubble`, its cards beside them.
+ * BE-06: a titled message reads as its title, the text under it.
+ */
+export function PeerBody({ text, bubble }: { text: string; bubble: string }) {
+  const titled = splitSummary(text);
+  const body = titled?.text ?? text;
+  const segments = body.trim()
+    ? splitChatBlocks(parseMarkdown(body, { links: true }))
+    : [];
+  const leadingBlocks =
+    titled && segments[0]?.kind === "blocks" ? segments[0].blocks : null;
+  const trailingSegments = leadingBlocks ? segments.slice(1) : segments;
+  const box = cn(
+    "w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md px-3 py-2.5 [overflow-wrap:anywhere]",
+    bubble,
+  );
+  return (
+    <>
+      {titled && (
+        <div className={box}>
+          <p className="mb-1 text-[length:calc(14px*var(--lw-font-scale,1))] font-semibold [overflow-wrap:anywhere]">
+            {titled.summary}
+          </p>
+          {leadingBlocks && (
+            <MarkdownBlocks
+              blocks={leadingBlocks}
+              link={chatLink}
+              variant="chat"
+            />
+          )}
+        </div>
+      )}
+      {trailingSegments.map((segment, index) =>
+        segment.kind === "card" ? (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: parsed segments are positional and never reorder.
+            key={`card-${index}`}
+            className="w-full min-w-0"
+          >
+            <MarkdownBlocks
+              blocks={[segment.block]}
+              link={chatLink}
+              variant="chat"
+            />
+          </div>
+        ) : (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: parsed segments are positional and never reorder.
+            key={`blocks-${index}`}
+            className={box}
+          >
+            <MarkdownBlocks
+              blocks={segment.blocks}
+              link={chatLink}
+              variant="chat"
+            />
+          </div>
+        ),
+      )}
+    </>
+  );
+}
+
+/**
  * A message another Claude session on this machine sent into this
  * conversation (FE-169), drawn as a group chat's: the sender's avatar and
  * name, and a bubble in its colour on the left, across from the user's own
@@ -143,8 +262,6 @@ export function PeerTurnView({ turn, slug }: { turn: PeerTurn; slug: string }) {
   const tone = toneOf(lead?.id ?? toneKey);
   const bypass = turn.mode === "bypass" || turn.mode === "bypassPermissions";
   const time = clock(turn.at);
-  // BE-06: a titled message reads as its title, the text under it.
-  const titled = splitSummary(turn.text);
   return (
     <section
       aria-label={`Message from another Claude session, ${name}`}
@@ -186,70 +303,7 @@ export function PeerTurnView({ turn, slug }: { turn: PeerTurn; slug: string }) {
             </button>
           )}
         </div>
-        {(() => {
-          const body = titled?.text ?? turn.text;
-          const segments = body.trim()
-            ? splitChatBlocks(parseMarkdown(body, { links: true }))
-            : [];
-          const leadingBlocks =
-            titled && segments[0]?.kind === "blocks"
-              ? segments[0].blocks
-              : null;
-          const trailingSegments = leadingBlocks ? segments.slice(1) : segments;
-          return (
-            <>
-              {titled && (
-                <div
-                  className={cn(
-                    "w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md px-3.5 py-2.5 [overflow-wrap:anywhere]",
-                    tone.bubble,
-                  )}
-                >
-                  <p className="mb-1 text-[length:calc(14px*var(--lw-font-scale,1))] font-semibold [overflow-wrap:anywhere]">
-                    {titled.summary}
-                  </p>
-                  {leadingBlocks && (
-                    <MarkdownBlocks
-                      blocks={leadingBlocks}
-                      link={chatLink}
-                      variant="chat"
-                    />
-                  )}
-                </div>
-              )}
-              {trailingSegments.map((segment, index) =>
-                segment.kind === "card" ? (
-                  <div
-                    // biome-ignore lint/suspicious/noArrayIndexKey: parsed segments are positional and never reorder.
-                    key={`card-${index}`}
-                    className="w-full min-w-0"
-                  >
-                    <MarkdownBlocks
-                      blocks={[segment.block]}
-                      link={chatLink}
-                      variant="chat"
-                    />
-                  </div>
-                ) : (
-                  <div
-                    // biome-ignore lint/suspicious/noArrayIndexKey: parsed segments are positional and never reorder.
-                    key={`blocks-${index}`}
-                    className={cn(
-                      "w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md px-3.5 py-2.5 [overflow-wrap:anywhere]",
-                      tone.bubble,
-                    )}
-                  >
-                    <MarkdownBlocks
-                      blocks={segment.blocks}
-                      link={chatLink}
-                      variant="chat"
-                    />
-                  </div>
-                ),
-              )}
-            </>
-          );
-        })()}
+        <PeerBody text={turn.text} bubble={tone.bubble} />
       </div>
     </section>
   );

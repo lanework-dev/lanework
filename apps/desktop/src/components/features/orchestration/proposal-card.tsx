@@ -31,7 +31,7 @@ import {
 } from "#/../shared/orchestration";
 import { taskWaves } from "#/components/features/orchestration/run-steps.utils";
 import { useInstanceChoice } from "#/components/shared/accounts/instance-picker";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ModelMenu } from "#/components/shared/conversation/composer.menus";
 import {
   ListSkeleton,
@@ -925,7 +925,7 @@ export function ProposalCard({
               {planning ? (
                 // Still planning: the app's working mark, in the conductor's
                 // violet, where its icon will be; no word for it.
-                <OrbitSpinner className="text-tone-violet size-3 gap-px p-0" />
+                <Spinner className="text-tone-violet size-3" />
               ) : (
                 <HugeiconsIcon
                   icon={leadIcon(teamLead?.icon)}
@@ -952,7 +952,7 @@ export function ProposalCard({
                 <span>Proposal</span>
               )}
               {!planning && tasks.length > 0 && (
-                <span className="text-muted-foreground/70 shrink-0 tabular-nums normal-case tracking-normal">
+                <span className="text-muted-foreground shrink-0 tabular-nums normal-case tracking-normal">
                   {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
                   {waves.length > 1 ? `, ${waves.length} steps` : ""}
                 </span>

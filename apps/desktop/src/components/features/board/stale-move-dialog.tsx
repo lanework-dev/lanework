@@ -1,3 +1,4 @@
+import { ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { staleSentence } from "#/../shared/projects";
 import {
   AlertDialog,
@@ -33,7 +34,7 @@ export function StaleMoveDialog() {
       open={staleMove !== null}
       onOpenChange={(open) => !open && cancel()}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={ArrowRight02Icon}>
         <AlertDialogHeader>
           <AlertDialogTitle>Move to {to ?? "review"} anyway?</AlertDialogTitle>
           <AlertDialogDescription>

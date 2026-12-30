@@ -83,7 +83,7 @@ export function WorkerSetupCard({
 
   if (!hasFolder)
     return (
-      <SettingsCard className="px-4 py-3.5 opacity-60">
+      <SettingsCard className="px-4 py-3 opacity-60">
         <p className={HINT}>
           This project has no folder on this Mac, so runs cannot start workers
           here.
@@ -92,7 +92,7 @@ export function WorkerSetupCard({
     );
   if (!state)
     return (
-      <SettingsCard className="px-4 py-3.5">
+      <SettingsCard className="px-4 py-3">
         {error ? (
           <p role="alert" className="text-destructive text-xs">
             {error}
@@ -154,7 +154,7 @@ export function WorkerSetupCard({
 
   return (
     <SettingsCard>
-      <div className="flex flex-col gap-2 px-4 py-3.5">
+      <div className="flex flex-col gap-2 px-4 py-3">
         <label htmlFor={`${id}-copy`} className="text-sm font-medium">
           Files to copy
         </label>
@@ -189,7 +189,7 @@ export function WorkerSetupCard({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 px-4 py-3.5">
+      <div className="flex flex-col gap-2 px-4 py-3">
         <div className="flex items-center gap-2">
           <label htmlFor={`${id}-command`} className="text-sm font-medium">
             Setup command
@@ -217,7 +217,7 @@ export function WorkerSetupCard({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+      <div className="flex items-center justify-between gap-6 px-4 py-3">
         <div className="flex min-w-0 flex-col gap-1">
           <label htmlFor={`${id}-minutes`} className="text-sm font-medium">
             Time limit

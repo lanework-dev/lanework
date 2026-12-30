@@ -43,18 +43,30 @@ export function whose(
   return account && !account.isDefault ? `${name} (${account.label})` : name;
 }
 
+const CLOCK_PARTS = new Set(["hour", "minute", "dayPeriod"]);
+
 /**
  * A clock time in the user's locale: the time alone today, with the day and
- * the date on any other day ("Thu, Dec 10, 12:35 PM" in en-US).
+ * the date on any other day ("Thu, Dec 10, 12:35 PM" in en-US). The time
+ * itself never breaks over two lines.
  */
 export function formatTime(at: number, now: number): string {
   const date = new Date(at);
   const today = new Date(now).toDateString() === date.toDateString();
-  return new Intl.DateTimeFormat(undefined, {
+  const parts = new Intl.DateTimeFormat(undefined, {
     ...(today ? {} : { weekday: "short", month: "short", day: "numeric" }),
     hour: "numeric",
     minute: "2-digit",
-  }).format(date);
+  }).formatToParts(date);
+  // From the hour to its AM or PM, whichever the locale writes first.
+  const ofTime = parts.map(({ type }) => CLOCK_PARTS.has(type));
+  const first = ofTime.indexOf(true);
+  const last = ofTime.lastIndexOf(true);
+  return parts
+    .map(({ value }, index) =>
+      index > first && index < last ? value.replace(/\s/g, "\u00a0") : value,
+    )
+    .join("");
 }
 
 /** `count` and its unit, singular for one: "1 hour", "35 hours". */

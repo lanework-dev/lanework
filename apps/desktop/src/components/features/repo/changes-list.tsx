@@ -14,6 +14,7 @@
 //   are drawn. Every row is 22px, so where each one sits is arithmetic. A
 //   working tree with thousands of changes drew thousands of rows, each with
 //   its own tooltip, checkbox and store subscriptions, and froze the app.
+
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -27,6 +28,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   type RefObject,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -37,6 +39,7 @@ import {
   LIST_ACTION_ICON,
 } from "#/components/shared/common/list-search";
 import { SegmentedControl } from "#/components/shared/common/segmented-control";
+import { Spinner } from "#/components/shared/common/spinner";
 import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { splitPath } from "#/components/shared/diff/patch-view-file-header.utils";
 import { Counts } from "#/components/shared/repo/change-counts";
@@ -58,10 +61,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip";
-import { cn } from "#/lib/utils";
+import { PageContext } from "#/hooks/use-covered";
 import { type DiffStyle, useWorktree } from "#/stores/worktree";
 import { isFolderEntry, type WorktreeFile } from "../../../../shared/worktree";
 import { ChangeAgents } from "./change-agents";
+import { DiffCommentsBar } from "./diff-comments/diff-comments.bar";
 
 /** How many files a change list stands for: a folded folder is all of its. */
 function fileCount(files: WorktreeFile[]): number {
@@ -134,6 +138,7 @@ function FileRow({
 }) {
   const focus = useWorktree((state) => state.focus);
   const focusFile = useWorktree((state) => state.focusFile);
+  const onPage = useContext(PageContext);
   const { name } = splitPath(file.path);
   const mark = MARK[file.status];
   const active = focus?.path === file.path;
@@ -150,10 +155,11 @@ function FileRow({
     >
       <button
         type="button"
+        data-row={file.path}
         title={file.path}
-        onClick={() => focusFile(file.path)}
+        onClick={() => focusFile(file.path, onPage ? "page" : "panel")}
         style={{ paddingLeft: pad }}
-        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-[5px] rounded text-left text-xs outline-none focus-visible:ring-2"
+        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-1 rounded text-left text-xs leading-5.5 outline-none focus-visible:ring-2"
       >
         <FileTypeIcon path={file.path} className="size-3.5 shrink-0" />
         <span
@@ -233,7 +239,7 @@ function FolderRow({
         aria-label={`${shut ? "Expand" : "Collapse"} ${folder.path}`}
         onClick={onToggle}
         style={{ paddingLeft: pad }}
-        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-[5px] rounded text-left outline-none focus-visible:ring-2"
+        className="focus-visible:ring-accent-brand flex h-full min-w-0 flex-1 items-center gap-1 rounded text-left leading-5.5 outline-none focus-visible:ring-2"
       >
         {/* No chevron: open and closed folders already say it, and the
             folder's icon then lines up with its files' icons, as in
@@ -247,7 +253,7 @@ function FolderRow({
         {/* Truncated from the start, like the diff header: the end of a
             compacted chain is the part that says where you are. */}
         <span
-          className="text-muted-foreground min-w-0 flex-1 truncate text-left text-xs [direction:rtl]"
+          className="text-muted-foreground min-w-0 flex-1 truncate text-left text-xs leading-5.5 [direction:rtl]"
           title={folder.path}
         >
           <bdi>{folder.name}</bdi>
@@ -329,7 +335,7 @@ function SectionRow({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="text-muted-foreground hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded pl-1.5 text-left text-[length:calc(11px*var(--lw-font-scale,1))] font-medium outline-none focus-visible:ring-2"
+        className="text-muted-foreground hover:text-foreground focus-visible:ring-accent-brand flex min-w-0 flex-1 items-center gap-1.5 rounded pl-1.5 text-left text-[length:calc(11px*var(--lw-font-scale,1))] leading-5.5 font-medium outline-none focus-visible:ring-2"
       >
         <HugeiconsIcon
           icon={open ? ArrowDown01Icon : ArrowRight01Icon}
@@ -351,13 +357,18 @@ function SectionRow({
  * The Changes tab's controls, at the right end of the diff pane's own header
  * (FE-130/D11): how the diff is drawn.
  *
- * Nothing while there is no diff to draw. Refresh is in the list's header
+ * With no diff to draw, only the comments still waiting to be sent, whose own
+ * bar is under the diff. Refresh is in the list's header
  * row ({@link ChangesHeader}), beside what it reads, as Inbox keeps its
  * Refresh beside the list's search box. Stage All is the select-all box in
  * that row.
  */
 export function ChangesActions({ files }: { files: WorktreeFile[] }) {
-  if (!files.length) return null;
+  const slug = useWorktree((state) => state.slug);
+  if (!files.length)
+    return slug ? (
+      <DiffCommentsBar slug={slug} className="window-no-drag ml-auto" />
+    ) : null;
   return (
     <div className="window-no-drag ml-auto flex min-w-0 items-center gap-2">
       <ChangesDiffControls />
@@ -401,12 +412,16 @@ export function ChangesHeader({ files }: { files: WorktreeFile[] }) {
         onClick={() => void refresh()}
         className={LIST_ACTION}
       >
-        <HugeiconsIcon
-          icon={RefreshIcon}
-          strokeWidth={1.8}
-          aria-hidden="true"
-          className={cn(LIST_ACTION_ICON, loading && "animate-spin")}
-        />
+        {loading ? (
+          <Spinner kind="scanning" className={LIST_ACTION_ICON} />
+        ) : (
+          <HugeiconsIcon
+            icon={RefreshIcon}
+            strokeWidth={1.8}
+            aria-hidden="true"
+            className={LIST_ACTION_ICON}
+          />
+        )}
       </Button>
       {count > 0 && (
         <>

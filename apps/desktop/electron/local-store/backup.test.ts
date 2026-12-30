@@ -42,7 +42,9 @@ describe("before a migration", () => {
     migrateApp(db);
     db.exec("CREATE TABLE keepsake (x TEXT)");
     db.exec("INSERT INTO keepsake VALUES ('old row')");
-    // Back to the schema before the last step.
+    // Back to schema 5: undo every later step, newest first.
+    db.exec("DROP TABLE rules");
+    db.exec("DROP TABLE rule_deliveries");
     db.exec("ALTER TABLE mobile_devices DROP COLUMN send_needs_approval");
     db.exec("PRAGMA user_version = 5");
     migrateApp(db);

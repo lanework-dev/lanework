@@ -42,7 +42,7 @@ const FIX_FILE: Record<ReadinessFix, string> = {
 /** What each action's button does, said on the button. */
 const ACTION_LABEL: Record<ReadinessAction, string> = {
   "link-folder": "Link folder",
-  "import-cards": "Import cards",
+  "import-cards": "Import issues",
   "link-board": "Link here",
   "agent-settings": "Open Harness",
 };

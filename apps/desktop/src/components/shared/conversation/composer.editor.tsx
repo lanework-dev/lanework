@@ -212,6 +212,8 @@ export const ChipEditor = forwardRef<
     chipsVersion: number;
     readOnly?: boolean;
     placeholder: string;
+    /** Said in its place where the field is too narrow for all of it. */
+    shortPlaceholder?: string;
     label: string;
     className?: string;
     onChange: (text: string, caret: number) => void;
@@ -226,6 +228,7 @@ export const ChipEditor = forwardRef<
     chipsVersion,
     readOnly,
     placeholder,
+    shortPlaceholder = placeholder,
     label,
     className,
     onChange,
@@ -305,7 +308,7 @@ export const ChipEditor = forwardRef<
         span.className = cn(
           "mx-px inline-flex items-baseline gap-1 align-baseline font-medium select-all",
           part.chip.tone === "primary"
-            ? "text-primary"
+            ? "text-accent-brand"
             : part.chip.tone === "violet"
               ? "text-tone-violet"
               : part.chip.tone === "teal"
@@ -355,6 +358,7 @@ export const ChipEditor = forwardRef<
         aria-readonly={readOnly || undefined}
         aria-placeholder={placeholder}
         data-placeholder={placeholder}
+        data-short-placeholder={shortPlaceholder}
         data-empty={value === "" || undefined}
         contentEditable={readOnly ? "false" : "plaintext-only"}
         suppressContentEditableWarning
@@ -390,6 +394,7 @@ export const ChipEditor = forwardRef<
         className={cn(
           "relative break-words whitespace-pre-wrap outline-none",
           "data-[empty]:before:text-muted-foreground data-[empty]:before:pointer-events-none data-[empty]:before:absolute data-[empty]:before:max-w-[calc(100%-0.75rem)] data-[empty]:before:truncate data-[empty]:before:content-[attr(data-placeholder)]",
+          "@max-[24rem]/field:data-[empty]:before:content-[attr(data-short-placeholder)]",
           className,
         )}
       />

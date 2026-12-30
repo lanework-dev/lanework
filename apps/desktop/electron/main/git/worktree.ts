@@ -21,6 +21,7 @@ import {
   type CommitHistory,
   type CommitMode,
   type CommitSummary,
+  type FileCommitSummary,
   type FileListing,
   type FileSide,
   type FileView,
@@ -41,6 +42,8 @@ import {
   type WorktreeState,
 } from "../../../shared/worktree";
 import { inPool } from "../in-pool";
+import { followFile } from "./file-history";
+import { githubRepo, listRemotes } from "./remote";
 import {
   GitMissingError,
   type GitProgress,
@@ -533,7 +536,7 @@ async function headCommit(top: string, head: boolean) {
 
 export async function status(top: string): Promise<WorktreeState> {
   const { branch, entries, head } = await readEntries(top);
-  const [numstat, last, names] = await Promise.all([
+  const [numstat, last, remoteList] = await Promise.all([
     entries.some((entry) => entry.status !== "untracked")
       ? out(top, [
           "diff",
@@ -545,8 +548,9 @@ export async function status(top: string): Promise<WorktreeState> {
         ]).then(parseNumstat)
       : Promise.resolve(new Map()),
     headCommit(top, head),
-    remotes(top),
+    listRemotes(top),
   ]);
+  const names = remoteList.map(({ name }) => name);
   const ahead = head ? await unpushedCount(top, names) : 0;
 
   // The first untracked files are read for their line counts, a few at a
@@ -585,6 +589,7 @@ export async function status(top: string): Promise<WorktreeState> {
     files,
     head: last,
     remotes: names,
+    github: remoteList.some(({ url }) => githubRepo(url) !== null),
     unpushed: ahead,
   };
 }
@@ -746,6 +751,50 @@ export async function commit(
 }
 
 /**
+ * Make a branch at HEAD and switch to it, changes and all (FE-279).
+ *
+ * `--no-track`: `branch.autoSetupMerge` may otherwise make it follow the
+ * branch it came from, and a later plain push would go there.
+ *
+ * NOTE: The caller has checked the name; see `ship-git.ts`.
+ */
+export async function createBranch(top: string, name: string): Promise<void> {
+  await write(top, ["switch", "--no-track", "-c", name], { timeout: 60_000 });
+}
+
+/**
+ * Push one branch to the branch of the same name on `remote` (FE-279).
+ *
+ * NOTE: Both sides are written out in full, so `push.default`, the upstream
+ * and `remote.<name>.push` have no say in where it lands. The two flags undo
+ * config that would send more than it: tags with `push.followTags`, and
+ * submodules' branches with `push.recurseSubmodules`. Nothing here forces;
+ * git refuses a push that would drop a commit.
+ *
+ * The caller has checked the remote and the branch; see `ship-git.ts`.
+ */
+export async function pushBranch(
+  top: string,
+  remote: string,
+  branch: string,
+): Promise<void> {
+  await gitWriteStream(
+    top,
+    [
+      "push",
+      "--progress",
+      "--no-follow-tags",
+      "--recurse-submodules=no",
+      "--set-upstream",
+      "--",
+      remote,
+      `refs/heads/${branch}:refs/heads/${branch}`,
+    ],
+    { timeout: 180_000, env: networkEnv() },
+  );
+}
+
+/**
  * The environment every call that talks to a remote runs in.
  *
  * NOTE: Never a prompt. No terminal is behind this process, so git asking for
@@ -753,7 +802,7 @@ export async function commit(
  * Failing says what is wrong instead. `GIT_EDITOR` is set for the same reason:
  * a pull that merges must not open an editor nobody sees.
  */
-function networkEnv(): NodeJS.ProcessEnv {
+export function networkEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
@@ -762,7 +811,7 @@ function networkEnv(): NodeJS.ProcessEnv {
   };
 }
 
-async function remotes(top: string): Promise<string[]> {
+export async function remotes(top: string): Promise<string[]> {
   return (await out(top, ["remote"]))
     .split("\n")
     .map((name) => name.trim())
@@ -916,6 +965,37 @@ export async function log(top: string, skip: number): Promise<CommitHistory> {
   return {
     commits: commits.slice(0, HISTORY_PAGE),
     more: commits.length > HISTORY_PAGE,
+  };
+}
+
+/**
+ * The newest `limit` commits of one file on HEAD, across its renames, for
+ * View History (FE-282).
+ *
+ * NOTE: A rename that is staged and not committed is followed too: HEAD knows
+ * the file only by its old name, and "no commits" would be wrong.
+ */
+export async function fileLog(
+  top: string,
+  path: string,
+  limit: number,
+): Promise<{ commits: Omit<FileCommitSummary, "cards">[]; more: boolean }> {
+  let [found, ahead] = await Promise.all([
+    followFile(top, path, limit),
+    unpushed(top),
+  ]);
+  if (!found.commits.length) {
+    const entry = (await readEntries(top)).entries.find(
+      (file) => file.path === path,
+    );
+    if (entry?.previousPath)
+      found = await followFile(top, entry.previousPath, limit);
+  }
+  return {
+    commits: found.commits.map((commit) =>
+      ahead.has(commit.sha) ? { ...commit, unpushed: true } : commit,
+    ),
+    more: found.more,
   };
 }
 

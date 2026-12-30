@@ -1,5 +1,4 @@
 import {
-  Loading03Icon,
   MessageMultiple01Icon,
   PlayIcon,
   StopIcon,
@@ -20,7 +19,7 @@ import {
 } from "#/components/shared/agents/conversation-facts";
 import type { Fact } from "#/components/shared/agents/facts";
 import { useConversationFacts } from "#/components/shared/agents/use-agent-facts";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
 import {
   WINDOW_TITLE,
@@ -186,7 +185,7 @@ export function AgentView() {
             <EmptyTitle>This agent is not running</EmptyTitle>
             <EmptyDescription>
               It was stopped, or the app was restarted. Pick its conversation in
-              the Agents group to resume it.
+              Sessions to resume it.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -208,7 +207,7 @@ export function AgentView() {
       <WindowTitlebar className="relative gap-2.5">
         {working ? (
           <span role="img" aria-label="Working" className="flex shrink-0">
-            <OrbitSpinner className="text-foreground size-[13px]" />
+            <Spinner className="text-foreground size-[13px]" />
           </span>
         ) : (
           <TerminalKindIcon kind={agent} className="size-[13px] shrink-0" />
@@ -324,12 +323,7 @@ export function AgentView() {
             role="status"
             className="bg-background absolute inset-0 flex flex-col items-center justify-center gap-3"
           >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="text-muted-foreground size-5 animate-spin motion-reduce:animate-none"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            <Spinner kind="reading" className="text-muted-foreground size-5" />
             <span className="text-muted-foreground text-xs">
               Starting {label}…
             </span>
@@ -341,19 +335,19 @@ export function AgentView() {
           mid-task throws away what it was doing; stopping an idle one costs
           nothing, since its conversation is on disk and resumes. */}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Stop {label} while it is working?
             </AlertDialogTitle>
             <AlertDialogDescription>
               Whatever it is doing now is interrupted. The conversation is kept
-              and can be resumed from the Agents group.
+              and can be resumed from Sessions.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it running</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void end()}>
+            <AlertDialogAction onClick={() => void end()}>
               Stop
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -124,8 +124,88 @@ The new agent knows only the block, about 16 KB at most. For anything that has
 to be exact (the code as it is now, a test's output) it reads the files and
 runs the commands again, as the block tells it to.
 
+## The roll-over: same agent, fresh session (BE-80)
+
+A conductor on Claude, the Assistant included, moves to a fresh Claude session
+by itself before its context fills up, so its chat never has to be wrapped up.
+It is the same thread link as a switch, marked `rolled`. The setting for it is
+Settings → Power saver → Conductors, "Continue in a fresh session" (`rollOver`,
+on by default).
+
+| Part | Path | Does |
+| --- | --- | --- |
+| The roll | `electron/main/conversation/conductor-roll.ts` | `rollBusy`: the only place that says what idle is. `ConductorRolls`: when, the steps, the ways back |
+| The gate | `electron/main/conversation/thread-gate.ts` | Holds what is sent to a thread while it moves, then sends it to the newest session, once |
+| The texts | `shared/conductor-roll.ts` | The ask, the first message of the new session, and what hides both |
+| Divider | `src/components/features/conversation/turn-view.roll.tsx` | A thin line, "Fresh session" and the time on it; press it to read the handoff |
+
+1. Main looks every 30 seconds, with or without a window. A chat is due when
+   its newest session is past 70% of where Claude compacts, it has been idle
+   for 3 minutes, and nothing is typed in its composer.
+2. The thread's gate closes. The old session writes a handoff of up to 4,000
+   characters, in a turn nobody sees.
+3. A new session starts with a conductor's first message (rules, notes,
+   ledger), the handoff, and the last 6 messages word for word. It answers
+   once, also unseen.
+4. Idle is checked again. Only then is the link recorded, the old session
+   closed and the gate opened.
+
+**A message always wins.** One that arrives during 2 or 3 calls the roll off
+and is answered by the old session. One that arrives during 4 goes to the new
+session. **Any failure** (no handoff, no start, no answer) leaves the old
+session as it was, and Claude compacts it as it always did; the roll is tried
+again once the context has grown by 5% of the compaction point. Every step has
+a time limit, the move itself too: past it, a link not on disk yet is taken
+back at once and never made later, so the links alone say which session is the
+newest. The gate opens only once a stopped process has really exited.
+
+**A message from another session** that Claude runs right after the handoff
+calls the roll off too: that turn is shown, and may ask for permission.
+
+**The unseen turns use no tools.** Main refuses them through a `PreToolUse`
+hook Claude asks before every tool, in every permission mode and over any allow
+rule. The handoff turn may only write the conductor's memory. A usage limit met
+by another session never marks an unseen turn as stopped work.
+
+**No two rolls without a real turn between them** (from the user, a report or
+another session), and none while the fill is unknown.
+
+**The rail's actions cover the whole thread**, a switched one too. Open in
+terminal, and the account a chat uses, follow the newest session. Archive,
+Restore, Delete and Remove act on every session, or on none with an error
+(`electron/main/terminal/thread-files.ts`, `thread-rail.ts`).
+
+- Archive, Delete and Remove hold the gate while they act. They are refused
+  while a session of the chat works; an idle one's process ends first, since it
+  would write its transcript again.
+- An agent's `archive_chats` takes the whole chat too, whichever session it
+  names. It never calls a roll off: it is refused. The dialog shows the chat's
+  title, its newest date and how many sessions it has.
+- A session with no file left is passed over; one that cannot be read stops
+  the action before anything moves. Restore clears every session's archived
+  mark, also of those with no file.
+- A session OpenCode runs has no archive, so such a chat cannot be archived. One
+  archived in part by an earlier version can still be restored, or its archived
+  part deleted.
+
+**"Working" is the engine's word** where Lanework has one: Claude Code closes a
+turn in its transcript only when a Stop hook ran, and writes nothing after a
+`/compact`. Read alone, an idle chat looked busy. An idle engine closes only a
+turn whose answer is finished in the transcript (`markTurnCut`): a turn Claude
+starts by itself when a background task ends is not told to the engine before
+its first answer, and a last line may be written after the engine heard the
+end.
+
+**Long threads.** The chat reads back to the newest roll-over that leaves a
+full page after it, and earlier sessions only when the user scrolls up. Find in
+chat, the facts and the phone still read every session. The session search
+gives a match in any session of a thread to its chat, once.
+
 ## Not covered yet
 
+- Conductors on Codex and OpenCode, ordinary sessions and run workers do not
+  roll over.
+- The floors that hold a retry back are in memory: a restart forgets them.
 - A chain through OpenCode has not been tried end to end.
 - A middle session whose transcript is gone leaves only its divider.
 - A thread's summary and latest proposal read the whole chain on each call;

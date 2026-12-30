@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isPageFile } from "#/../shared/browser";
 import type { ImagePreview } from "#/../shared/conversation";
 import type { PickedFolder } from "#/../shared/projects";
 import { type FileMatch, opensByDefault } from "#/../shared/worktree";
@@ -25,6 +26,7 @@ import { FileTypeIcon } from "#/components/shared/diff/diff-icons";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "#/components/ui/dialog";
 import { Skeleton } from "#/components/ui/skeleton";
+import { openPageFile } from "#/stores/browser";
 import { useFiles } from "#/stores/files";
 import { useSidePane } from "#/stores/side-pane";
 import { MissingFile } from "./file-opener.missing";
@@ -44,6 +46,8 @@ const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
  *   closest first. A match in another linked folder opens in that folder; one
  *   in the conversation's own worktree opens its copy, read only. A folder
  *   (an `.app` bundle, a build output) opens in Finder instead.
+ * - An .html file opens as a page in the Browser tab (FE-290), unless a line
+ *   is named or its code is asked for.
  * - An image chip on a tool call opens the lightbox directly on Cmd/Ctrl-click
  *   or from its context menu (`ImageViewerContext`).
  * - An image drawn in place (a reply's `![alt](path)`, a generated image)
@@ -81,6 +85,7 @@ export function FileOpenerProvider({
   const [choices, setChoices] = useState<{
     matches: FileMatch[];
     line?: number;
+    as?: "code";
     folders: PickedFolder[];
   } | null>(null);
   const [selected, setSelected] = useState(0);
@@ -136,7 +141,7 @@ export function FileOpenerProvider({
 
   /** Opens one match: in Files, in the worktree's read-only view, or Finder. */
   const go = useCallback(
-    (match: FileMatch, folders: PickedFolder[], line?: number) => {
+    (match: FileMatch, folders: PickedFolder[], line?: number, as?: "code") => {
       const surface = window.desktop?.worktree;
       if (!surface) return;
       // Files opens files; a folder (an `.app` bundle) shows in Finder.
@@ -147,6 +152,16 @@ export function FileOpenerProvider({
             ? surface.reveal(slug, dir, match.folder)
             : conversation && surface.sessionReveal(slug, conversation, dir);
         if (shown) void shown.catch((error: unknown) => console.warn(error));
+        return;
+      }
+      if (as !== "code" && line === undefined && isPageFile(match.path)) {
+        const { folder, path } = match;
+        openPageFile(
+          slug,
+          folder === "session" && conversation
+            ? { folder, conversation, path }
+            : { folder, path },
+        );
         return;
       }
       if (match.folder === "session") {
@@ -169,7 +184,7 @@ export function FileOpenerProvider({
   );
 
   const open = useCallback(
-    (path: string, line?: number) => {
+    (path: string, line?: number, as?: "code") => {
       const mine = ++latest.current;
       if (!window.desktop?.worktree) return lightbox(path, mine);
       void find(path).then(async ({ matches }) => {
@@ -178,11 +193,11 @@ export function FileOpenerProvider({
         const folders = await foldersFor(matches);
         if (mine !== latest.current) return;
         const [only] = matches;
-        if (only && matches.length === 1) return go(only, folders, line);
+        if (only && matches.length === 1) return go(only, folders, line, as);
         setAsked(path);
         setPreview(null);
         setSelected(0);
-        setChoices({ matches, line, folders });
+        setChoices({ matches, line, as, folders });
       });
     },
     [find, foldersFor, go, lightbox],
@@ -191,11 +206,11 @@ export function FileOpenerProvider({
   /** A match picked from the list. */
   const pick = (match: FileMatch) => {
     if (!choices) return;
-    const { folders, line } = choices;
+    const { folders, line, as } = choices;
     latest.current++;
     setAsked(null);
     setChoices(null);
-    go(match, folders, line);
+    go(match, folders, line, as);
   };
 
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -287,7 +302,18 @@ export function FileOpenerProvider({
   const images = useMemo((): ImageSource => {
     const read = new Map<string, ImagePreview>();
     const asking = new Map<string, Promise<ImagePreview>>();
+    const sent = new Map<string, string>();
     return {
+      sentCached: (turn, index) => sent.get(`${turn} ${index}`),
+      sent: async (turn, index) => {
+        const surface = window.desktop?.conversation;
+        if (!surface || !project || !conversation) return null;
+        const url = await surface
+          .sentImage(project, conversation, turn, index)
+          .catch(() => null);
+        if (url) sent.set(`${turn} ${index}`, url);
+        return url;
+      },
       cached: (path) => read.get(path),
       read: (path) => {
         const surface = window.desktop?.conversation;

@@ -5,6 +5,7 @@ import {
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import {
   Empty,
@@ -70,11 +71,11 @@ export function GitHubIssuesProblemState({
               disabled={checking}
               onClick={() => void check(slug)}
             >
-              <HugeiconsIcon
-                icon={Refresh01Icon}
-                className={checking ? "animate-spin" : undefined}
-                aria-hidden="true"
-              />
+              {checking ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon icon={Refresh01Icon} aria-hidden="true" />
+              )}
               {checking ? "Checking…" : "Check again"}
             </Button>
           )}

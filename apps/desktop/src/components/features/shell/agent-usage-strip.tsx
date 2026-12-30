@@ -1,6 +1,6 @@
 import { Refresh01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useLocation, useParams, useSearch } from "@tanstack/react-router";
+import { useLocation, useParams } from "@tanstack/react-router";
 import {
   type ReactNode,
   useEffect,
@@ -18,6 +18,7 @@ import {
   HarnessAccountLine,
   useHarnessAccounts,
 } from "#/components/shared/agents/harness-account";
+import { Spinner } from "#/components/shared/common/spinner";
 import { useChatAgent } from "#/components/shared/conversation/chat-agent";
 import { UsageBar } from "#/components/shared/terminal/usage-bar";
 import { Button } from "#/components/ui/button";
@@ -44,12 +45,12 @@ import {
   usageAgent,
   usageTone,
 } from "#/lib/agent-usage";
+import { ipcMessage } from "#/lib/ipc-error";
 import { cn } from "#/lib/utils";
 import { findDesktopSurface } from "#/server/desktop";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
 import { useEnabledHarnesses } from "#/stores/harness-enabled";
-import { useTerminal } from "#/stores/terminal";
 import {
   ANTIGRAVITY_QUOTA_GROUP_LABELS,
   ANTIGRAVITY_QUOTA_GROUPS,
@@ -75,41 +76,32 @@ let focusRefreshed = 0;
 /**
  * Whose usage the strip shows.
  *
- * The agent on screen in the main view (a running agent, a sub-agent's
- * conversation, or a chat), else the agent in the terminal panel's active
- * tab. Null for a shell, or nothing (FE-54/D1b).
+ * The agent on screen in the main view: a running agent or a chat. Null for
+ * any other page (FE-54/D1b).
  *
  * NOTE: The chat pages (`agents/chat/…`) say whose they are through
  * {@link useChatAgent}: a conversation its CLI's, the new page the one its
- * picked model runs on. Skip them and a chat shows no usage at all unless the
- * terminal panel happens to have that agent's tab active.
+ * picked model runs on.
  */
 function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
   const chat = useLocation({
     select: (location) => location.pathname.includes("/agents/chat/"),
   });
-  const { terminalId, sub } = useParams({ strict: false }) as {
+  const { terminalId } = useParams({ strict: false }) as {
     terminalId?: string;
-    sub?: string;
   };
-  const { agent: subAgent } = useSearch({ strict: false });
   const viewed = useAgentTerminals((state) =>
     terminalId
       ? state.sessions[project]?.find((entry) => entry.id === terminalId)?.kind
       : undefined,
   );
   const chatAgent = useChatAgent();
-  const tab = useTerminal((state) => {
-    const id = state.active[project];
-    return state.sessions[project]?.find((entry) => entry.id === id)?.kind;
-  });
   if (terminalId) return usageAgent(viewed);
-  if (sub) return usageAgent(subAgent);
   if (chat)
     return chatAgent === "antigravity"
       ? chatAgent
       : usageAgent(chatAgent ?? undefined);
-  return usageAgent(tab);
+  return null;
 }
 
 /**
@@ -120,9 +112,7 @@ function useUsageAgent(project: string): UsageAgent | "antigravity" | null {
  * the plan and ⟳.
  *
  * - Follows the session on screen: a Claude agent or chat shows Claude's
- *   usage, a Codex agent Codex's. The main view's agent first, else the
- *   panel's active tab. A shell, or no agent at all, shows nothing
- *   (FE-54/D1b).
+ *   usage, a Codex agent Codex's. No agent there shows nothing (FE-54/D1b).
  * - Claude's numbers come from its account and ⟳ asks Anthropic again.
  *   Codex's are only as fresh as its newest turn here, and ⟳ reads them again
  *   from this machine. OpenCode's are OpenCode Go's 5-hour, weekly and
@@ -232,11 +222,11 @@ export function AgentUsageStrip({ project }: { project: string }) {
             ? `${short} usage\n${resetText(session, now)}`
             : `${short} usage`)
         }
-        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
       >
         <AgentMark kind={view.agent} className="size-3 shrink-0" />
         {session === null ? (
-          <span className="opacity-70">{view.empty}</span>
+          <span>{view.empty}</span>
         ) : (
           <>
             <span className={cn(usageTone(clamp(session.usedPercent)).text)}>
@@ -278,14 +268,15 @@ export function AgentUsageStrip({ project }: { project: string }) {
               disabled={refreshing}
               onClick={() => void refresh()}
             >
-              <HugeiconsIcon
-                icon={Refresh01Icon}
-                className={cn(
-                  "size-3",
-                  refreshing && "animate-spin motion-reduce:animate-none",
-                )}
-                strokeWidth={2}
-              />
+              {refreshing ? (
+                <Spinner kind="scanning" className="size-3" />
+              ) : (
+                <HugeiconsIcon
+                  icon={Refresh01Icon}
+                  className="size-3"
+                  strokeWidth={2}
+                />
+              )}
             </Button>
           }
         />
@@ -446,10 +437,7 @@ function CodexResets({
       setSaid({ text: OUTCOME_TEXT[outcome], ok: outcome === "reset" });
     } catch (error) {
       setSaid({
-        text:
-          error instanceof Error && error.message
-            ? error.message
-            : "Codex could not use the reset.",
+        text: ipcMessage(error, "Codex could not use the reset. Try again."),
         ok: false,
       });
     } finally {
@@ -507,12 +495,7 @@ function CodexResets({
             </div>
             {using === credit.id ? (
               <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-[length:calc(11px*var(--lw-font-scale,1))]">
-                <HugeiconsIcon
-                  icon={Refresh01Icon}
-                  className="size-3 animate-spin motion-reduce:animate-none"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
+                <Spinner kind="sending" className="size-3" />
                 Applying…
               </span>
             ) : (
@@ -634,7 +617,7 @@ function ResetLabel({
   }, []);
 
   return (
-    <span className="inline-flex items-baseline opacity-70">
+    <span className="inline-flex items-baseline">
       resets&nbsp;
       <span
         className={cn(
@@ -789,11 +772,11 @@ function AntigravityUsage() {
         render={<button type="button" />}
         data-testid="antigravity-quota"
         aria-label={`Antigravity usage: ${summary}`}
-        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums transition-colors"
+        className="text-muted-foreground hover:bg-rail-hover hover:text-foreground aria-expanded:bg-rail-hover aria-expanded:text-foreground flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-5 whitespace-nowrap tabular-nums transition-colors"
       >
         <AgentMark kind="antigravity" className="size-3 shrink-0" />
         {session === null ? (
-          <span className="opacity-70">weekly</span>
+          <span>weekly</span>
         ) : (
           <>
             <span className={cn(usageTone(clamp(session.usedPercent)).text)}>
@@ -831,14 +814,15 @@ function AntigravityUsage() {
             disabled={refreshing}
             onClick={() => void refresh(true)}
           >
-            <HugeiconsIcon
-              icon={Refresh01Icon}
-              className={cn(
-                "size-3",
-                refreshing && "animate-spin motion-reduce:animate-none",
-              )}
-              strokeWidth={2}
-            />
+            {refreshing ? (
+              <Spinner kind="scanning" className="size-3" />
+            ) : (
+              <HugeiconsIcon
+                icon={Refresh01Icon}
+                className="size-3"
+                strokeWidth={2}
+              />
+            )}
           </Button>
         </div>
         {groups.map((entry) => (

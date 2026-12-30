@@ -46,11 +46,24 @@ export function claudeWorking(tail: Line[]): boolean {
   return claudeTurnVerdict(tail) ?? false;
 }
 
+/** Whether an assistant line holds nothing but thinking. */
+function onlyThinking(line: Line): boolean {
+  const content = (line.message as { content?: unknown } | undefined)?.content;
+  return (
+    Array.isArray(content) &&
+    content.length > 0 &&
+    content.every((part) => /thinking$/.test(String(part?.type)))
+  );
+}
+
 /**
  * What {@link claudeWorking} reads in `tail`, or null when no line of it
  * decides: only bookkeeping, which says nothing of the turn.
+ *
+ * @param answered A finished answer ends the turn, without its closing line:
+ *   for a turn the CLI's own process says is over.
  */
-function claudeTurnVerdict(tail: Line[]): boolean | null {
+function claudeTurnVerdict(tail: Line[], answered = false): boolean | null {
   for (let at = tail.length - 1; at >= 0; at--) {
     const line = tail[at] as Line;
     if (line.isSidechain) continue;
@@ -73,10 +86,17 @@ function claudeTurnVerdict(tail: Line[]): boolean | null {
       // `end_turn` alone is not the end: the closing system line follows it.
       if (stop === "tool_use" || stop === null || stop === undefined)
         return true;
+      // Its thinking is a line of its own, before the one with the answer.
+      if (answered) return onlyThinking(line);
       continue;
     }
     if (line.type === "user") {
       if (line.isMeta) continue;
+      // NOTE: A compaction's summary is a user line nobody waits on (BE-75).
+      // After a `/compact` nothing follows it, and it read as a prompt until
+      // the file went stale. What came before it decides: a turn compacted
+      // midway is still open.
+      if (line.isCompactSummary === true) continue;
       const content = (line.message as { content?: unknown } | undefined)
         ?.content;
       const text =
@@ -92,7 +112,10 @@ function claudeTurnVerdict(tail: Line[]): boolean | null {
       // NOTE: A local command (`/model`, `/clear`, `!ls`) is written as a
       // user line wrapped in a tag, and never reaches the model: not a turn.
       // The same tell `typed()` uses for a title.
-      if (cliTagged(text)) continue;
+      // A background task's end is tagged too, and is a turn: the model
+      // answers it, and the process says nothing before its first answer.
+      const from = (line.origin as { kind?: unknown } | undefined)?.kind;
+      if (cliTagged(text) && from !== "task-notification") continue;
       return true;
     }
   }
@@ -721,13 +744,16 @@ const VERDICT_MAX = 16 * 1024 * 1024;
  * model after reading images ends in more than a CHUNK of lines that decide
  * nothing, or in one line longer than it: read alone, it looked finished,
  * and a conductor's banner called a running session done.
+ *
+ * @param answered As for {@link claudeTurnVerdict}.
  */
 export async function claudeWorkingAt(
   file: string,
   size: number,
   tail: Line[],
+  answered = false,
 ): Promise<boolean> {
-  const verdict = claudeTurnVerdict(tail);
+  const verdict = claudeTurnVerdict(tail, answered);
   if (verdict !== null) return verdict;
   // Never back past a cut-off turn (`cutOffAt`).
   const floor = cutOffAt(file, size) ?? 0;
@@ -741,6 +767,7 @@ export async function claudeWorkingAt(
       lines(await readRange(file, start, size - start), {
         head: start === floor,
       }),
+      answered,
     );
     if (wider !== null) return wider;
     if (start === floor) break;
@@ -755,11 +782,16 @@ export async function claudeWorkingAt(
  * Called on every exit of an engine's process: a turn that ended properly
  * reads idle and records nothing.
  *
+ * @param answered Claude only: the process is there and idle, so only a turn
+ *   whose answer is finished is over. One that ends in anything else has just
+ *   begun (the CLI starts a turn itself when a background task ends, and says
+ *   nothing before its first answer), or its last line is still to be written.
  * @returns Whether a cut was recorded.
  */
 export async function markTurnCut(
   file: string,
   agent: "claude" | "codex",
+  answered = false,
 ): Promise<boolean> {
   try {
     const { size } = await stat(file);
@@ -769,6 +801,8 @@ export async function markTurnCut(
         ? await codexTurnOpen(file, size, tail)
         : await claudeWorkingAt(file, size, tail);
     if (!working) return false;
+    if (answered && (await claudeWorkingAt(file, size, tail, true)))
+      return false;
     cuts.delete(file);
     cuts.set(file, size);
     if (cuts.size > CUTS_MAX) cuts.delete(cuts.keys().next().value as string);

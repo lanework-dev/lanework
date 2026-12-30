@@ -1,6 +1,20 @@
 import type { Turn } from "#/../shared/conversation";
 import { splitHandoffText, splitSummary } from "#/../shared/conversation";
+import { pickWords } from "#/../shared/pick";
 import { firstLine, textLines, turnText } from "#/lib/conversation-format";
+
+/**
+ * The folded line under `root` that turn `turnId` is in while it is not drawn
+ * itself (FE-301), or null. Sent a `beforematch`, it unfolds.
+ */
+export function foldHolding(
+  root: ParentNode,
+  turnId: string,
+): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
+    `[data-holds~="${CSS.escape(turnId)}"]`,
+  );
+}
 
 /** A TOC entry: a prompt, its answer's first line, and the next. */
 export interface PromptLine {
@@ -33,7 +47,7 @@ export function promptLines(turns: Turn[]): PromptLine[] {
         const text = splitHandoffText(turn.text)?.message ?? turn.text;
         // BE-06: a titled follow-up reads as its title.
         const titled = splitSummary(text);
-        return firstLine(titled?.summary ?? text) || "(attachment)";
+        return firstLine(titled?.summary ?? pickWords(text)) || "(attachment)";
       })(),
       reply: said[0] ?? "",
       more: said[1] ?? "",

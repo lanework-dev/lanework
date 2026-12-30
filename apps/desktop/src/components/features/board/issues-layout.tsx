@@ -1,17 +1,15 @@
 import {
   Outlet,
+  useMatch,
   useNavigate,
   useParams,
   useSearch,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { usePanelRef } from "react-resizable-panels";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "#/components/ui/resizable";
-import { usePersistedLayout } from "#/hooks/use-persisted-layout";
+import { ListDetail } from "#/components/shared/navigation/list-detail";
+import { useListDetail } from "#/hooks/use-list-detail";
+import { useReturnTo } from "#/hooks/use-return-to";
+import { isEmptyBoard } from "#/lib/board-view";
 import { parseIssueSearch } from "#/lib/issue-search";
 import { useBoard } from "#/stores/board";
 import { usePresencePoll } from "#/stores/board-presence";
@@ -38,12 +36,11 @@ export function IssuesLayout() {
 
   const focusMode = useLayout((state) => state.focusMode);
   const exitFocusMode = useLayout((state) => state.exitFocusMode);
-  const listRef = usePanelRef();
-
-  const { defaultLayout, onLayoutChanged } = usePersistedLayout(
-    "lanework:issues",
-    ["list", "detail"],
-  );
+  const onIndex = useMatch({
+    from: "/_app/w/$slug/issues/",
+    shouldThrow: false,
+  });
+  const { taskId = "new" } = useParams({ strict: false });
 
   // A move into Review or Done refused for evidence (FE-119/D3), whichever
   // control made it: open that card, where the checklist scrolls to the
@@ -51,6 +48,19 @@ export function IssuesLayout() {
   // card id, which the detail route resolves too.
   const navigate = useNavigate();
   const rawSearch = useSearch({ from: "/_app/w/$slug/issues" });
+  const returnTo = useReturnTo();
+  const control = useListDetail({
+    id: "lanework:issues",
+    open: onIndex ? null : taskId,
+    back: "Back to the issues",
+    onBack: () =>
+      returnTo({
+        to: "/w/$slug/issues",
+        params: { slug },
+        search: parseIssueSearch(rawSearch),
+      }),
+  });
+  const listRef = control.panelRef;
   const evidenceFocus = useBoard((state) => state.evidenceFocus);
   const clearEvidenceFocus = useBoard((state) => state.clearEvidenceFocus);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per refusal, with the filters as they are then
@@ -75,33 +85,33 @@ export function IssuesLayout() {
     else panel.expand();
   }, [focusMode, listRef]);
 
+  // Back on a narrow page's list: it has no toggle to leave the mode with.
+  const listOnly = control.narrow === true && !control.reading;
+  useEffect(() => {
+    if (focusMode && listOnly) exitFocusMode();
+  }, [focusMode, listOnly, exitFocusMode]);
+
+  // An empty board has nothing to list or to pick: the index's one empty
+  // state (`IssuesEmpty`) takes the whole screen. Writing the first issue
+  // brings the two panes.
+  const empty = useBoard((state) =>
+    state.view ? isEmptyBoard(state.view) : false,
+  );
+  if (onIndex && empty) return <Outlet />;
+
   return (
     <>
-      <ResizablePanelGroup
-        id="lanework:issues"
-        defaultLayout={defaultLayout}
-        onLayoutChanged={onLayoutChanged}
-      >
-        <ResizablePanel
-          id="list"
-          data-list-column=""
-          panelRef={listRef}
-          defaultSize="340px"
-          minSize="280px"
-          maxSize="45%"
-          collapsible
-          collapsedSize="0px"
-          groupResizeBehavior="preserve-pixel-size"
-        >
+      <ListDetail
+        control={control}
+        handle="Resize issue list"
+        collapsible
+        list={
           <aside aria-label="Issues" className="flex h-full min-h-0 flex-col">
             <IssuesList />
           </aside>
-        </ResizablePanel>
-        <ResizableHandle aria-label="Resize issue list" />
-        <ResizablePanel id="detail" minSize="40%">
-          <Outlet />
-        </ResizablePanel>
-      </ResizablePanelGroup>
+        }
+        detail={<Outlet />}
+      />
       {/* Every move off a Review lane asks here, whichever control made it. */}
       <RequestChangesDialog />
       <StaleMoveDialog />

@@ -3,7 +3,7 @@
 // here imports Electron or the conversation feature: the chains come in
 // through `RailThreads`, which the conversation view sets.
 import type { HarnessAgent } from "../../../shared/harness";
-import type { AgentSession } from "../../../shared/terminal";
+import type { AgentSession, TerminalAgent } from "../../../shared/terminal";
 
 /** One session of a thread, head first. */
 export interface RailThreadSession {
@@ -18,6 +18,70 @@ export interface RailThreads {
    * Answers from memory, without waiting.
    */
   chainOf: (id: string) => readonly RailThreadSession[];
+  /** Wait until nothing moves `id`'s thread to another session (BE-80). */
+  settle?: (id: string) => Promise<void>;
+  /**
+   * Keep `id`'s chat still while its files are moved: its idle processes
+   * end, and no message starts one until the answer is called. A CLI still
+   * running writes its transcript again where it was.
+   *
+   * @param by Messages paused in its queue go with it for the user, and
+   *   refuse an agent.
+   * @throws When a turn of it runs, or it is moving to another session.
+   */
+  hold?: (id: string, by: "user" | "agent") => Promise<() => void>;
+  /** Drop what joins `id`'s thread: its sessions are deleted for good. */
+  forget?: (id: string) => Promise<void>;
+}
+
+/**
+ * The threads the conversation view joined (`conversation.switchAgent`, a
+ * roll-over), once it registered: injected, so no reader of them imports it.
+ */
+let threads: RailThreads | null = null;
+
+/** Tell the rail, and whoever acts on one of its rows, of the threads. */
+export function setRailThreads(joined: RailThreads | null): void {
+  threads = joined;
+}
+
+/** What {@link setRailThreads} was told last. */
+export function railThreads(): RailThreads | null {
+  return threads;
+}
+
+/**
+ * The sessions a rail row stands for, head first: `id`'s whole thread, or
+ * itself alone. A row carries its head's id, and its newest session runs.
+ *
+ * NOTE: A damaged links file may join `id` to a head whose chain goes on
+ * elsewhere. What is done to `id` is then done to it alone: never to a
+ * thread it is not in.
+ */
+export function sessionsOfRow(
+  agent: HarnessAgent,
+  id: string,
+): readonly RailThreadSession[] {
+  const chain = threads?.chainOf(id) ?? [];
+  return chain.length > 1 && chain.some((part) => part.conversation === id)
+    ? chain
+    : [{ conversation: id, agent }];
+}
+
+/**
+ * The chat session `id` is a later part of, as the rail lists it (BE-80):
+ * by its first session. Null for a session that is a row itself.
+ */
+export function chatOfSession(
+  id: string,
+): { sessionId: string; harness: TerminalAgent } | null {
+  const chain = threads?.chainOf(id) ?? [];
+  if (!chain.some((part) => part.conversation === id)) return null;
+  const head = chain[0];
+  // Antigravity's sessions join no thread.
+  return head && head.conversation !== id && head.agent !== "antigravity"
+    ? { sessionId: head.conversation, harness: head.agent }
+    : null;
 }
 
 /** `{ agents }`: each agent of `chain` once, oldest first; none for one. */

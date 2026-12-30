@@ -39,6 +39,7 @@ import {
   broadcastChannels,
   type DesktopBroadcastApi,
 } from "../../shared/broadcast";
+import { browserChannels, type DesktopBrowserApi } from "../../shared/browser";
 import { type ChainEvent, chainChannels } from "../../shared/conductor-chains";
 import {
   conductorChannels,
@@ -50,6 +51,7 @@ import {
   type DesktopConnectorsApi,
 } from "../../shared/connectors";
 import {
+  type ChatActivityChange,
   type ConversationEvent,
   conversationChannels,
   type DesktopConversationApi,
@@ -70,7 +72,12 @@ import {
   type DesktopFsSearchApi,
   fsSearchChannels,
 } from "../../shared/fs-search";
-import { type DesktopGitApi, gitChannels } from "../../shared/git";
+import {
+  type DesktopGitApi,
+  type DesktopShipApi,
+  gitChannels,
+  shipChannels,
+} from "../../shared/git";
 import { type DesktopHandoffApi, handoffChannels } from "../../shared/handoff";
 import {
   type DesktopHarnessApi,
@@ -87,6 +94,7 @@ import {
   type InstructionChange,
   instructionChannels,
 } from "../../shared/instructions";
+import { type DesktopLinksApi, linkChannels } from "../../shared/links";
 import {
   type DesktopMemoryApi,
   type MemoryChange,
@@ -129,6 +137,7 @@ import {
   type PermissionsEvent,
   permissionsChannels,
 } from "../../shared/permissions";
+import { type DesktopPickApi, pickChannels } from "../../shared/pick";
 import {
   type DesktopProjectsApi,
   projectChannels,
@@ -148,6 +157,7 @@ import {
   type RoutinesPauseState,
   routinesChannels,
 } from "../../shared/routines";
+import { type DesktopRulesApi, ruleChannels } from "../../shared/rules";
 import { type DesktopStorageApi, storageChannels } from "../../shared/storage";
 import {
   type DesktopTerminalApi,
@@ -248,8 +258,8 @@ const worktree: DesktopWorktreeApi = {
     read(worktreeChannels.remove, slug, path, folder),
   status: (slug, folder) => read(worktreeChannels.status, slug, folder),
   patch: (slug) => read(worktreeChannels.patch, slug),
-  fileText: (slug, path, side) =>
-    read(worktreeChannels.fileText, slug, path, side),
+  fileText: (slug, path, side, folder) =>
+    read(worktreeChannels.fileText, slug, path, side, folder),
   fileImage: (slug, path, side) =>
     read(worktreeChannels.fileImage, slug, path, side),
   openImagePreview: (slug, path, side) =>
@@ -265,7 +275,14 @@ const worktree: DesktopWorktreeApi = {
   onSyncProgress: (listener) =>
     subscribe<SyncProgress>(worktreeChannels.syncProgress, listener),
   log: (slug, skip) => read(worktreeChannels.log, slug, skip),
-  show: (slug, sha) => read(worktreeChannels.show, slug, sha),
+  fileLog: (slug, path, limit, folder) =>
+    read(worktreeChannels.fileLog, slug, path, limit, folder),
+  commitCards: (slug, asks) => read(worktreeChannels.commitCards, slug, asks),
+  pathGit: (slug, path, folder, pull) =>
+    read(worktreeChannels.pathGit, slug, path, folder, pull),
+  ignore: (slug, path, target, folder) =>
+    read(worktreeChannels.ignore, slug, path, target, folder),
+  show: (slug, sha, folder) => read(worktreeChannels.show, slug, sha, folder),
   branches: (slug) => read(worktreeChannels.branches, slug),
   switchBranch: (slug, name) => read(worktreeChannels.switchBranch, slug, name),
   init: (slug, folder) => read(worktreeChannels.init, slug, folder),
@@ -287,8 +304,8 @@ const worktree: DesktopWorktreeApi = {
 const attention: DesktopAttentionApi = {
   markReportSeen: (project, runId) =>
     ipcRenderer.invoke(attentionChannels.markReportSeen, project, runId),
-  setProposals: (proposals) =>
-    ipcRenderer.invoke(attentionChannels.setProposals, proposals),
+  setCancelledPlans: (ids) =>
+    ipcRenderer.invoke(attentionChannels.setCancelledPlans, ids),
 };
 
 /** Settings → Notifications, and where a clicked one leads. */
@@ -297,9 +314,9 @@ const notifications: DesktopNotificationsApi = {
   set: (kind, delivery) =>
     ipcRenderer.invoke(notificationChannels.set, kind, delivery),
   test: () => ipcRenderer.invoke(notificationChannels.test),
-  reportLocation: (path) => {
+  reportLocation: (path, shown) => {
     void ipcRenderer
-      .invoke(notificationChannels.location, path)
+      .invoke(notificationChannels.location, path, shown)
       .catch(() => {});
   },
   onOpen: (listener) =>
@@ -480,8 +497,40 @@ const conversation: DesktopConversationApi = {
     ipcRenderer.invoke(conversationChannels.readToolCalls, project, id, tools),
   summary: (project, id) =>
     ipcRenderer.invoke(conversationChannels.summary, project, id),
+  projectMessages: (project) =>
+    ipcRenderer.invoke(conversationChannels.projectMessages, project),
+  setProjectMessages: (project, on) =>
+    ipcRenderer.invoke(conversationChannels.setProjectMessages, project, on),
   toolOutput: (project, id, call) =>
     ipcRenderer.invoke(conversationChannels.toolOutput, project, id, call),
+  sentImage: (project, id, turn, index) =>
+    ipcRenderer.invoke(
+      conversationChannels.sentImage,
+      project,
+      id,
+      turn,
+      index,
+    ),
+  turnDiff: (project, id, turn, path) =>
+    ipcRenderer.invoke(conversationChannels.turnDiff, project, id, turn, path),
+  sessionFiles: (project, id, sub, ask) =>
+    ipcRenderer.invoke(
+      conversationChannels.sessionFiles,
+      project,
+      id,
+      sub,
+      ask,
+    ),
+  dropSessionFiles: (ask) =>
+    ipcRenderer.invoke(conversationChannels.dropSessionFiles, ask),
+  sessionFileDiff: (project, id, sub, file) =>
+    ipcRenderer.invoke(
+      conversationChannels.sessionFileDiff,
+      project,
+      id,
+      sub,
+      file,
+    ),
   latestProposal: (project, id, leads) =>
     ipcRenderer.invoke(conversationChannels.latestProposal, project, id, leads),
   start: (request) => ipcRenderer.invoke(conversationChannels.start, request),
@@ -520,9 +569,26 @@ const conversation: DesktopConversationApi = {
   keep: (project, id, on) =>
     ipcRenderer.invoke(conversationChannels.keep, project, id, on),
   kept: (project) => ipcRenderer.invoke(conversationChannels.kept, project),
+  runningChats: () => ipcRenderer.invoke(conversationChannels.runningChats),
+  runningMemory: () => ipcRenderer.invoke(conversationChannels.runningMemory),
+  stopIdle: (project, id) =>
+    ipcRenderer.invoke(conversationChannels.stopIdle, project, id),
+  stopAllIdle: () => ipcRenderer.invoke(conversationChannels.stopAllIdle),
+  onRunningChanged: (listener) =>
+    subscribe<null>(conversationChannels.runningChanged, () => listener()),
+  followActivity: () => ipcRenderer.invoke(conversationChannels.followActivity),
+  unfollowActivity: () =>
+    ipcRenderer.invoke(conversationChannels.unfollowActivity),
+  onActivityChanged: (listener) =>
+    subscribe<ChatActivityChange>(
+      conversationChannels.activityChanged,
+      listener,
+    ),
   power: () => ipcRenderer.invoke(conversationChannels.powerGet),
   setPower: (settings) =>
     ipcRenderer.invoke(conversationChannels.powerSet, settings),
+  setTyping: (project, id, typing) =>
+    ipcRenderer.invoke(conversationChannels.typing, project, id, typing),
   engineState: (project, id) =>
     ipcRenderer.invoke(conversationChannels.engineState, project, id),
   contextUsage: (project, id, live = true) =>
@@ -902,6 +968,19 @@ const memory: DesktopMemoryApi = {
     subscribe<MemoryChange>(memoryChannels.changed, listener),
 };
 
+/** The rules agents are given (PD-14): main checks each call and saves. */
+const rules: DesktopRulesApi = {
+  list: (project) => ipcRenderer.invoke(ruleChannels.list, project),
+  check: (project, save) =>
+    ipcRenderer.invoke(ruleChannels.check, project, save),
+  save: (project, save) => ipcRenderer.invoke(ruleChannels.save, project, save),
+  dismiss: (project, id) =>
+    ipcRenderer.invoke(ruleChannels.dismiss, project, id),
+  export: (project, id) => ipcRenderer.invoke(ruleChannels.export, project, id),
+  onChange: (listener) =>
+    subscribe<null>(ruleChannels.changed, () => listener()),
+};
+
 /** What a project's agents are told: read-only, by an id main minted. */
 const instructions: DesktopInstructionsApi = {
   list: (project) => ipcRenderer.invoke(instructionChannels.list, project),
@@ -1005,6 +1084,22 @@ const git: DesktopGitApi = {
   issues: (slug, refresh) =>
     ipcRenderer.invoke(gitChannels.issues, slug, refresh === true),
   issue: (slug, number) => ipcRenderer.invoke(gitChannels.issue, slug, number),
+};
+
+/**
+ * Ship (FE-279): a project's branch, from its changes to the merge.
+ *
+ * Every write carries what the screen showed; main checks it again first.
+ */
+const ship: DesktopShipApi = {
+  branch: (slug) => read(shipChannels.branch, slug),
+  github: (slug) => read(shipChannels.github, slug),
+  startBranch: (slug, from, name) =>
+    read(shipChannels.startBranch, slug, from, name),
+  commit: (slug, request) => read(shipChannels.commit, slug, request),
+  push: (slug, request) => read(shipChannels.push, slug, request),
+  openPull: (slug, request) => read(shipChannels.openPull, slug, request),
+  merge: (slug, request) => read(shipChannels.merge, slug, request),
 };
 
 /**
@@ -1537,11 +1632,18 @@ const permissions: DesktopPermissionsApi = {
     ),
 };
 
-/** FE-235: a Bash card's `git add` preview: three ids, nothing else. */
+/** What a permission card would do (FE-235, FE-293): three ids, nothing else. */
 const permissionPreview: DesktopPermissionPreviewApi = {
   adds: (project, conversation, requestId) =>
     ipcRenderer.invoke(
       permissionPreviewChannels.adds,
+      project,
+      conversation,
+      requestId,
+    ),
+  edit: (project, conversation, requestId) =>
+    ipcRenderer.invoke(
+      permissionPreviewChannels.edit,
       project,
       conversation,
       requestId,
@@ -1619,6 +1721,63 @@ const broadcast: DesktopBroadcastApi = {
     ),
 };
 
+const links: DesktopLinksApi = {
+  get: () => ipcRenderer.invoke(linkChannels.get),
+  set: (target) => ipcRenderer.invoke(linkChannels.set, target),
+  openOutside: (url) => ipcRenderer.invoke(linkChannels.openOutside, url),
+  onFellBack: (listener) => subscribe(linkChannels.fellBack, listener),
+};
+
+/** The Browser tabs (FE-286): main owns the pages, and these name a tab. */
+const browser: DesktopBrowserApi = {
+  attach: (page) => ipcRenderer.invoke(browserChannels.attach, page),
+  navigate: (tab, url) =>
+    ipcRenderer.invoke(browserChannels.navigate, tab, url),
+  act: (tab, action) => ipcRenderer.invoke(browserChannels.act, tab, action),
+  pick: (tab) => ipcRenderer.invoke(browserChannels.pick, tab),
+  cancelPick: (tab) => ipcRenderer.invoke(browserChannels.cancelPick, tab),
+  clear: () => ipcRenderer.invoke(browserChannels.clear),
+  setProject: (slug) => ipcRenderer.invoke(browserChannels.setProject, slug),
+  watch: (tab, still) => ipcRenderer.invoke(browserChannels.watch, tab, still),
+  control: (tab, taken) =>
+    ipcRenderer.invoke(browserChannels.control, tab, taken),
+  refName: (conversation, ref, card) =>
+    ipcRenderer.invoke(browserChannels.refName, conversation, ref, card),
+  agentsAllowed: () => ipcRenderer.invoke(browserChannels.agentsAllowed),
+  allowAgents: (on) => ipcRenderer.invoke(browserChannels.allowAgents, on),
+  onPage: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.page, (args) =>
+      listener(...args),
+    ),
+  onOpenTab: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.openTab, (args) =>
+      listener(...args),
+    ),
+  onKey: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.key, (args) =>
+      listener(...args),
+    ),
+  onPressed: (listener) => subscribe(browserChannels.pressed, () => listener()),
+  onDownloadRefused: (listener) =>
+    subscribe(browserChannels.downloadRefused, () => listener()),
+  onClearing: (listener) => subscribe(browserChannels.clearing, listener),
+  onAgent: (listener) =>
+    subscribe<Parameters<typeof listener>>(browserChannels.agent, (args) =>
+      listener(...args),
+    ),
+  onAgentTab: (listener) => subscribe(browserChannels.agentTab, listener),
+  onAgentCursor: (listener) =>
+    subscribe<Parameters<typeof listener>>(
+      browserChannels.agentCursor,
+      (args) => listener(...args),
+    ),
+};
+
+/** Pick (FE-280): main refuses it in a release. */
+const pick: DesktopPickApi = {
+  copy: (rect, hints) => ipcRenderer.invoke(pickChannels.copy, rect, hints),
+};
+
 const desktop: DesktopApi = {
   getAppInfo: () => ipcRenderer.invoke(channels.appInfo),
   setTheme: (source) => ipcRenderer.invoke(channels.setTheme, source),
@@ -1631,6 +1790,7 @@ const desktop: DesktopApi = {
   auth,
   projects,
   git,
+  ship,
   worktree,
   terminal: createTerminal(),
   conversation,
@@ -1648,6 +1808,7 @@ const desktop: DesktopApi = {
   readiness,
   harness,
   memory,
+  rules,
   instructions,
   agentSetup,
   agentConfig,
@@ -1663,5 +1824,8 @@ const desktop: DesktopApi = {
   autonomy,
   assistant,
   broadcast,
+  browser,
+  links,
+  pick,
 };
 contextBridge.exposeInMainWorld("desktop", desktop);

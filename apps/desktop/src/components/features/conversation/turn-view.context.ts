@@ -27,6 +27,16 @@ export const QuoteOpener = createContext<
 >(null);
 
 /**
+ * The exchanges with other projects that are unfolded (FE-301), by the ids of
+ * their messages. Held above the turns, not by each line: a line moves up as
+ * an older page brings its first message in, and stays open.
+ */
+export const ExchangeFolds = createContext<{
+  opened: ReadonlySet<string>;
+  set: (messages: string[], open: boolean) => void;
+}>({ opened: new Set(), set: () => {} });
+
+/**
  * The Assistant's chat drawn as a messenger (FE-213): bubbles either side,
  * the Assistant's mark beside its own. Null everywhere else: the work view.
  */

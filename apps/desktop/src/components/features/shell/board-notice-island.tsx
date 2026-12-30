@@ -26,7 +26,7 @@ import type { BoardConflict } from "../../../../shared/projects";
 
 /** How long a notice stays open before it folds into its pill (FE-63/D2a). */
 const OPEN_MS = 5000;
-const CONFLICT_TITLE = "Someone else changed this card";
+const CONFLICT_TITLE = "Someone else changed this issue";
 
 /**
  * The service's own words for a lost race, as a sentence, or "" when they
@@ -149,7 +149,7 @@ export function BoardNoticeIsland() {
     if (alert) announceIsland(alert, "assertive");
   }, [alert]);
   const raced = conflict
-    ? "Your change was not applied: the card changed on the board."
+    ? "Your change was not applied: the issue changed on the board."
     : "";
   const saved = offline ? "Offline: changes to this board will not save." : "";
   const said = useRef({ raced: "", saved: "" });

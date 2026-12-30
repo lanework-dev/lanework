@@ -14,6 +14,10 @@ import {
   MarkdownBody,
 } from "#/components/shared/common/markdown-body";
 import { InstructionsMessage } from "#/components/shared/instructions/instructions-message";
+import {
+  BackHeader,
+  BackToList,
+} from "#/components/shared/navigation/list-detail";
 import { useSettingsProject } from "#/components/shared/settings/project-picker";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
@@ -65,19 +69,25 @@ export function InstructionDetail() {
 
   if (list && !file)
     return (
-      <InstructionsMessage
-        title="This file is no longer read"
-        description="Neither agent reads it for this project any more."
-      />
+      <BackHeader>
+        <InstructionsMessage
+          title="This file is no longer read"
+          description="Neither agent reads it for this project any more."
+        />
+      </BackHeader>
     );
   if (!opened)
-    return error ? (
-      <InstructionsMessage
-        alert
-        title="Could not open this file"
-        description={error}
-      />
-    ) : null;
+    return (
+      <BackHeader>
+        {error && (
+          <InstructionsMessage
+            alert
+            title="Could not open this file"
+            description={error}
+          />
+        )}
+      </BackHeader>
+    );
 
   const shown = file ?? opened.file;
   const title = shown.name === shown.path ? shortPath(shown.path) : shown.name;
@@ -172,6 +182,7 @@ export function InstructionDetail() {
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
       <header className="window-drag-region border-sidebar-border flex h-11 shrink-0 items-center gap-2 border-b ps-6 pe-4">
+        <BackToList className="-ml-3" />
         <h1
           className="min-w-0 truncate text-[length:calc(13px*var(--lw-font-scale,1))] font-medium"
           title={title}

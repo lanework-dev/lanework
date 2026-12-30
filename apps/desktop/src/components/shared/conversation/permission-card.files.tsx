@@ -1,7 +1,7 @@
 // FE-235: the "Files" block of a Bash card's `git add` step: the paths it
 // names as the Changes list draws them (same tree, marks and +N −N), with
-// counts read by a read-only preview. Display only: the step's own text
-// stays above it, and a preview that does not arrive leaves the plain paths.
+// counts read by a read-only preview. Display only: a preview that does not
+// arrive leaves the plain paths.
 import {
   ArrowRight01Icon,
   Folder01Icon,
@@ -91,7 +91,7 @@ function Row({
       : STATE_MARK[file.state];
   return (
     <div
-      className="flex h-[22px] min-w-0 items-center gap-[5px] text-xs"
+      className="flex h-[22px] min-w-0 items-center gap-1 text-xs leading-5.5"
       style={{ paddingLeft: depth * INDENT + (gutter ? 17 : 4) }}
     >
       <FileTypeIcon path={file.path} className="size-3.5 shrink-0" />
@@ -174,7 +174,7 @@ function FolderRow({
       aria-label={`${shut ? "Expand" : "Collapse"} ${folder.path}`}
       onClick={onToggle}
       style={{ paddingLeft: depth * INDENT }}
-      className="hover:bg-foreground/[0.04] focus-visible:ring-accent-brand flex h-[22px] w-full min-w-0 items-center gap-[5px] rounded pr-1.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      className="hover:bg-foreground/[0.04] focus-visible:ring-accent-brand flex h-[22px] w-full min-w-0 items-center gap-1 rounded pr-1.5 text-left text-xs leading-5.5 outline-none focus-visible:ring-2 focus-visible:ring-inset"
     >
       <HugeiconsIcon
         icon={ArrowRight01Icon}
@@ -206,19 +206,23 @@ function FolderRow({
 }
 
 /**
- * What a `git add` stages. `preview` is main's answer for the step, or null:
- * then a literal path list, and for `.` or `-A` a line saying so.
+ * What a `git add` stages, or with `only` what a `git commit` takes by path.
+ * `preview` is main's answer for the step, or null: then a literal path list,
+ * and for `.` or `-A` a line saying so.
  */
 export function FilesBlock({
   target,
   preview,
   flags,
+  only = false,
   capped = true,
 }: {
   target: AddTarget;
   preview: AddPreview | null;
   /** What the add does beyond naming paths: force (-f), all (-A)… */
   flags: string[];
+  /** The paths of a commit: it takes these as they are, and nothing staged. */
+  only?: boolean;
   /** Scrolls inside itself: off when the whole command body scrolls. */
   capped?: boolean;
 }) {
@@ -274,7 +278,17 @@ export function FilesBlock({
     <div className="px-2.5">
       <div className="text-muted-foreground flex items-center gap-2 pb-1 font-sans text-[length:calc(11px*var(--lw-font-scale,1))] font-medium">
         Files
-        {all && <span className="font-normal">All changes</span>}
+        {preview && (
+          <span className="font-normal tabular-nums">
+            {(preview.files.length + preview.more).toLocaleString()}
+          </span>
+        )}
+        {all && !only && <span className="font-normal">All changes</span>}
+        {only && (
+          <span className="font-normal">
+            {all ? "All changes, staged or not" : "Only these, staged or not"}
+          </span>
+        )}
         <FlagLabels flags={flags} />
         <span className="ml-auto" />
         {preview && (
@@ -311,8 +325,13 @@ export function FilesBlock({
           <p className="text-muted-foreground px-1 py-0.5 text-xs">
             {all
               ? preview
-                ? "Nothing to add."
-                : "Every change in the folder."
+                ? only
+                  ? "Nothing to commit."
+                  : "Nothing to add."
+                : // With `-A` or `-u` a subfolder still means the repository.
+                  flags.some((flag) => /\(-[Au]\)$/.test(flag))
+                  ? "Every change in the repository."
+                  : "Every change in the folder."
               : "Nothing to add."}
           </p>
         )}

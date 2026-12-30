@@ -541,7 +541,7 @@ async function moveLocked(
     );
     if (refused.length)
       throw stopped(
-        `The cloud refused ${refused.length} card(s): ${refused
+        `The cloud refused ${refused.length} issue(s): ${refused
           .slice(0, 3)
           .map((receipt) => receipt.error ?? receipt.status)
           .join("; ")}.`,

@@ -293,6 +293,12 @@ export function parseArgs(args: readonly string[]): Parsed {
     if (!input || typeof input !== "object" || Array.isArray(input))
       throw new UsageError("Input must be a JSON object");
   }
+  // A permission card for a shell command shows the command: steps from a file
+  // would be acts nobody read (BE-81).
+  if (action === "browser.act" && Object.hasOwn(input as object, "steps"))
+    throw new UsageError(
+      "Several steps cannot go through this command: its permission card does not list them. Use the browser_act tool, or act one at a time: do, with its ref and text.",
+    );
   try {
     if (isSessionAction(action)) parseSessionInput(action, input);
     else parseControlInput(action, input);
@@ -359,9 +365,11 @@ export async function runControlCli(
       error: sessions
         ? parsed.action === "conductors.create"
           ? "No Lanework control connection. Only a conversation the Lanework app started can create a conductor; ask the user to run this chat from Lanework."
-          : parsed.action.startsWith("memory.")
-            ? "No Lanework control connection. Only a conductor's conversation in the Lanework app has a memory."
-            : "No Lanework control connection. Only a conductor's conversation in the Lanework app can start sessions."
+          : parsed.action === "files.history"
+            ? "No Lanework control connection. Only a conversation the Lanework app started can read a file's cards; use git log here."
+            : parsed.action.startsWith("memory.")
+              ? "No Lanework control connection. Only a conductor's conversation in the Lanework app has a memory."
+              : "No Lanework control connection. Only a conductor's conversation in the Lanework app can start sessions."
         : "No Lanework control connection. Only the lead of an approved orchestration run can use this; approve the plan in Lanework first.",
       retryable: false,
     });

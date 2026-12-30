@@ -6,10 +6,10 @@ import {
   ComputerTerminal01Icon,
   HelpCircleIcon,
   Robot02Icon,
+  StopIcon,
   TaskDaily01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
-import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import type {
   AgentSession,
@@ -58,6 +58,7 @@ import {
 import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime, shortAge } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
+import { useSidePane } from "#/stores/side-pane";
 
 /** A value and the `project:conversation` it was set for. */
 type Tagged<T> = { identity: string; value: T };
@@ -137,7 +138,7 @@ export function useStopBackgroundTask(
             if (!open && !pending) setConfirming(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={StopIcon} tone="destructive">
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Stop{" "}
@@ -161,11 +162,7 @@ export function useStopBackgroundTask(
               <AlertDialogCancel disabled={pending}>
                 Keep it running
               </AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                disabled={pending}
-                onClick={() => void stop()}
-              >
+              <AlertDialogAction disabled={pending} onClick={() => void stop()}>
                 Stop
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -226,7 +223,7 @@ const STATUS_LOOK: Partial<
  * A workflow run's agents, by phase (FE-01/D3).
  *
  * Each phase is a small heading with how many of its agents are done, then
- * its agents; each opens in the sub-agent viewer.
+ * its agents; each opens its transcript.
  */
 export function WorkflowPhases({
   workflow,
@@ -302,33 +299,31 @@ export function WorkflowPhases({
 }
 
 /**
- * Where a task opens: a shell or monitor its own page, an agent its
- * transcript in the sub-agent viewer, a workflow's agent the same viewer
- * within its run.
+ * What opens a task in the side pane: a shell, monitor or workflow its own
+ * tab, an agent or a workflow's agent its transcript.
  */
-export function useOpenBackgroundTask(slug: string, conversation: string) {
-  const navigate = useNavigate();
+export function taskOpener(slug: string, conversation: string) {
+  const pane = useSidePane.getState();
   const openTask = (task: BackgroundTask) => {
-    if (task.kind === "agent") {
-      if (!task.subagentId) return;
-      void navigate({
-        to: "/w/$slug/agents/sub/$conversation/$sub",
-        params: { slug, conversation, sub: task.subagentId },
-        search: { agent: "claude" },
+    if (task.kind !== "agent") pane.openTask(slug, conversation, task);
+    else if (task.subagentId)
+      pane.openSubagent({
+        slug,
+        conversation,
+        sub: task.subagentId,
+        agent: "claude",
+        title: taskLabel(task),
       });
-      return;
-    }
-    void navigate({
-      to: "/w/$slug/agents/task/$conversation/$task",
-      params: { slug, conversation, task: task.id },
-    });
   };
   const openAgent = (task: BackgroundTask, agent: WorkflowAgent) => {
     if (!task.workflow) return;
-    void navigate({
-      to: "/w/$slug/agents/sub/$conversation/$sub",
-      params: { slug, conversation, sub: agent.id },
-      search: { agent: "claude", run: task.workflow.runId },
+    pane.openSubagent({
+      slug,
+      conversation,
+      sub: agent.id,
+      agent: "claude",
+      run: task.workflow.runId,
+      title: agent.label,
     });
   };
   return { openTask, openAgent };
@@ -336,10 +331,7 @@ export function useOpenBackgroundTask(slug: string, conversation: string) {
 
 /**
  * One task: in the agent view's popover, and in a conductor chat's Sessions
- * panel.
- *
- * A shell or monitor opens its own page; an agent opens its transcript in the
- * sub-agent viewer.
+ * panel. Opens in the side pane, as {@link taskOpener} does.
  */
 export function BackgroundTaskRow({
   task,
@@ -417,7 +409,7 @@ export function BackgroundTaskRow({
           )}
           {running && <WorkingMark />}
           {pid && (
-            <span className="text-muted-foreground/70 shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
+            <span className="text-muted-foreground shrink-0 font-mono text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums">
               {pid}
             </span>
           )}
@@ -465,7 +457,7 @@ export function BackgroundTasksButton({
   project: string;
   session: AgentSession;
 }) {
-  const opener = useOpenBackgroundTask(slug, session.id);
+  const opener = taskOpener(slug, session.id);
   const [open, setOpen] = useState(false);
   /**
    * The user's fold choice for the Finished group.

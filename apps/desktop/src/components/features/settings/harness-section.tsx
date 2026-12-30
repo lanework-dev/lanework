@@ -1,6 +1,5 @@
 import {
   Copy01Icon,
-  Loading03Icon,
   MultiplicationSignIcon,
   RefreshIcon,
   Tick02Icon,
@@ -11,6 +10,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useHarnessAccounts } from "#/components/shared/agents/harness-account";
 import { HARNESS_NAMES } from "#/components/shared/agents/harness-island.constants";
 import logo from "#/components/shared/common/lanework-logo.png";
+import { Spinner } from "#/components/shared/common/spinner";
 import { PoweredBy } from "#/components/shared/settings/powered-by";
 import {
   SETTINGS_BUTTON,
@@ -563,7 +563,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           className={cn(
             "inline-flex items-center gap-1 text-xs",
             attention
-              ? "text-amber-600 dark:text-amber-400"
+              ? "text-amber-700 dark:text-amber-400"
               : "text-muted-foreground",
           )}
         >
@@ -585,11 +585,9 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         <div className="group/mcp-login flex items-center gap-3">
           {auth === "login" ? (
             <div className="grid place-items-center">
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                className="text-muted-foreground size-3.5 animate-spin [grid-area:1/1] group-focus-within/mcp-login:opacity-0 group-hover/mcp-login:opacity-0 motion-reduce:animate-none"
-                strokeWidth={1.5}
-                aria-hidden="true"
+              <Spinner
+                kind="scanning"
+                className="text-muted-foreground size-3.5 [grid-area:1/1] group-focus-within/mcp-login:opacity-0 group-hover/mcp-login:opacity-0"
               />
               <Button
                 size="lg"
@@ -611,11 +609,9 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
               </Button>
             </div>
           ) : waiting ? (
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="text-muted-foreground size-3.5 animate-spin motion-reduce:animate-none"
-              strokeWidth={1.5}
-              aria-hidden="true"
+            <Spinner
+              kind="scanning"
+              className="text-muted-foreground size-3.5"
             />
           ) : (
             <>
@@ -800,7 +796,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           : edited
             ? `${entry?.configPath} has a lanework URL Lanework did not write, so it stays as it is.`
             : chosen === "worker"
-              ? `Only the five tools for working a card, so ${name} loads a smaller tool list. Changing it asks ${name} to log in again.`
+              ? `Only the five tools for working an issue, so ${name} loads a smaller tool list. Changing it asks ${name} to log in again.`
               : `Every board tool. Changing it asks ${name} to log in again.`,
       keywords:
         "mcp tools toolset worker full tool list context size codex claude opencode",
@@ -843,7 +839,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
       label: "Save progress for the next agent",
       description: why(
         status?.claude ?? NO_HOOK,
-        "Leaves a checkpoint on the card after each turn, so another agent can continue.",
+        "Leaves a checkpoint on the issue after each turn, so another agent can continue.",
       ),
       keywords: "handoff checkpoint resume quota usage limit claude hook stop",
       control: switchFor("claude-code", status?.claude),
@@ -875,7 +871,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         }
       : {
           byline: (
-            <span className="text-xs text-amber-600 dark:text-amber-400">
+            <span className="text-xs text-amber-700 dark:text-amber-400">
               Waiting for approval in Codex
             </span>
           ),
@@ -902,7 +898,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
         codexApproval.description ??
         why(
           codex ?? NO_HOOK,
-          "Leaves a checkpoint on the card after each turn, so another agent can continue.",
+          "Leaves a checkpoint on the issue after each turn, so another agent can continue.",
         ),
       keywords: "codex handoff checkpoint resume hook approve approved trust",
       control: codexApproval.action ? (
@@ -949,7 +945,7 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
       label: "Save progress for the next agent",
       description: why(
         opencode ?? NO_HOOK,
-        "Leaves a checkpoint on the card after each turn, so another agent can continue. Added as a plugin OpenCode loads when it starts.",
+        "Leaves a checkpoint on the issue after each turn, so another agent can continue. Added as a plugin OpenCode loads when it starts.",
       ),
       keywords: "opencode handoff checkpoint resume hook plugin",
       control: switchFor("opencode", opencode),
@@ -1425,15 +1421,16 @@ export function HarnessSection({ cli }: { cli?: HarnessAgent } = {}) {
           />
         }
       >
-        <HugeiconsIcon
-          icon={checking ? Loading03Icon : RefreshIcon}
-          className={cn(
-            "size-3.5",
-            checking && "animate-spin motion-reduce:animate-none",
-          )}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
+        {checking ? (
+          <Spinner kind="scanning" className="size-3.5" />
+        ) : (
+          <HugeiconsIcon
+            icon={RefreshIcon}
+            className="size-3.5"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        )}
         {checking ? "Checking…" : "Check for updates"}
       </TooltipTrigger>
       <TooltipContent>

@@ -1040,7 +1040,7 @@ async function readWrite(
     const card = parseCard(payload.item);
     return card
       ? { kind: "ok", card, droppedTags: droppedTags(requestedTags, card.tags) }
-      : { kind: "error", message: "The service returned an invalid card." };
+      : { kind: "error", message: "The service returned an invalid issue." };
   }
   if (response.status === 409) {
     const current = parseCard(payload.item);
@@ -1049,7 +1049,7 @@ async function readWrite(
         kind: "conflict",
         message: text(payload.error)
           ? payload.error
-          : "Someone else changed this card.",
+          : "Someone else changed this issue.",
         current,
       };
   }
@@ -1153,10 +1153,10 @@ export async function fetchCard(
   const response = await call(record, paths.item(projectId, cardId));
   if (!response.ok)
     throw new Error(
-      `Could not load this card (HTTP ${response.status}). Try again.`,
+      `Could not load this issue (HTTP ${response.status}). Try again.`,
     );
   const card = parseCard(((await body(response)) as { item?: unknown }).item);
-  if (!card) throw new Error("The service returned an invalid card.");
+  if (!card) throw new Error("The service returned an invalid issue.");
   return card;
 }
 
@@ -1191,10 +1191,10 @@ export async function lookupCard(
   if (response.status === 404) return null;
   if (!response.ok)
     throw new Error(
-      `Could not look up that card (HTTP ${response.status}). Try again.`,
+      `Could not look up that issue (HTTP ${response.status}). Try again.`,
     );
   const card = parseCard(((await body(response)) as { item?: unknown }).item);
-  if (!card) throw new Error("The service returned an invalid card.");
+  if (!card) throw new Error("The service returned an invalid issue.");
   return card;
 }
 
@@ -1398,7 +1398,7 @@ export async function fetchActivity(
   );
   if (!response.ok)
     throw new Error(
-      `Could not load this card's activity (HTTP ${response.status}). Try again.`,
+      `Could not load this issue's activity (HTTP ${response.status}). Try again.`,
     );
   const payload = (await body(response)) as {
     events?: unknown[];
@@ -1520,7 +1520,7 @@ async function setFlag(
   );
   if (!response.ok)
     throw new Error(
-      `Could not ${on ? "" : "un"}${noun} that card (HTTP ${response.status}). Try again.`,
+      `Could not ${on ? "" : "un"}${noun} that issue (HTTP ${response.status}). Try again.`,
     );
   const payload = (await body(response)) as Record<string, unknown>;
   return typeof payload[field] === "boolean" ? payload[field] : on;
@@ -1670,10 +1670,10 @@ export async function archiveCard(
     method: "DELETE",
   });
   if (response.status === 404)
-    throw new Error("That card is no longer on this board.");
+    throw new Error("That issue is no longer on this board.");
   if (!response.ok)
     throw new Error(
-      `Could not delete that card (HTTP ${response.status}). Try again.`,
+      `Could not delete that issue (HTTP ${response.status}). Try again.`,
     );
 }
 

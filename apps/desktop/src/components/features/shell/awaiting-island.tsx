@@ -1,12 +1,18 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENT_LABELS } from "#/../shared/conversation";
+import { askedText } from "#/../shared/permission-words";
 import { userMayActOn } from "#/../shared/terminal";
 import {
   HarnessIcon,
   ISLAND_LEAVE_MS,
 } from "#/components/shared/agents/harness-island";
+import { laneworkPrompt } from "#/components/shared/conversation/lanework-prompt";
+import { useBoardNames } from "#/components/shared/conversation/permission-card";
+import { ToolName } from "#/components/shared/conversation/tool-name";
 import { Button } from "#/components/ui/button";
+import { useBroadcast } from "#/hooks/use-broadcast";
+import { chatPath, terminalPath, useOnScreen } from "#/hooks/use-on-screen";
 import { useAgentSessions } from "#/stores/agent-sessions";
 import { useAgentTerminals } from "#/stores/agent-terminals";
 import { type AwaitingEntry, useAwaiting } from "#/stores/awaiting";
@@ -47,29 +53,17 @@ function headline(entry: Waiting): string {
  * The conversations waiting on the person that are not on screen, oldest
  * first.
  *
- * On screen is its chat open in this window, or the terminal tab resuming
- * it: the question is already in front of the person there. A conversation
- * whose project the window does not know yet is left out, since there is no
- * page to open for it.
+ * On screen is its chat, or the terminal tab resuming it, as the page or in
+ * the side pane (`useOnScreen`): the question is already in front of the
+ * person there. A conversation whose project the window does not know yet is
+ * left out, since there is no page to open for it.
  */
 export function useAwaitingElsewhere(): Waiting[] {
   const byKey = useAwaiting((state) => state.byKey);
   const projects = useBoard((state) => state.projects);
   const sessions = useAgentSessions((state) => state.byProject);
   const terminals = useAgentTerminals((state) => state.sessions);
-  const {
-    slug: viewingSlug,
-    conversation: viewing,
-    sub,
-    task,
-    terminalId,
-  } = useParams({ strict: false }) as {
-    slug?: string;
-    conversation?: string;
-    sub?: string;
-    task?: string;
-    terminalId?: string;
-  };
+  const { shown } = useOnScreen();
   return useMemo(() => {
     const out: Waiting[] = [];
     for (const entry of Object.values(byKey)) {
@@ -77,13 +71,13 @@ export function useAwaitingElsewhere(): Waiting[] {
         (item) => (item.id ?? item.slug) === entry.project,
       );
       if (!project) continue;
-      if (project.slug === viewingSlug) {
-        if (viewing === entry.conversation && !sub && !task) continue;
-        const tab = terminalId
-          ? terminals[entry.project]?.find((item) => item.id === terminalId)
-          : undefined;
-        if (tab?.resume === entry.conversation) continue;
-      }
+      if (shown.includes(chatPath(project.slug, entry.conversation))) continue;
+      const resumed = terminals[entry.project]?.some(
+        (item) =>
+          item.resume === entry.conversation &&
+          shown.includes(terminalPath(project.slug, item.id)),
+      );
+      if (resumed) continue;
       const listed = sessions[entry.project]?.find(
         (session) => session.id === entry.conversation,
       );
@@ -103,17 +97,7 @@ export function useAwaitingElsewhere(): Waiting[] {
       });
     }
     return out.sort((a, b) => a.since.localeCompare(b.since));
-  }, [
-    byKey,
-    projects,
-    sessions,
-    terminals,
-    viewingSlug,
-    viewing,
-    sub,
-    task,
-    terminalId,
-  ]);
+  }, [byKey, projects, sessions, terminals, shown]);
 }
 
 const AWAITING_ISLAND_ID = "awaiting";
@@ -252,11 +236,43 @@ function Pill({ waiting, onOpen }: { waiting: Waiting[]; onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       aria-label={`${text}. Open the conversation.`}
-      className="flex h-7 max-w-[min(360px,calc(100vw-48px))] items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+      className="flex h-7 max-w-[min(360px,calc(100vw-48px))] items-center gap-1.5 rounded-[inherit] pr-2.5 pl-2 text-[length:calc(12px*var(--lw-font-scale,1))] leading-5 font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/40"
     >
       <Mark waiting={waiting} />
       <span className="truncate">{text}</span>
     </button>
+  );
+}
+
+/**
+ * What a tool's request asks, in the words of its card in the chat: a Bash
+ * command alone, one of Lanework's own tools by its title ("Move FE-288 to
+ * Done"), any other by its name and what it is called on.
+ */
+function Asked({
+  agent,
+  request,
+}: {
+  agent: Waiting["agent"];
+  request: Waiting["requests"][number];
+}) {
+  const names = useBoardNames();
+  const { maskText } = useBroadcast();
+  const { tool, input } = request;
+  const title =
+    agent === "claude" ? laneworkPrompt(tool, input, names)?.title : undefined;
+  if (title) return maskText(title);
+  const text = maskText(askedText(request));
+  if (tool === "Bash" && text)
+    return (
+      <code className="font-mono text-[length:calc(11px*var(--lw-font-scale,1))] [overflow-wrap:anywhere]">
+        {text}
+      </code>
+    );
+  return (
+    <>
+      <ToolName tool={tool} className="font-medium text-white" /> {text}
+    </>
   );
 }
 
@@ -280,7 +296,6 @@ function Panel({
   const [error, setError] = useState<string | null>(null);
   if (!oldest) return null;
   const request = oldest.requests[0];
-  const asked = request?.question ?? request?.summary ?? "";
   const more = waiting.length - 1;
   // A tool's permission is answered here; a question needs its card.
   const answerable = request && !request.question;
@@ -320,17 +335,10 @@ function Panel({
           <h2 className="text-[length:calc(13px*var(--lw-font-scale,1))] font-semibold tracking-tight">
             {headline(oldest)}
           </h2>
-          {asked && (
+          {request && (
             <p className="line-clamp-3 text-[length:calc(12px*var(--lw-font-scale,1))] text-white/80">
-              {request?.question ? (
-                asked
-              ) : (
-                <>
-                  <span className="font-medium text-white">
-                    {request?.tool}
-                  </span>{" "}
-                  {asked}
-                </>
+              {request.question ?? (
+                <Asked agent={oldest.agent} request={request} />
               )}
             </p>
           )}

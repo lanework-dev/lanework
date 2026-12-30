@@ -15,6 +15,7 @@ import type {
 } from "../../../shared/conversation";
 import type { McpInit } from "./mcp-probe";
 import type { Held, Outgoing } from "./queue";
+import type { RecordedEdit } from "./turn-edits";
 
 export interface ConversationEngine {
   /** The CLI this engine runs. */
@@ -82,6 +83,8 @@ export interface ConversationEngine {
   } | null;
   /** What the engine holds of the conversation before its CLI wrote it. */
   turns(): Turn[];
+  /** What the running turn edited, when nothing on disk says it yet. */
+  edits?(): RecordedEdit[];
   /** Tell the page the state, unless it is the one told last. */
   emitState(): void;
   /** Send `out` (into the running turn, or as a turn), or hold it. */

@@ -1,7 +1,10 @@
 import {
   Add01Icon,
+  Alert02Icon,
   ArrowDown01Icon,
+  Delete02Icon,
   Search01Icon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
@@ -523,7 +526,7 @@ function AgentSessionsList({
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={StopIcon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {confirming?.title ??
@@ -537,7 +540,6 @@ function AgentSessionsList({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it running</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               onClick={() => {
                 confirming?.stop();
                 setConfirming(null);
@@ -552,7 +554,7 @@ function AgentSessionsList({
         open={deleting !== null}
         onOpenChange={(open) => !open && !deleting?.busy && setDeleting(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={Delete02Icon} tone="destructive">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete the transcript of “{deleting?.session.title}”?
@@ -577,7 +579,6 @@ function AgentSessionsList({
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
               disabled={deleting?.busy}
               onClick={(event) => {
                 // NOTE: Kept open until main answers, so a refusal is shown
@@ -614,7 +615,7 @@ function AgentSessionsList({
         open={rowError !== null}
         onOpenChange={(open) => !open && setRowError(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent icon={Alert02Icon} tone="warning">
           <AlertDialogHeader>
             <AlertDialogTitle>{rowError?.title}</AlertDialogTitle>
             <AlertDialogDescription>{rowError?.message}</AlertDialogDescription>

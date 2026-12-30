@@ -475,17 +475,46 @@ export {
   SUMMARY_MAX as PROPOSAL_SUMMARY_MAX,
 };
 
+/** A proposal ready for the user's approval, as a list names it. */
+export interface ReadyPlan {
+  id: string;
+  title: string;
+}
+
 /**
- * The id of the proposal `turns` end on, when it waits on the user: their
- * last proposal, read with no turn running (the rail's dot, FE-95/D4).
+ * The proposal `turns` end on, when it waits on the user: their last one,
+ * read with no turn running (the rail's dot, FE-95/D4).
  *
- * @returns null when the last one is still planning, invalid, or there is
- *   none.
+ * @returns null when the last one is invalid; undefined when nothing can be
+ *   said yet: `turns` hold none, or the last is still being written. A turn
+ *   that just ended reads so until its closing line is in the transcript, and
+ *   taken for "none" it dropped a plan already waiting (FE-194).
  */
+export function latestPlan(
+  turns: Turn[],
+  leads: readonly TeamLead[] = [],
+): ReadyPlan | null | undefined {
+  const last = deriveProposals(turns, false, leads).at(-1);
+  if (!last || last.status === "planning") return undefined;
+  if (last.status !== "ready" || wasApproved(turns, last.id)) return null;
+  return { id: last.id, title: last.title };
+}
+
+/**
+ * Whether the chat itself says proposal `id` was approved.
+ *
+ * NOTE: The release, the Preview and dev read the same transcripts but keep
+ * their runs apart: one approved in another of them has no run here.
+ */
+function wasApproved(turns: readonly Turn[], id: string): boolean {
+  const note = `<lanework_orchestration>\nThe user approved orchestration run ${id}.`;
+  return turns.some((turn) => turn.role === "user" && turn.text.includes(note));
+}
+
+/** {@link latestPlan}'s id, or null for none. */
 export function latestReadyProposal(
   turns: Turn[],
   leads: readonly TeamLead[] = [],
 ): string | null {
-  const last = deriveProposals(turns, false, leads).at(-1);
-  return last?.status === "ready" ? last.id : null;
+  return latestPlan(turns, leads)?.id ?? null;
 }

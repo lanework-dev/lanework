@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { ipcMessage } from "#/lib/ipc-error";
 import { findDesktopSurface } from "#/server/desktop";
 import {
   belowMinimum,
@@ -39,10 +40,6 @@ interface HarnessState {
  */
 let generation = 0;
 
-function message(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
 export const useHarness = create<HarnessState>((set) => {
   /** Run a call that answers with the list, and keep the newest answer. */
   async function apply(
@@ -60,7 +57,7 @@ export const useHarness = create<HarnessState>((set) => {
       if (generation !== mine) return;
       // A failed call keeps the last list. An island that vanished because
       // one check timed out would hide an update that is still out there.
-      set({ error: message(error, fallback) });
+      set({ error: ipcMessage(error, fallback) });
     }
   }
   return {
@@ -233,5 +230,19 @@ function makeFake(): DesktopHarnessApi | null {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+  };
+}
+
+/**
+ * Whether a CLI is on this machine: null until main's first list, and true
+ * for one whose version could not be read, which is a fault of its own.
+ */
+export function useHarnessInstalled(): (agent: HarnessAgent) => boolean | null {
+  const list = useHarness((state) => state.list);
+  const loaded = useHarness((state) => state.loaded);
+  return (agent) => {
+    if (!loaded) return null;
+    const info = list.find((entry) => entry.agent === agent);
+    return !!info && (info.path !== null || info.version !== null);
   };
 }

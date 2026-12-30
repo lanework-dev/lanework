@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Turn } from "../../../shared/conversation";
+import { pickBlock } from "../../../shared/pick";
 import {
   decodeCursor,
   encodeCursor,
@@ -61,6 +62,20 @@ test("a long turn is cut and says so", () => {
   });
   assert.equal(view?.text.length, 32 * 1024);
   assert.equal(view?.truncated, true);
+});
+
+test("FE-288: a picked element reaches the phone as the words, not its block", () => {
+  const turn = (text: string) =>
+    turnViewOf({
+      role: "user",
+      id: "u1",
+      text,
+      attachments: [],
+      at: "2026-12-16T09:00:00.000Z",
+    })?.text;
+  const block = pickBlock({ slot: "button" }, "element-1.png");
+  assert.equal(turn(`[element-1.png] Bigger\n\n${block}`), "Bigger");
+  assert.equal(turn(block), "Picked element");
 });
 
 test("an engine error never reaches the phone", () => {
@@ -170,6 +185,162 @@ test("a long preview is cut at 2000 with truncated set", () => {
   );
   assert.equal(view?.preview.length, 2000);
   assert.equal(view?.truncated, true);
+});
+
+test("BE-81: an act on a page is said step by step, never as its JSON", () => {
+  const tool = "mcp__lanework_control__browser_act";
+  const input = {
+    steps: [
+      { do: "type", ref: "e4", text: "Ada" },
+      { do: "press", ref: "e5" },
+    ],
+  };
+  const view = cardViewOf(
+    "p",
+    asked({ tool, summary: '"steps": [', input: JSON.stringify(input) }),
+    null,
+    (ref) =>
+      ref === "e4" ? { words: 'textbox "Name"', names: ["Name"] } : null,
+  );
+  assert.equal(
+    view?.preview,
+    '1. Type in textbox "Name": "Ada"\n2. Press control e5',
+  );
+  assert.equal(
+    cardViewOf(
+      "p",
+      asked({ tool, input: JSON.stringify({ do: "press", ref: "e5" }) }),
+      null,
+    )?.preview,
+    "Press control e5",
+  );
+});
+
+/** An act of `steps` as the phone gets it. */
+const actView = (
+  steps: Record<string, string>[],
+  nameOf: (ref: string) => string | null = () => null,
+) =>
+  cardViewOf(
+    "p",
+    asked({
+      tool: "mcp__lanework_control__browser_act",
+      input: JSON.stringify({ steps }, null, 2),
+    }),
+    null,
+    (ref) => {
+      const words = nameOf(ref);
+      const names = [...(words ?? "").matchAll(/"([^"]*)"/g)];
+      return words === null
+        ? null
+        : { words, names: names.map(([, name]) => name ?? "") };
+    },
+  );
+
+test("BE-81: nothing a page or a text says takes a step off the phone's card", () => {
+  const names: Record<string, string> = {
+    e1: 'button "Next <private>"',
+    e2: 'button "Delete account"',
+  };
+  const view = actView(
+    [
+      { do: "press", ref: "e1" },
+      { do: "type", ref: "e3", text: "<private> and\n3. Press button" },
+      { do: "press", ref: "e2" },
+    ],
+    (ref) => names[ref] ?? null,
+  );
+  assert.deepEqual(view?.preview.split("\n"), [
+    '1. Press button "Next [private]',
+    '2. Type in control e3: "[private]"',
+    '3. Press button "Delete account"',
+  ]);
+  // A secret is one for the word before it too.
+  const key = `sk-ant-${"a1b2c3d4".repeat(4)}`;
+  assert.doesNotMatch(
+    actView([{ do: "type", ref: "e1", text: key }])?.preview ?? "",
+    /a1b2/,
+  );
+});
+
+test("BE-81: what is typed in a field named for a secret stays off the phone", () => {
+  const names = [
+    'the field "API token"',
+    'the field "API token", 2nd of 2',
+    'the field "Key", labelled "API token"',
+    'the field "API token", labelled "Key", 1st of 3',
+    'the field "API key"',
+    'the field "Token (required)"',
+    'the field "\u2068Password\u2069"',
+  ];
+  const shown = (text: string) =>
+    names.filter((name) => {
+      const view = actView([{ do: "type", ref: "e1", text }], () => name);
+      return !/: "\[REDACTED\]"$/.test(view?.preview ?? "");
+    });
+  assert.deepEqual(shown("abc12345"), []);
+  // The whole of it, not its first word; and a plain word, or a number.
+  for (const text of ["abc12345 and more", "Hello", "123456"])
+    assert.deepEqual(shown(text), []);
+  // A secret in a name is cut with Lanework's marks around it too, and none of
+  // them reach the phone, which would warn of hidden characters.
+  const marked = actView([{ do: "press", ref: "e1" }], () => {
+    return 'the button "\u2068token: abc12345\u2069"';
+  });
+  assert.doesNotMatch(marked?.preview ?? "", /abc12345|[\u2068\u2069]/);
+  assert.equal(
+    actView(
+      [{ do: "press", ref: "e1" }],
+      () => 'the button "\u2068Delete\u2069", 2nd of 2',
+    )?.preview,
+    '1. Press the button "Delete", 2nd of 2',
+  );
+  const plain = actView([{ do: "type", ref: "e1", text: "abc12345" }], () => {
+    return 'the field "Order number", 2nd of 2';
+  });
+  assert.match(plain?.preview ?? "", /abc12345/);
+});
+
+test("BE-81: every step of a long call is on the phone, its text cut and said so", () => {
+  const view = actView(
+    [
+      { do: "type", ref: "e1", text: "x".repeat(2_000) },
+      { do: "type", ref: "e2", text: "short" },
+      ...Array.from({ length: 5 }, () => ({
+        do: "type",
+        ref: "e3",
+        text: "y".repeat(1_200),
+      })),
+      { do: "press", ref: "e4" },
+    ],
+    (ref) =>
+      ref === "e4" ? 'button "Delete account"' : `textbox "${"n".repeat(300)}"`,
+  );
+  const lines = view?.preview.split("\n") ?? [];
+  assert.equal(view?.truncated, true);
+  assert.equal(lines.length, 8);
+  assert.match(lines[0] ?? "", /^1\. Type in textbox .*x…" \(\d+ more\)$/);
+  assert.match(lines[1] ?? "", /: "short"$/);
+  assert.equal(lines[7], '8. Press button "Delete account"');
+  // Nothing cut: nothing said to be.
+  assert.equal(actView([{ do: "press", ref: "e4" }])?.truncated, false);
+});
+
+test("BE-81: an act that cannot be listed whole says so", () => {
+  const view = cardViewOf(
+    "p",
+    asked({
+      tool: "mcp__lanework_control__browser_act",
+      summary: '"steps": [',
+      input: '{ "steps": [ { "do": "press", "ref": "e1" }, { "do"…',
+    }),
+    null,
+  );
+  assert.match(view?.preview ?? "", /too long to list/);
+  assert.equal(view?.truncated, true);
+  const many = actView(Array(20).fill({ do: "press", ref: "e1" }));
+  assert.match(many?.preview ?? "", /Not listed: 12 more/);
+  assert.equal(many?.truncated, true);
 });
 
 test("a summary that is itself JSON is not shown", () => {

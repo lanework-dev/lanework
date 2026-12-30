@@ -244,7 +244,11 @@ export type NotificationTarget =
   | { kind: "session"; slug: string; conversation: string }
   | { kind: "pull"; slug: string; number: number }
   /** A run (FE-136/D6): `conversation` is its lead's, `run` its id. */
-  | { kind: "run"; slug: string; conversation: string; run: string };
+  | { kind: "run"; slug: string; conversation: string; run: string }
+  /** A board card (FE-194), by its task id, else its own id. */
+  | { kind: "card"; slug: string; card: string }
+  /** One of a project's screens: where the menu bar's "N more" goes. */
+  | { kind: "screen"; slug: string; screen: "assistant" | "inbox" | "issues" };
 
 export const notificationChannels = {
   get: "notifications:get",
@@ -252,8 +256,8 @@ export const notificationChannels = {
   /** Show one now, whatever the settings say. */
   test: "notifications:test",
   /**
-   * Renderer → main: the path on screen, so main skips a notification about
-   * it (FE-70/D2a).
+   * Renderer → main: the window's path and what is seen, so main skips a
+   * notification about that (FE-70/D2a).
    */
   location: "notifications:location",
   /** Main → renderer: a notification was clicked, go to its target. */
@@ -294,10 +298,12 @@ export interface DesktopNotificationsApi {
    */
   test: () => Promise<boolean>;
   /**
-   * Tell main which path the window shows. A notification about what is
-   * already on screen in a focused window is not shown (FE-70/D2a).
+   * Tell main which path the window is at, and which paths its user can see:
+   * not a page under the expanded side panel, and the chat in the panel too
+   * (FE-306). A notification about one a focused window shows is not shown
+   * (FE-70/D2a).
    */
-  reportLocation: (path: string) => void;
+  reportLocation: (path: string, shown: string[]) => void;
   onOpen: (listener: (target: NotificationTarget) => void) => () => void;
   /**
    * New pull requests, yours included, not seen yet, by project slug

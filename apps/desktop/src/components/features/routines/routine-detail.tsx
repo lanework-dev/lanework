@@ -119,6 +119,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip";
 import { useProjectKey } from "#/hooks/use-project-key";
+import { ipcMessage } from "#/lib/ipc-error";
 import { relativeTime } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
 import { useAgentSessions } from "#/stores/agent-sessions";
@@ -302,11 +303,14 @@ function Summary({
   // as a title.
   return (
     <div className="@container overflow-hidden rounded-xl border">
-      <dl className="bg-border grid grid-cols-2 gap-px @2xl:grid-cols-4">
+      {/* A quarter each, but the schedule's column takes what its words need,
+          up to 40%. One column where even two would cut them. */}
+      <dl className="bg-border grid grid-cols-1 gap-px @[22rem]:grid-cols-2 @2xl:grid-cols-[fit-content(40%)_repeat(3,minmax(0,1fr))]">
         <Fact
           label="Schedule"
           icon={TimeScheduleIcon}
           title={`${schedule}, read in ${routine.timezone}`}
+          className="@2xl:min-w-[25cqw]"
         >
           {schedule}
         </Fact>
@@ -520,7 +524,7 @@ function RunRow({
           <time
             dateTime={at}
             title={fullTime(at)}
-            className="text-muted-foreground/80 ml-auto shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
+            className="text-muted-foreground ml-auto shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums"
           >
             {relativeTime(at, now)}
           </time>
@@ -692,19 +696,17 @@ function DeleteDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={Delete02Icon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {routine.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {error ??
-              "Its schedule and run history go. A run still going is stopped. Its conversations stay in Sessions."}
+              "Its schedule and run history go. A run still going is stopped. Its conversations stay in Sessions. This cannot be undone."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             disabled={busy}
             onClick={() => {
               setBusy(true);
@@ -712,9 +714,10 @@ function DeleteDialog({
                 .then(onDeleted)
                 .catch((failure: unknown) =>
                   setError(
-                    failure instanceof Error
-                      ? failure.message
-                      : "Could not delete the routine.",
+                    ipcMessage(
+                      failure,
+                      "Could not delete the routine. Try again.",
+                    ),
                   ),
                 )
                 .finally(() => setBusy(false));

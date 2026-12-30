@@ -13,6 +13,7 @@ import type { TerminalAgent } from "../../shared/terminal";
 import { inPool } from "./in-pool";
 import type { KitChat } from "./kit-socket";
 import { describeChat } from "./terminal/agent-archive";
+import { chatFacts, wholeChats } from "./terminal/thread-files";
 import { agentHomeDir } from "./test-seams";
 
 /** The most chats the dialog lists before "and N more". */
@@ -24,22 +25,44 @@ const AGENT_NAMES: Record<string, string> = {
   codex: "Codex",
 };
 
-/** One line of the dialog's list: title (else the id), agent, date. */
-async function lineOf(chat: KitChat): Promise<string> {
-  const facts = await describeChat(
-    agentHomeDir(),
-    chat.cwd,
-    chat.agent as TerminalAgent,
-    chat.id,
+/** What the rail calls a chat; null for one Lanework does not know. */
+export type ChatName = (agent: string, id: string) => string | null;
+
+/**
+ * One line of the dialog's list: name or title (else the id), agent, date.
+ *
+ * NOTE: Of the whole chat (BE-80): it moves whole, whichever of its sessions
+ * the agent named, and that one's own date may be months old.
+ */
+async function lineOf(
+  { chat, sessions }: ReturnType<typeof wholeChats<KitChat>>[number],
+  nameOf: ChatName,
+): Promise<string> {
+  const head = sessions[0];
+  const facts = await chatFacts(sessions, ({ agent, conversation }) =>
+    describeChat(
+      agentHomeDir(),
+      chat.cwd,
+      agent as TerminalAgent,
+      conversation,
+    ),
   );
-  const title = facts?.title.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
-  const agent = AGENT_NAMES[chat.agent] ?? chat.agent;
+  const title = (
+    (head && nameOf(head.agent, head.conversation)) ||
+    facts?.title ||
+    ""
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, TITLE_MAX);
+  const agent = AGENT_NAMES[head?.agent ?? chat.agent] ?? chat.agent;
   const date = facts?.updatedAt.slice(0, 10);
-  return `• ${title || chat.id}  (${[agent, date].filter(Boolean).join(", ")})`;
+  const parts = sessions.length > 1 ? `${sessions.length} sessions` : null;
+  return `• ${title || chat.id}  (${[agent, date, parts].filter(Boolean).join(", ")})`;
 }
 
 /**
- * Ask the user, in a native modal, to confirm moving `chats`.
+ * Ask the user, in a native modal, to confirm moving `named`.
  *
  * @returns "allow" only when the user chose the action; "cancel" for Cancel,
  *   Escape, or `signal` closing the dialog.
@@ -47,10 +70,14 @@ async function lineOf(chat: KitChat): Promise<string> {
  */
 export async function askToMoveChats(
   action: "archive" | "restore",
-  chats: KitChat[],
+  named: KitChat[],
   signal: AbortSignal,
+  nameOf: ChatName = () => null,
 ): Promise<"allow" | "cancel"> {
-  const lines = await inPool(chats.slice(0, LISTED), 8, lineOf);
+  const chats = wholeChats(named);
+  const lines = await inPool(chats.slice(0, LISTED), 8, (chat) =>
+    lineOf(chat, nameOf),
+  );
   if (chats.length > LISTED) lines.push(`…and ${chats.length - LISTED} more`);
   const verb = action === "archive" ? "Archive" : "Restore";
   const noun = chats.length === 1 ? "chat" : "chats";

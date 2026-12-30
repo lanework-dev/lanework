@@ -1,6 +1,12 @@
 import { UnfoldLessIcon, UnfoldMoreIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type {
   PermissionAnswer,
   PermissionRequest,
@@ -18,17 +24,19 @@ const PEEKING = 2;
 /** Room for a card's shadow outside its clip, in px. */
 const SHADOW = 48;
 
+/** How long presses are ignored once other cards are in reach, in ms. */
+const SETTLE = 350;
+
 const MOTION =
   "duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-reduce:duration-0";
 
 /**
  * Every request the CLI is waiting on, as one stacked toast above the prompt.
  *
- * The newest card stands in front, its Input open; up to two older ones
- * peek out above it, smaller and fainter, out of reach. They are answered
- * one at a time: the stack never spreads out, and answering the front card
- * brings the next one forward, its Input open in turn. One request draws
- * exactly the card it always did.
+ * The newest card stands in front; up to two older ones peek out above it,
+ * smaller and fainter, out of reach. Answering the front card brings the next
+ * one forward; Show all spreads them out, each answerable. One request draws
+ * the card alone.
  */
 export function PermissionStack({
   requests,
@@ -62,8 +70,22 @@ export function PermissionStack({
   // Measured again on folding back: spread out, no card was observed.
   const spreadOut = all && requests.length > 1;
 
+  // FE-289: a card that comes forward puts its answers where the last one's
+  // were, so the second press of a double click would answer it unread. For a
+  // moment after the cards in reach change, a press does nothing.
+  const settled = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: any change of the cards, or of how they stand, starts it again.
+  useLayoutEffect(() => {
+    settled.current = performance.now() + SETTLE;
+  }, [ids, spreadOut]);
+  const ignoreEarly = (event: MouseEvent) => {
+    if (performance.now() >= settled.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   // Read every card's height before paint, then again whenever one changes
-  // (Input opened, the next question), so the cards behind keep their place.
+  // (the raw input opened, the next question), so the cards behind keep their place.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `spreadOut` re-observes the cards once the stack folds back.
   useLayoutEffect(() => {
     const root = stack.current;
@@ -123,6 +145,7 @@ export function PermissionStack({
     return (
       <section
         aria-label="Permission requests"
+        onClickCapture={ignoreEarly}
         // Taller than the window allows, the list scrolls, its newest last.
         className="-mx-2 -mt-2 -mb-4 flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-2 pt-2 pb-4"
       >
@@ -135,7 +158,7 @@ export function PermissionStack({
               project={project}
               conductor={conductor}
               conversation={conversation}
-              inputOpen={false}
+              keys={index === count - 1}
               pending={index === count - 1 ? header : undefined}
             />
           </div>
@@ -169,7 +192,11 @@ export function PermissionStack({
   };
 
   return (
-    <section aria-label="Permission requests" className="flex flex-col">
+    <section
+      aria-label="Permission requests"
+      onClickCapture={ignoreEarly}
+      className="flex flex-col"
+    >
       {/* NOTE: Every card is bottom-anchored and the box takes the front
           card's height, measured. Were the front card in the flow and the
           others absolute, the next one would change its positioning as it
@@ -196,8 +223,7 @@ export function PermissionStack({
               className={cn(
                 "rounded-xl shadow-xs",
                 stacked && [
-                  // Opaque: a card's translucent "Always allow" tray must not
-                  // show the card behind it through (FE-246).
+                  // Opaque: the card behind must not show through (FE-246).
                   "bg-background rounded-2xl",
                   "origin-top transition-[transform,opacity,clip-path]",
                   MOTION,
@@ -216,8 +242,7 @@ export function PermissionStack({
                 project={project}
                 conductor={conductor}
                 conversation={conversation}
-                // The card to answer now shows what it would run.
-                inputOpen={depth === 0}
+                front={depth === 0}
                 pending={depth === 0 ? header : undefined}
               />
               {stacked && (

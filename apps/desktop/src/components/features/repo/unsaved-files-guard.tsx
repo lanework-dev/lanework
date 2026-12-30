@@ -4,10 +4,13 @@
 //
 // Mounted once in the app shell's route, not on the Files screen, so that a
 // draft left in Files is still asked about from any other screen.
+import { NoteEditIcon } from "@hugeicons/core-free-icons";
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   AlertDialog,
+  AlertDialogAction,
+  AlertDialogAlternative,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -15,7 +18,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
-import { Button } from "#/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip";
 import { useFiles } from "#/stores/files";
 
 function basename(path: string): string {
@@ -111,7 +118,7 @@ export function UnsavedFilesGuard() {
         if (!open && !saving) void answer("cancel");
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={NoteEditIcon}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -121,26 +128,35 @@ export function UnsavedFilesGuard() {
           </AlertDialogDescription>
         </AlertDialogHeader>
         {paths.length > 1 && (
-          <ul className="text-muted-foreground max-h-32 overflow-y-auto text-xs">
+          <ul className="bg-muted/50 text-muted-foreground max-h-32 overflow-y-auto rounded-md border px-3 py-2 text-xs">
             {paths.map((path) => (
-              <li key={path} className="truncate" title={path}>
-                {path}
+              <li key={path} className="flex py-0.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<span className="min-w-0 truncate font-mono" />}
+                  >
+                    {path}
+                  </TooltipTrigger>
+                  <TooltipContent>{path}</TooltipContent>
+                </Tooltip>
               </li>
             ))}
           </ul>
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={saving}>Cancel</AlertDialogCancel>
-          <Button
-            variant="outline"
+          <AlertDialogAction
+            disabled={saving}
+            onClick={() => void answer("save")}
+          >
+            {saving ? "Saving…" : "Save"}
+          </AlertDialogAction>
+          <AlertDialogAlternative
             disabled={saving}
             onClick={() => void answer("discard")}
           >
             Don't Save
-          </Button>
-          <Button disabled={saving} onClick={() => void answer("save")}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
+          </AlertDialogAlternative>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

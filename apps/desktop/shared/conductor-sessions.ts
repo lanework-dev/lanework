@@ -30,6 +30,13 @@
 import type { RoutineToolFields, RoutineToolView } from "./assistant";
 import { PROFILE_ABOUT } from "./assistant-profile";
 import {
+  BROWSER_ACTION_NAMES,
+  BROWSER_PARSERS,
+  type BrowserToolAction,
+  type BrowserToolInputs,
+  type BrowserToolResult,
+} from "./browser-agent";
+import {
   type CacheTtl,
   CHAIN_HELP,
   type ChainStartInput,
@@ -79,6 +86,13 @@ import {
 } from "./orchestration";
 import { LOOP_MINUTES_MAX, LOOP_MINUTES_MIN } from "./routines";
 import {
+  parseRuleSuggestion,
+  RULE_LIST_MAX,
+  type RuleSuggested,
+  type RuleSuggestion,
+  type RulesReading,
+} from "./rules";
+import {
   AGENT_NAME_MAX,
   isAgentSessionId,
   isAgentSessionIdOf,
@@ -90,7 +104,8 @@ import {
  * Every action a conversation's sessions token carries, in the order
  * `--help` lists them. `sessions.*` and `memory.*` (FE-128) are a
  * conductor's own; `conductors.create` (BE-01, PD-04) and `thread.read`
- * (BE-03) any conversation the app started may call; `conductors.stop`,
+ * (BE-03), `files.history` (BE-66), `rules.*` (PD-14) and `browser.*` (BE-77)
+ * any conversation the app started may call; `conductors.stop`,
  * `conductors.reset` and `conductors.update` (BE-21) and `routines.*`
  * (FE-234) only the project's Assistant; `loop.*` (FE-172) only
  * a self-paced routine's run; `chain.*` (FE-180) a conductor's own.
@@ -115,6 +130,10 @@ export const SESSION_ACTIONS = [
   "routines.update",
   "routines.set_enabled",
   "thread.read",
+  "files.history",
+  "rules.read",
+  "rules.suggest",
+  ...BROWSER_ACTION_NAMES,
   "conversations.list",
   "conversations.message",
   "loop.next",
@@ -209,6 +228,8 @@ export const THREAD_READ_LIMIT_MAX = 20;
 export const THREAD_READ_BYTES_MAX = 32 * 1024;
 /** Each turn's text per `thread.read`; `textOffset` reads on. */
 export const THREAD_READ_TURN_CHARS = 4000;
+/** The longest path `files.history` takes (BE-66). */
+export const HISTORY_PATH_MAX = 1024;
 /** A turn reference: `<session>:<index>`. */
 export const THREAD_REF_PATTERN = /^[A-Za-z0-9_-]{4,64}:\d{1,6}$/;
 
@@ -232,7 +253,7 @@ export const MEMORY_RUN_ERROR_MAX = 200;
 const TASK_ID = /^[A-Z]{2,5}-\d{1,5}$/;
 
 /** What each action takes. */
-export interface SessionInputs {
+export interface SessionInputs extends BrowserToolInputs {
   "sessions.start": {
     title: string;
     prompt: string;
@@ -341,16 +362,29 @@ export interface SessionInputs {
   "models.list": { agent?: HarnessAgent; query?: string };
   /** Turns of the caller's own thread (BE-03); see {@link ThreadReadInput}. */
   "thread.read": ThreadReadInput;
-  /** Whom the caller may message (PD-06). */
-  "conversations.list": Record<string, never>;
+  /** A file's newest commits (BE-66); `path` relative to the project's folder. */
+  "files.history": { path: string };
+  /** The rules for a file, or the whole list (PD-14). */
+  "rules.read": { path?: string };
+  /** A rule for the user to approve (PD-14); never one by itself. */
+  "rules.suggest": RuleSuggestion;
+  /**
+   * Whom the caller may message (PD-06). `project` (BE-73), a conductor's
+   * only: another project's id for its conductors, or {@link ALL_PROJECTS}
+   * for the projects themselves. Left out, the caller's own project.
+   */
+  "conversations.list": { project?: string };
   /**
    * A message to another conversation (PD-06): `to` a conductor's id, or
-   * `"conductor"` for a session's own conductor.
+   * `"conductor"` for a session's own conductor. With `project` (BE-73), `to`
+   * is a conductor conversation of that other project, by the id
+   * `conversations.list` gives with the same `project`.
    */
   "conversations.message": {
     to: string;
     text: string;
     summary?: string;
+    project?: string;
     /**
      * The project's Assistant only (BE-17): `to` names a conductor with no
      * conversation yet, so main starts one with this message first.
@@ -635,8 +669,52 @@ export interface SessionAwaitingUser extends PaidSpecialist {
   message: string;
 }
 
+/** The `project` of `conversations.list` that names no project: list them. */
+export const ALL_PROJECTS = "all";
+
+/** Another project, as an agent sees it (BE-73): never its folder. */
+export interface ProjectRef {
+  id: string;
+  name: string;
+}
+
+/** A conversation of its own project a caller may message (PD-06). */
+export interface ReachableConversation {
+  to: string;
+  name: string;
+  agent: HarnessAgent;
+  /** Its conversation runs a turn now: a message waits for its end. */
+  busy: boolean;
+  /** The conductor whose conversation it is (FE-206). */
+  conductor?: string;
+  /** What that conductor does, in one line; empty when unsaid. */
+  role?: string;
+  /**
+   * Where it stands: running a turn, waiting on the user for a
+   * permission or a question, or idle. "unopened" (BE-19): a conductor
+   * with no conversation yet, its `to` its conductor id; only
+   * `conversations.message` with `start: true` reaches it.
+   */
+  status?: "idle" | "running" | "waiting" | "unopened";
+}
+
+/**
+ * A conductor conversation of another project (BE-73).
+ *
+ * NOTE: All a sender learns of that project. A new field here crosses a
+ * project boundary: no title, card, folder, account or text of the chat.
+ */
+export interface ReachableElsewhere {
+  /** Its conversation's id. */
+  to: string;
+  name: string;
+  role: string;
+  status: "idle" | "running" | "waiting";
+}
+
 /** What each action answers with, under `result`. */
-export interface SessionResults {
+export interface SessionResults
+  extends Record<BrowserToolAction, BrowserToolResult> {
   "sessions.start": SessionStarted | SessionAwaitingUser;
   "sessions.list": { sessions: SessionSummary[] };
   "sessions.read": {
@@ -688,29 +766,33 @@ export interface SessionResults {
   };
   "models.list": ModelsListing;
   "thread.read": ThreadReadResult;
+  /**
+   * Newest first, one line a commit: `2026-12-17 b3d93e72 BE-50: Card title
+   * [D10]`. Without a title for certain, the id stands alone (`(old)` when
+   * the board's card of that id may be another) and the commit's subject
+   * follows a bar.
+   */
+  "files.history": { commits: string[]; note?: string };
+  "rules.read": RulesReading;
+  "rules.suggest": RuleSuggested;
   "conversations.list": {
     /** Who the caller is to the others. */
     you: { name: string; conductor: string | null };
-    /** Whom it may message, by `to`. */
-    reachable: {
-      to: string;
-      name: string;
-      agent: HarnessAgent;
-      /** Its conversation runs a turn now: a message waits for its end. */
-      busy: boolean;
-      /** The conductor whose conversation it is (FE-206). */
-      conductor?: string;
-      /** What that conductor does, in one line; empty when unsaid. */
-      role?: string;
-      /**
-       * Where it stands: running a turn, waiting on the user for a
-       * permission or a question, or idle. "unopened" (BE-19): a conductor
-       * with no conversation yet, its `to` its conductor id; only
-       * `conversations.message` with `start: true` reaches it.
-       */
-      status?: "idle" | "running" | "waiting" | "unopened";
-    }[];
-  };
+  } & (
+    | {
+        /** Whom it may message, by `to`. */
+        reachable: ReachableConversation[];
+      }
+    | {
+        /** The other project that was asked for (BE-73). */
+        project: ProjectRef;
+        reachable: ReachableElsewhere[];
+      }
+    | {
+        /** `project: "all"`: the other projects with a conductor to message. */
+        projects: ProjectRef[];
+      }
+  );
   "conversations.message":
     | {
         to: string;
@@ -719,6 +801,8 @@ export interface SessionResults {
         status: "delivered";
         /** It reads the message once its running turn ends. */
         queued: boolean;
+        /** The other project it went to (BE-73); absent within one. */
+        project?: ProjectRef;
         /**
          * BE-17: the conductor had no conversation, so this started one,
          * the message its first turn.
@@ -1193,10 +1277,76 @@ const SCHEMAS: {
       return out;
     },
   },
-  "conversations.list": { fields: [], parse: () => ({}) },
-  "conversations.message": {
-    fields: ["to", "text", "summary", "start"],
+  "files.history": {
+    fields: ["path"],
     parse: (input) => {
+      const path = controlText(input.path, "path", HISTORY_PATH_MAX);
+      // NOTE: Its place in the folder is main's to check, on disk.
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: refused here.
+      if (/[\u0000-\u001f]/.test(path)) fail("path must be one line");
+      return { path };
+    },
+  },
+  "rules.read": {
+    fields: ["path"],
+    parse: (input) =>
+      input.path === undefined
+        ? {}
+        : { path: controlText(input.path, "path", HISTORY_PATH_MAX) },
+  },
+  "rules.suggest": {
+    fields: [
+      "rule",
+      "why",
+      "quote",
+      "quotedOn",
+      "everywhere",
+      "paths",
+      "agents",
+      "conflicts",
+      "check",
+    ],
+    parse: (input) => {
+      try {
+        return parseRuleSuggestion(input);
+      } catch (error) {
+        return fail((error as Error).message);
+      }
+    },
+  },
+  ...BROWSER_PARSERS,
+  "conversations.list": {
+    fields: ["project"],
+    parse: (input) => projectOf(input.project),
+  },
+  "conversations.message": {
+    fields: ["to", "text", "summary", "start", "project"],
+    parse: (input) => {
+      const project = projectOf(input.project);
+      if (project.project !== undefined) {
+        if (project.project === ALL_PROJECTS)
+          fail(
+            `project must be one project's id from conversations.list {"project":"${ALL_PROJECTS}"}`,
+          );
+        if (flag(input.start, "start", false))
+          fail(
+            "start works only in your own project, with project left out: another project's conductor must have a conversation already",
+          );
+        if (
+          typeof input.to !== "string" ||
+          input.to === "conductor" ||
+          !CONDUCTOR_TARGET.test(input.to)
+        )
+          fail(
+            "With project, to must be a to id from conversations.list with the same project",
+          );
+        return {
+          to: input.to,
+          text: controlText(input.text, "text", PROMPT_MAX),
+          ...summaryOf(input.summary),
+          ...project,
+        };
+      }
       if (
         typeof input.to !== "string" ||
         (input.to !== "conductor" && !LEAD_REF_PATTERN.test(input.to))
@@ -1534,6 +1684,19 @@ function routineFields(input: Record<string, unknown>): RoutineToolFields {
   return out;
 }
 
+/** A project's id, or its slug when it has none: never a path (BE-73). */
+const PROJECT_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** An optional `project` (BE-73); left out, none: the caller's own. */
+function projectOf(value: unknown): { project?: string } {
+  if (value === undefined) return {};
+  if (typeof value !== "string" || !PROJECT_REF.test(value))
+    fail(
+      `project must be a project id from conversations.list {"project":"${ALL_PROJECTS}"}`,
+    );
+  return { project: value };
+}
+
 /** A conductor's id or a conductor conversation's id (BE-21). */
 const CONDUCTOR_TARGET = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/;
 
@@ -1851,7 +2014,44 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             32 KB a call; follow "next"). Tool calls come as name and
             summary; "includeTools":true adds their outputs. Read a turn
             only when the request needs it.`,
-  "conversations.list": `  conversations.list {}
+  "files.history": `  files.history {"path":"src/app.ts"}
+            Any conversation Lanework started (BE-66). The file's newest
+            commits, at most 15, across renames: date, commit, card id and
+            title, and the decisions the commit names. "(old)" marks an id
+            whose card on the board may be another one now. A folder works
+            too. Read only.`,
+  "rules.read": `  rules.read {"path":"src/app.ts"}
+            Any conversation Lanework started (PD-14). The user's standing
+            rules that apply to that file. {} gives the whole list, the
+            suggestions still waiting and the ones the user turned down.`,
+  "rules.suggest": `  rules.suggest {"rule":"...","why":"...","quote":"...","quotedOn":"YYYY-MM-DD",
+                 "everywhere":false,"paths":["src/ui/**"],"agents":["claude"],
+                 "conflicts":["..."],"check":"..."}
+            Any conversation Lanework started, only when the user asks for
+            rule suggestions or a wrap-up tells you to. It waits in
+            Settings, Memory until the user approves it. "quote" is the
+            user's own words; the lists take at most ${RULE_LIST_MAX}. Call
+            rules.read {} first.`,
+  "browser.open": `  browser.open {"url":"localhost:3000/cart"}
+            Any conversation Lanework started, while Settings, Browser lets
+            agents use pages (BE-77). Opens a page of this project's own
+            server in your one Browser tab and answers its outline, with a
+            ref for each control. Only this machine, and only a port this
+            project's processes listen on.`,
+  "browser.look": `  browser.look {"picture":false,"waitFor":"Saved","gone":false}
+            The outline of your page now. "waitFor" waits up to 15 s for
+            that text to show, or with "gone":true to go. "picture" also
+            answers a screenshot, never of a page with a filled password,
+            and "refs":true draws the refs on it. "ref":"e40" reads only
+            that control, or that part of a page too long to list whole.
+            "errors":true lists what the page's console and requests
+            reported since you last asked.`,
+  "browser.act": `  browser.act {"do":"press|type|key|choose|scroll","ref":"e12","text":"..."}
+            One act on your page, and what it changed: press; type (replaces
+            the field's text, never a password's); key (Enter, Escape,
+            Meta+k); choose an option by its name; scroll to a ref, or
+            "text" up, down, top or bottom. When the user takes over, stop.`,
+  "conversations.list": `  conversations.list {"project":"<project id>|${ALL_PROJECTS}"}
             Whom you may message (PD-06): a conductor, the other
             conductors of this project; a session a conductor started,
             that conductor ("to":"conductor"). Each with its agent and
@@ -1860,7 +2060,11 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             conductor, role and status (idle, running, waiting). It also
             gets each conductor with no conversation yet: status
             "unopened", "to" its conductor id; message it with
-            "start":true (conversations.message) to start one.`,
+            "start":true (conversations.message) to start one.
+            "project" (optional, BE-73; the Assistant and conductors
+            only): "${ALL_PROJECTS}" lists the other projects on this machine, by
+            id and name; one of those ids lists that project's conductor
+            conversations, each with its name, role and status.`,
   "conversations.message": `  conversations.message {"to":"<conductor id>|conductor","text":"...",
                          "summary":"A few words","start":false}
             Message another conversation of this project (PD-06). The
@@ -1871,7 +2075,11 @@ export const SESSION_HELP: Record<SessionAction, string> = {
             it arrived, and delivers it otherwise). The project's Assistant
             only: "start":true with a conductor's id starts that
             conductor's conversation when it has none, this message its
-            first turn (at most 3 you started open at once).`,
+            first turn (at most 3 you started open at once).
+            "project" (optional, BE-73; the Assistant and conductors
+            only): the id of another project, "to" then a conductor
+            conversation of it, both from conversations.list. The user is
+            asked first there too, whatever your permission mode.`,
   "loop.next": `  loop.next {"minutes":30,"reason":"A few words"}
             Self-paced routine runs only (FE-172). When the routine
             runs next: "minutes" (${LOOP_MINUTES_MIN}-${LOOP_MINUTES_MAX}) after

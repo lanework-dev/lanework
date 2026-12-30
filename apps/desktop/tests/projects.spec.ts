@@ -67,6 +67,8 @@ async function switchTo(page: Page, name: string): Promise<void> {
     .getByRole("button", { name: /^Refresh board — (Live|Saved copy)/ })
     .or(page.getByText("Board not available yet"))
     .or(page.getByText("Could not load this board", { exact: true }))
+    // A board with nothing on it has no toolbar (FE-292).
+    .or(page.getByText("No issues yet", { exact: true }))
     .first();
   const assistant = page.getByRole("region", { name: "Assistant" });
   await expect(board.or(assistant).first()).toBeVisible();
@@ -808,7 +810,7 @@ test("opening a project shows its cloud board, and a tick carries the revision",
     plane.setChecklistConflict(true);
     await tick.click();
     await expect(
-      page.getByText("Someone else changed this card", { exact: true }),
+      page.getByText("Someone else changed this issue", { exact: true }),
     ).toBeVisible();
     await expect(tick).toBeChecked();
     plane.setChecklistConflict(false);
@@ -1265,9 +1267,9 @@ test("switching projects and back returns to where the project was left", async 
     await page.getByRole("button", { name: /^Switch project/ }).click();
     await page.getByRole("option", { name: "Lanework" }).first().click();
     await expect.poll(() => page.url()).toContain("/w/lanework/issues/FE-01");
-    await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
-      "Card of ws-lanework",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Issue title" }),
+    ).toHaveValue("Card of ws-lanework");
 
     // The menu's gear, beside New project, opens Settings → Projects.
     await page.getByRole("button", { name: /^Switch project/ }).click();
@@ -1380,7 +1382,7 @@ test("the project menu shows the agents running in each project", async () => {
     ).toHaveAccessibleName("Switch project — currently Cloud project");
 
     await expect(
-      page.getByRole("button", { name: /^Refresh board — Live/ }),
+      page.getByText("No issues yet", { exact: true }),
     ).toBeVisible();
     // Finish the stand-in session before reopening the same profile.
     await page.evaluate(
@@ -1583,16 +1585,16 @@ test("an issue is written on its own page, and the board mints its key", async (
 
     // ⚠️ It lands ON the card it just made, addressed by the key the BOARD
     // minted — `FE-02`, the second frontend card. Following a card with no key
-    // there would land on "No card called …", which is why the page checks.
+    // there would land on "No issue called …", which is why the page checks.
     // ⚠️ `.first()`: the key is in the breadcrumb AND at the top of the
     // properties rail, which is deliberate — the rail's header is where the
     // copy-id and copy-branch buttons hang off it.
     await expect(
       page.getByText("FE-02", { exact: true }).first(),
     ).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
-      "Composer lands with a key",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Issue title" }),
+    ).toHaveValue("Composer lands with a key");
     // Every field travelled: the rail reads them back off the board, not off
     // the form that has since been unmounted.
     // ⚠️ By text, not by heading role: `markdown-body` renders `##` as a bold
@@ -1683,7 +1685,7 @@ test("the description is a markdown editor: lists continue, ⌘↵ saves, Escape
     await expect(
       page.getByRole("listitem").filter({ hasText: "Saved by ⌘↵" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Card title")).toHaveValue("Saved by ⌘↵");
+    await expect(page.getByLabel("Issue title")).toHaveValue("Saved by ⌘↵");
 
     expect(errors).toEqual([]);
   } finally {
@@ -1790,7 +1792,7 @@ test("a card is deleted from its context menu, in the list and on the board", as
     await expect(
       page.getByText(/comes off the board for everyone/),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Delete card" }).click();
+    await page.getByRole("button", { name: "Delete issue" }).click();
 
     await expect(row).toHaveCount(0);
     expect(plane.calls).toContain(
@@ -1927,19 +1929,19 @@ test("a long board is readable: groups fold, filters cut, and ⌘K jumps by key"
     await page.keyboard.press("Enter");
     await expect(
       page
-        .getByRole("heading", { name: "Card properties" })
-        .or(page.getByLabel("Card title")),
+        .getByRole("heading", { name: "Issue properties" })
+        .or(page.getByLabel("Issue title")),
     ).toBeVisible();
-    await expect(page.getByLabel("Card title")).toHaveValue("Card number 2");
+    await expect(page.getByLabel("Issue title")).toHaveValue("Card number 2");
 
     // ⚠️ And the card's own URL is the address, so a deep link works cold —
     // this is `lookup` earning its keep, on a card the list was never read for.
     await page.goto("app://lanework/w/cloud-project/issues/FE-05");
-    await expect(page.getByLabel("Card title")).toHaveValue("Card number 5");
+    await expect(page.getByLabel("Issue title")).toHaveValue("Card number 5");
 
     // A key nobody minted is a plain answer, not a broken screen.
     await page.goto("app://lanework/w/cloud-project/issues/ZZ-99");
-    await expect(page.getByText(/^No card called/)).toBeVisible();
+    await expect(page.getByText(/^No issue called/)).toBeVisible();
 
     expect(errors).toEqual([]);
   } finally {
@@ -1976,7 +1978,7 @@ test("issues read as list and detail: j/k move, Properties folds away, /board la
     // stays beside the card.
     await page.keyboard.press("j");
     await expect(page).toHaveURL(/\/issues\/BE-02/);
-    await expect(page.getByLabel("Card title")).toHaveValue("Card number 2");
+    await expect(page.getByLabel("Issue title")).toHaveValue("Card number 2");
     await page.keyboard.press("j");
     await expect(page).toHaveURL(/\/issues\/FE-05/);
     await page.keyboard.press("j");
@@ -1985,15 +1987,42 @@ test("issues read as list and detail: j/k move, Properties folds away, /board la
     await expect(page).toHaveURL(/\/issues\/FE-05/);
     await expect(page.getByText("Card number 1")).toBeVisible();
 
+    // Not under the expanded side panel, where nobody sees the list (FE-302);
+    // a page asked for by its key is seen, though it is there already.
+    const pane = page.getByRole("complementary", { name: /^Side panel/ });
+    const expand = pane.getByRole("button", { name: "Expand panel" });
+    const blur = () =>
+      page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.locator("body").press("ControlOrMeta+t");
+    await expand.click();
+    await blur();
+    await page.keyboard.press("k");
+    await page.keyboard.press("ArrowUp");
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(/\/issues\/FE-05/);
+    await expect(
+      pane.getByRole("button", { name: "Shrink panel" }),
+    ).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(page).toHaveURL(/\/issues\/new/);
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(expand).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/issues\/FE-05/);
+    await pane.getByRole("button", { name: "Close panel" }).click();
+    await expect(pane).toHaveCount(0);
+
     // Properties is a panel that folds away, and stays folded (FE-75/D3, D9).
     const properties = page.getByRole("complementary", {
-      name: "Card properties",
+      name: "Issue properties",
     });
     await expect(properties).toBeVisible();
     await page.getByRole("button", { name: "Properties", exact: true }).click();
     await expect(properties).toHaveCount(0);
     await page.reload();
-    await expect(page.getByLabel("Card title")).toHaveValue("Card number 5");
+    await expect(page.getByLabel("Issue title")).toHaveValue("Card number 5");
     await expect(properties).toHaveCount(0);
     await page.getByRole("button", { name: "Properties", exact: true }).click();
     await expect(properties).toBeVisible();
@@ -2230,12 +2259,12 @@ test("a project with no cloud board can still be read from its folder", async ()
     await openImport(page, "Cloud project");
 
     // What the folder holds, from front matter only.
-    await expect(page.getByText("4 review cards")).toBeVisible();
+    await expect(page.getByText("4 review files")).toBeVisible();
     await expect(page.getByText("3 done, 1 todo")).toBeVisible();
     await expect(page.getByText(/newest 2026-09-08/)).toBeVisible();
     // ⚠️ And the sentence that stops somebody waiting for this to become a
     // board: it names where the migration actually happens.
-    await expect(page.getByText(/These cards are still files/)).toBeVisible();
+    await expect(page.getByText(/These issues are still files/)).toBeVisible();
 
     // Unlinking leaves the offer, not an error.
     await page.getByRole("button", { name: "Unlink" }).click();
@@ -2603,7 +2632,7 @@ test("every issue is removed from settings, once the key is typed", async () => 
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toContainText("Remove all 3 issues in Cloud project?");
     const confirm = dialog.getByRole("button", {
-      name: "Remove 3 issues permanently",
+      name: "Remove 3 issues",
     });
     // ⚠️ The button stays off until the KEY is typed exactly — not the name,
     // and not something close. Nothing has been sent while it is off.
@@ -2626,7 +2655,10 @@ test("every issue is removed from settings, once the key is typed", async () => 
 
     // The open board was re-read, not patched: its issues are gone.
     await page.goto("app://lanework/w/cloud-project/issues");
-    await expect(page.getByText("No cards yet")).toBeVisible();
+    await expect(page.getByText("No issues yet")).toBeVisible();
+    // One empty state for the screen, with its action (FE-292).
+    await expect(page.locator('[data-slot="empty"]')).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "New issue" })).toBeVisible();
     await expect(page.getByText("Card number 1")).toHaveCount(0);
 
     // ⚠️ A service older than the route answers 404, and the page says what
@@ -2835,7 +2867,9 @@ test("a linked folder is migrated to the cloud from here, then handed over", asy
     // ⚠️ The lossy number is on screen BEFORE the button: markdown says `- [x]`
     // and never when, so every ticked box arrives with a derived date.
     await expect(page.getByText(/ticked box.*approximate date/)).toBeVisible();
-    await expect(page.getByText(/4 cards and 8 checklist items/)).toBeVisible();
+    await expect(
+      page.getByText(/4 issues and 8 checklist items/),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Sync to cloud" }).click();
     await page.getByRole("button", { name: "Send" }).click();
@@ -3117,9 +3151,9 @@ test("a card opens with one activity read, and the list does not load again on t
     const mark = plane.calls.length;
     await page.getByText("Card number 1").click();
     await expect(page).toHaveURL(/\/issues\/FE-01/);
-    await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
-      "Card number 1",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Issue title" }),
+    ).toHaveValue("Card number 1");
     const activity = () =>
       plane.calls
         .slice(mark)
@@ -3249,9 +3283,9 @@ test("a filter is the service's, and ⌘K opens a card that is not loaded", asyn
       .fill("FE-297");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/issues\/FE-297/);
-    await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
-      "Card number 297",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Issue title" }),
+    ).toHaveValue("Card number 297");
   } finally {
     await app.close();
     await plane.close();
@@ -3327,9 +3361,9 @@ test("⌘K finds a card that is not loaded, asking the service once per pause", 
 
     await option.click();
     await expect(page).toHaveURL(/\/issues\/BE-290/);
-    await expect(page.getByRole("textbox", { name: "Card title" })).toHaveValue(
-      "Zebra migration plan",
-    );
+    await expect(
+      page.getByRole("textbox", { name: "Issue title" }),
+    ).toHaveValue("Zebra migration plan");
   } finally {
     await app.close();
     await plane.close();
@@ -3356,7 +3390,7 @@ test("a search the service cannot answer keeps the loaded matches, and says so",
     await page
       .getByRole("textbox", { name: "Search and commands" })
       .fill("card number 2");
-    await expect(page.getByText("Showing loaded cards only")).toBeVisible();
+    await expect(page.getByText("Showing loaded issues only")).toBeVisible();
     await expect(
       page.getByRole("option", { name: /Card number 2/ }),
     ).toBeVisible();

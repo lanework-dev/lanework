@@ -82,7 +82,7 @@ const FIRST_STEPS = [
   {
     icon: CheckListIcon,
     title: "Review what they did",
-    text: "Approve the plan on a card first, check the proof after.",
+    text: "Approve the plan on an issue first, check the proof after.",
   },
 ] as const;
 
@@ -541,7 +541,7 @@ function ProjectPicker({
           </div>
           <PopoverContent
             anchor={searchRow}
-            variant="menu"
+            layout="list"
             side="bottom"
             align="start"
             sideOffset={4}

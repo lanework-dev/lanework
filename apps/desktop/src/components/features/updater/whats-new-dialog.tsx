@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "#/components/ui/dialog";
 import { ScrollArea } from "#/components/ui/scroll-area";
+import { withoutVersionHeading } from "#/lib/release-notes";
 import {
   RELEASES_URL,
   type ReleaseNotes,
@@ -113,7 +114,7 @@ export function WhatsNewDialog() {
             viewportClassName="min-h-0 flex-1 px-4"
           >
             <MarkdownBody
-              source={notes.body}
+              source={withoutVersionHeading(notes.body, notes.version)}
               empty="This release was published without notes."
             />
           </ScrollArea>

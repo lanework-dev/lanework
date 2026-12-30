@@ -11,8 +11,7 @@ import { cn } from "#/lib/utils";
 /**
  * The mark for a kind of tab: a terminal glyph, or the agent's own.
  *
- * Shared by the + menu and the tab strip, so "which mark is Codex" has one
- * answer.
+ * Shared, so "which mark is Codex" has one answer.
  *
  * NOTE: Codex and OpenCode are two marks with one visible, by CSS rather than a theme hook.
  * The `.dark` class is on `<html>` before the first paint, and a hook would

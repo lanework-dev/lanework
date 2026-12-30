@@ -18,6 +18,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "#/components/ui/input-group";
+import { GLASS_SURFACE } from "#/components/ui/menu-surface";
 import {
   Tooltip,
   TooltipContent,
@@ -114,13 +115,17 @@ export function FindBar({
   return (
     <div
       data-chat-find-bar=""
-      className="pointer-events-auto absolute top-3 right-3 z-40 w-[min(22rem,calc(100%-1.5rem))]"
+      className={cn(
+        GLASS_SURFACE,
+        "pointer-events-auto absolute top-3 right-3 z-40 w-[min(22rem,calc(100%-1.5rem))]",
+      )}
     >
       <InputGroup
         role="search"
         aria-label="Find in chat"
         onKeyDown={handleKeyDown}
-        className="bg-popover border-border h-9 w-full rounded-lg shadow-md"
+        // The bar is the surface; the field only shows its focus.
+        className="h-9 w-full rounded-[inherit] border-transparent bg-transparent dark:bg-transparent"
       >
         <InputGroupInput
           ref={inputRef}

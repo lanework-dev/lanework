@@ -3,7 +3,7 @@
 // `allowsBanner` says so (FE-201), skips what a focused window already shows
 // (FE-70/D2a), and on a click brings the window back at the notification's
 // target (FE-70/D5).
-import { BrowserWindow, Notification } from "electron";
+import { app, BrowserWindow, Notification } from "electron";
 import {
   bannerAllowed,
   checkNotificationSettings,
@@ -40,7 +40,7 @@ import {
   setProjectDisabled,
   unmuteKind,
 } from "./project-prefs";
-import { seenAt, unseenPullCounts } from "./unseen-pulls";
+import { seenAt, unseenPullCounts, windowMoved } from "./unseen-pulls";
 
 /** Settings → Notifications, as saved (BE-10: once `notifications.json`). */
 function readSettings(): NotificationSettings {
@@ -83,10 +83,19 @@ export function allowsBanner(
   );
 }
 
-/** The path the window last said it shows (FE-70/D2a). */
+/** The path the window last said it is at. */
 let location: string | null = null;
 
-/** The path the window last said it shows; the resource log reads it. */
+/**
+ * The paths the window last said its user can see (FE-70/D2a): its own, unless
+ * the side panel covers it, and that of the chat in the panel (FE-306).
+ */
+let onScreen: readonly string[] = [];
+
+const isPath = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 2000;
+
+/** The path the window last said it is at; the resource log reads it. */
 export function windowLocation(): string | null {
   return location;
 }
@@ -94,10 +103,18 @@ export function windowLocation(): string | null {
 /** The path a target opens, as the renderer's router spells it. */
 function targetPath(target: NotificationTarget): string {
   const slug = encodeURIComponent(target.slug);
-  // A run opens its lead's chat, where the run panel lives (FE-136/D6).
-  return target.kind === "pull"
-    ? `/w/${slug}/inbox/pulls/${target.number}`
-    : `/w/${slug}/agents/chat/${encodeURIComponent(target.conversation)}`;
+  switch (target.kind) {
+    case "pull":
+      return `/w/${slug}/inbox/pulls/${target.number}`;
+    case "card":
+      return `/w/${slug}/issues/${encodeURIComponent(target.card)}`;
+    case "screen":
+      return `/w/${slug}/${target.screen}`;
+    // A run opens its lead's chat, where the run panel lives (FE-136/D6).
+    case "session":
+    case "run":
+      return `/w/${slug}/agents/chat/${encodeURIComponent(target.conversation)}`;
+  }
 }
 
 /** Delivered notifications, kept alive so their click listeners survive GC. */
@@ -127,6 +144,16 @@ interface NotifyOptions {
    * question card included.
    */
   respond?: (allow: boolean) => Promise<void>;
+  /**
+   * Only while no window is focused (FE-281/D3a): a focused one asks by
+   * itself, whatever page it shows. The banner closes once a window is.
+   */
+  awayOnly?: boolean;
+  /**
+   * Aborted when what this is about is over: the banner closes, or is never
+   * shown.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -136,6 +163,7 @@ interface NotifyOptions {
  */
 export async function notify(options: NotifyOptions): Promise<void> {
   if (!(await notificationsOn(options.kind))) return;
+  if (options.signal?.aborted) return;
   const route = targetPath(options.target);
   // NOTE: Recorded before the banner, support and focus checks (FE-200,
   // FE-201/D2): the Inbox keeps what a muted project or an `inbox` kind
@@ -151,16 +179,17 @@ export async function notify(options: NotifyOptions): Promise<void> {
   )
     return;
   if (!Notification.isSupported()) return;
-  const shown = [route, ...(options.onScreen ?? [])];
+  const about = [route, ...(options.onScreen ?? [])];
   if (
     BrowserWindow.getFocusedWindow() &&
-    location !== null &&
-    shown.includes(location)
+    (options.awayOnly || about.some((path) => onScreen.includes(path)))
   )
     return;
   deliver(options.title, options.body, options.target, {
     kind: options.kind,
     respond: options.respond,
+    awayOnly: options.awayOnly,
+    signal: options.signal,
   });
 }
 
@@ -205,10 +234,10 @@ function deliver(
   title: string,
   body: string,
   target: NotificationTarget | null,
-  extra: {
-    kind: NotificationKind;
-    respond?: (allow: boolean) => Promise<void>;
-  } | null = null,
+  extra: Pick<
+    NotifyOptions,
+    "kind" | "respond" | "awayOnly" | "signal"
+  > | null = null,
 ): boolean {
   try {
     const actions = target && extra ? actionsOf(target, extra) : [];
@@ -236,6 +265,15 @@ function deliver(
       }
     }
     const release = () => active.delete(notification);
+    // NOTE: Also after the OS's `close`: a banner that left the screen still
+    // waits in Notification Center.
+    const dismiss = () => {
+      app.off("browser-window-focus", dismiss);
+      release();
+      notification.close();
+    };
+    extra?.signal?.addEventListener("abort", dismiss, { once: true });
+    if (extra?.awayOnly) app.once("browser-window-focus", dismiss);
     notification.once("close", release);
     // What the OS did with it is what Settings knows of its permission.
     notification.once("show", () => notePermission(true));
@@ -367,11 +405,15 @@ export function registerNotifications(
   });
 
   handle(notificationChannels.location, devUrl, (args): void => {
-    const [path] = args;
-    if (args.length !== 1 || typeof path !== "string" || path.length > 2000)
-      throw new Error("A path is required.");
+    const [path, shown] = args;
+    if (args.length !== 2 || !isPath(path) || !Array.isArray(shown))
+      throw new Error("A path and what is seen are required.");
+    if (shown.length > 8 || !shown.every(isPath))
+      throw new Error("What is seen must be a few paths.");
+    if (path !== location) windowMoved();
     location = path;
-    seenAt(path);
+    onScreen = shown;
+    seenAt(shown);
   });
 
   registerProjectChannels(devUrl);

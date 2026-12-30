@@ -24,6 +24,7 @@ import {
   type LinkRenderer,
 } from "#/components/shared/common/markdown-body";
 import { useClock } from "#/hooks/use-clock";
+import { useIsCovered } from "#/hooks/use-covered";
 import { shortAge } from "#/lib/relative-time";
 import { cn } from "#/lib/utils";
 import {
@@ -62,9 +63,13 @@ export function AssistantUpdates({
 }) {
   const entries = useActivity(project);
   // When the user last looked: read once per mount, so the list stays what
-  // was new while the panel is up. The visit is marked when it goes away.
+  // was new while the panel is up. The visit is marked when it goes away, or
+  // under the expanded side panel.
   const [since] = useState(() => lastAssistantVisit(project));
-  useEffect(() => () => markAssistantVisit(project), [project]);
+  const covered = useIsCovered();
+  useEffect(() => {
+    if (!covered) return () => markAssistantVisit(project);
+  }, [project, covered]);
   const fresh =
     !entries || since === null
       ? (entries ?? [])
@@ -128,7 +133,7 @@ export function AssistantNeedsYou({
               />
               <span className="min-w-0 flex-1 truncate">{item.title}</span>
               {age && (
-                <span className="text-muted-foreground/80 shrink-0 text-xs tabular-nums">
+                <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                   {age}
                 </span>
               )}

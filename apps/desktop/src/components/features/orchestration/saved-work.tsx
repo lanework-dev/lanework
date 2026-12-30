@@ -34,7 +34,7 @@ export function SavedWorkRow({ saved }: { saved: SavedWork }) {
       {!saved.removedAt &&
         places.map((place) => (
           <div key={place.value} className="flex min-w-0 items-center gap-1">
-            <span className="min-w-0 truncate font-mono select-text">
+            <span className="min-w-0 truncate font-mono select-text in-data-run-pane:break-all in-data-run-pane:whitespace-normal">
               {place.value}
             </span>
             <Tooltip>

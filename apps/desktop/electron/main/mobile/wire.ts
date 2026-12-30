@@ -26,13 +26,17 @@ import {
   type TurnView,
   transcriptEventShape,
 } from "@lanework/contracts";
+import { browserTool } from "../../../shared/browser-agent";
+import type { ToldControl } from "../../../shared/browser-control";
+import { actText } from "../../../shared/browser-steps";
 import type {
   ConversationEvent,
   EngineState,
   Turn,
 } from "../../../shared/conversation";
 import type { PermissionPreview } from "../../../shared/permission-preview";
-import { redact } from "../../hook/redact";
+import { pickWords } from "../../../shared/pick";
+import { redact, redactSecrets } from "../../hook/redact";
 import type {
   RemotePermission,
   RemoteSessionRow,
@@ -71,7 +75,7 @@ export function turnViewOf(turn: Turn): TurnView | null {
   if (id.length === 0) return null;
   const at = isoOf(turn.at);
   if (turn.role === "user") {
-    const body = cut(redact(turn.text), MOBILE_LIMITS.turnTextChars);
+    const body = cut(redact(pickWords(turn.text)), MOBILE_LIMITS.turnTextChars);
     return {
       id,
       role: "user",
@@ -286,6 +290,55 @@ function previewTextOf(request: RemotePermission["request"]): string {
   return /^\s*["{[]/.test(summary) ? "" : summary;
 }
 
+/**
+ * What an agent would do on a page, each step on its line, in the words of the
+ * Mac's card (BE-81): that is what the user approves.
+ *
+ * NOTE: Each name and text is redacted by itself. `redact()` over all of it
+ * would let one `<private>` in a button's name hide the steps after it.
+ */
+function actPreviewOf(
+  input: string,
+  toldOf: (ref: string) => ToldControl | null,
+): { text: string; cut: boolean } {
+  let act: Record<string, unknown>;
+  try {
+    act = JSON.parse(input) as Record<string, unknown>;
+  } catch {
+    // The engine refuses such a call before anyone is asked.
+    return {
+      text: "This call is too long to list what it does. Deny it.",
+      cut: true,
+    };
+  }
+  return actText(act, {
+    nameOf: (ref) => toldOf(ref)?.words ?? null,
+    max: PREVIEW_MAX,
+    cleanName: redact,
+    clean: (text, before, ref) => {
+      const own = redact(text);
+      const names = (ref && toldOf(ref)?.names) || [];
+      if (names.some(holdsSecret)) return "[REDACTED]";
+      // `password: x` is a secret for the word before it.
+      const line = redactSecrets(`${before}: ${own}`);
+      return line.startsWith(`${before}: `)
+        ? line.slice(before.length + 2)
+        : "[REDACTED]";
+    },
+  });
+}
+
+/**
+ * Whether a field called `name` is for a secret, by any word of it: the rules
+ * look at the one right before the value alone, and know `api_key` but not "API
+ * key (required)". Any value then: a password may be a plain word.
+ */
+function holdsSecret(name: string): boolean {
+  const words = name.match(/[\p{L}\p{N}_-]+/gu) ?? [];
+  const line = `${words.join("_")}: a1b2c3d4`;
+  return redactSecrets(line) !== line;
+}
+
 /** `AskUserQuestion`'s questions as the wire has them; null when none. */
 export function questionsOf(
   questions: RemotePermission["request"]["questions"],
@@ -330,14 +383,19 @@ export function gitAddOf(
  * NOTE: A view, never the request. The preview and every question go through
  * `redact()` and a cap, with `truncated` when the preview was cut; no tool
  * input, folder, rule or mode is carried. `project` is the device's wire id
- * for the project, not the engine's key.
+ * for the project, not the engine's key. `toldOf` is a page control by its ref,
+ * as the Mac's card has it.
  */
 export function cardViewOf(
   project: string,
   card: RemotePermission,
   adds: PermissionPreview | null,
+  toldOf: (ref: string) => ToldControl | null = () => null,
 ): PermissionCardView | null {
-  const body = textOf(previewTextOf(card.request), PREVIEW_MAX);
+  const body =
+    browserTool(card.request.tool) === "act"
+      ? actPreviewOf(card.request.input, toldOf)
+      : textOf(previewTextOf(card.request), PREVIEW_MAX);
   const gitAdd = gitAddOf(adds);
   const view: PermissionCardView = {
     requestId: card.request.id,

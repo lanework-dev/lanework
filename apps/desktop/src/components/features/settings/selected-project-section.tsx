@@ -11,7 +11,7 @@ import {
   TaskRemove01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { FolderTrust } from "#/../shared/agent-setup";
 import { effortFor } from "#/../shared/conversation";
 import type { Project } from "#/../shared/projects";
@@ -57,7 +57,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
-import { Input } from "#/components/ui/input";
+import { Switch } from "#/components/ui/switch";
 import { useProjectKey } from "#/hooks/use-project-key";
 import { cn } from "#/lib/utils";
 import { useBoard } from "#/stores/board";
@@ -71,6 +71,7 @@ import { ProjectAvatarDialog } from "./project-avatar-dialog";
 import { ReadinessFixDialog } from "./readiness-fix-dialog";
 import { ReadinessLinkDialog } from "./readiness-link-dialog";
 import { ReadinessList } from "./readiness-list";
+import { useProjectMessages } from "./selected-project-section.messages";
 import { WorkerSetupCard } from "./selected-project-section.worker-setup";
 
 /** One row of the section's card: what it is on the left, the action right. */
@@ -87,7 +88,7 @@ export function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+    <div className="flex items-center justify-between gap-6 px-4 py-3">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {leading}
         {/* Beside an avatar, the name and its slug read as one block. */}
@@ -221,6 +222,34 @@ function ProjectDefaultRow({ slug }: { slug: string }) {
             effort,
           });
         }}
+      />
+    </Row>
+  );
+}
+
+/** Whether its conductors and other projects' message each other (FE-301). */
+function ProjectMessagesRow({ slug }: { slug: string }) {
+  const { on, error, change } = useProjectMessages(slug);
+  return (
+    <Row
+      label="Messages with other projects"
+      description={
+        <>
+          Conductors here and in other projects can message each other, once you
+          allow it. Turning this off also forgets each “Always allow”.
+          {error && (
+            <span role="alert" className="text-destructive block">
+              {error}
+            </span>
+          )}
+        </>
+      }
+    >
+      <Switch
+        aria-label="Messages with other projects"
+        checked={on ?? true}
+        disabled={on === null}
+        onCheckedChange={change}
       />
     </Row>
   );
@@ -484,9 +513,7 @@ export function SelectedProjectSection({
   const purgeIssues = useBoard((state) => state.purgeIssues);
   const [purging, setPurging] = useState(false);
   const [editingAvatar, setEditingAvatar] = useState(false);
-  const [typed, setTyped] = useState("");
   const [removed, setRemoved] = useState<number | null>(null);
-  const confirmId = useId();
 
   if (!project)
     return (
@@ -604,24 +631,28 @@ export function SelectedProjectSection({
             Folders
           </Button>
         </Row>
-        <Row
-          label="Import from local"
-          description="Bring the folder's review cards onto the board."
-        >
-          {/* Not disabled without a cloud id, unlike Rename and Delete: the
-              panel still reads the folder and says what is in it, the one
-              place that answers "where did my cards go?". */}
-          <Button
-            size="lg"
-            className={SETTINGS_BUTTON}
-            variant="outline"
-            aria-label={`Import from local into ${project.name}`}
-            onClick={() => onImport(project)}
+        {/* Review files are only imported onto a cloud board. */}
+        {!isLocalProject(project) && (
+          <Row
+            label="Import from local"
+            description="Bring the folder's review files onto the board as issues."
           >
-            Import from local
-          </Button>
-        </Row>
+            {/* Not disabled without a cloud id, unlike Rename and Delete: the
+                panel still reads the folder and says what is in it, the one
+                place that answers "where did my issues go?". */}
+            <Button
+              size="lg"
+              className={SETTINGS_BUTTON}
+              variant="outline"
+              aria-label={`Import from local into ${project.name}`}
+              onClick={() => onImport(project)}
+            >
+              Import from local
+            </Button>
+          </Row>
+        )}
         <ProjectDefaultRow slug={project.slug} />
+        <ProjectMessagesRow slug={project.slug} />
         {extraRows}
       </SettingsCard>
 
@@ -666,7 +697,6 @@ export function SelectedProjectSection({
               disabled={!id || working}
               title={id ? undefined : noId}
               onClick={() => {
-                setTyped("");
                 setPurging(true);
               }}
             >
@@ -706,43 +736,31 @@ export function SelectedProjectSection({
         open={purging}
         onOpenChange={(open) => !open && setPurging(false)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          icon={TaskRemove01Icon}
+          tone="destructive"
+          // The service checks the same string, so what enables the button is
+          // what the request will be accepted with.
+          phrase={project.slug}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               Remove {count === null ? "every issue" : `all ${count} issues`} in{" "}
               {project.name}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Every card on this board is deleted for good, archived ones too,
+              Every issue on this board is deleted for good, archived ones too,
               with their checklists, comments and history. There is no undo. The
               project, its lanes, categories and members stay, and task ids
               start again from 01. Review files on this machine are not touched.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5 text-[length:calc(13px*var(--lw-font-scale,1))]">
-            <label htmlFor={confirmId}>
-              Type <span className="font-mono font-medium">{project.slug}</span>{" "}
-              to confirm.
-            </label>
-            <Input
-              id={confirmId}
-              autoComplete="off"
-              spellCheck={false}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              variant="destructive"
-              className="border-0"
-              // NOTE: The exact key, not a case-insensitive match. The service
-              // checks the same string, so what enables the button is what the
-              // request will be accepted with.
-              disabled={typed !== project.slug || !id}
+              disabled={!id}
               onClick={() => {
-                if (!id || typed !== project.slug) return;
+                if (!id) return;
                 setPurging(false);
                 onFailed(null);
                 setRemoved(null);
@@ -754,7 +772,7 @@ export function SelectedProjectSection({
             >
               {count === null
                 ? "Remove every issue"
-                : `Remove ${count} ${count === 1 ? "issue" : "issues"} permanently`}
+                : `Remove ${count} ${count === 1 ? "issue" : "issues"}`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

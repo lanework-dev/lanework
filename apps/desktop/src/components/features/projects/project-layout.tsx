@@ -16,7 +16,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "#/components/ui/empty";
+import { withoutHistoryFile } from "#/lib/history-search";
 import { useBoard } from "#/stores/board";
+import { useGitView } from "#/stores/git-view";
 import { useLastRoute } from "#/stores/last-route";
 
 /**
@@ -48,8 +50,13 @@ export function ProjectLayout() {
   const href = useLocation({ select: (location) => location.href });
   const remember = useLastRoute((state) => state.remember);
   useEffect(() => {
-    if (href.startsWith(`/w/${slug}/`)) remember(slug, href);
+    if (href.startsWith(`/w/${slug}/`))
+      remember(slug, withoutHistoryFile(href));
   }, [remember, slug, href]);
+
+  // A file History was narrowed to does not outlive a visit elsewhere.
+  const enterGit = useGitView((state) => state.enter);
+  useEffect(() => enterGit(slug), [enterGit, slug]);
 
   // A URL naming a project this account does not have is answered with the
   // picker, not with a board that will never load.

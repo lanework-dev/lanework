@@ -1,4 +1,5 @@
 import {
+  Alert02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
@@ -8,9 +9,11 @@ import {
   GitCommitIcon,
   PlayIcon,
   RefreshIcon,
+  StopCircleIcon,
+  StopIcon,
   Target02Icon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   type ReactElement,
   type ReactNode,
@@ -45,12 +48,22 @@ import {
   ParkedCommits,
 } from "#/components/features/orchestration/parked-commits";
 import { StepGlyph } from "#/components/features/orchestration/run-steps";
-import { taskWaves } from "#/components/features/orchestration/run-steps.utils";
+import {
+  runTime,
+  taskTime,
+  taskWaves,
+} from "#/components/features/orchestration/run-steps.utils";
 import { SavedWorkRow } from "#/components/features/orchestration/saved-work";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
-import { durationText } from "#/components/shared/agents/facts.utils";
+import { type Fact, Facts } from "#/components/shared/agents/facts";
 import { FileBadge } from "#/components/shared/common/markdown-body";
+import { GROUP_DIVIDER } from "#/components/shared/common/split-button";
 import { StopGlyph } from "#/components/shared/common/stop-glyph";
+import {
+  FloatingFoot,
+  FOOT_BAR_PANE,
+} from "#/components/shared/conversation/floating-foot";
+import { ReadOnlyBar } from "#/components/shared/conversation/read-only-bar";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import {
   ReadOnlyBadge,
@@ -112,6 +125,7 @@ import {
   usageHint,
 } from "#/lib/orchestration-status";
 import { relativeTime } from "#/lib/relative-time";
+import { scrollBehavior } from "#/lib/scroll-behavior";
 import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
 import { useProposalEdits } from "./orchestration-panel.store";
@@ -163,29 +177,6 @@ function useTicking(on: boolean): number {
     return () => clearInterval(timer);
   }, [on]);
   return Date.now();
-}
-
-/**
- * How long the run has gone (FE-137): to now while it runs, else to when it
- * last changed (a paused run holds its clock, a settled one keeps its total).
- */
-function runTime(run: OrchestrationRun, now: number): string | null {
-  const end =
-    run.status === "active"
-      ? now
-      : (run.report?.finishedAt ?? 0) || run.updatedAt;
-  return durationText(end - run.createdAt);
-}
-
-/** How long a worker ran (FE-137); null before it started. */
-function taskTime(
-  task: OrchestrationTask,
-  run: OrchestrationRun,
-  now: number,
-): string | null {
-  if (!task.startedAt) return null;
-  const end = task.endedAt ?? (run.status === "active" ? now : run.updatedAt);
-  return durationText(end - task.startedAt);
 }
 
 /** What a worker waits on, in one line: the lead answers it, not the user. */
@@ -353,11 +344,7 @@ function BriefFindings({ check }: { check: BriefCheck }) {
                 className="text-muted-foreground min-w-0 break-words"
               >
                 {item.what}
-                {item.where && (
-                  <span className="text-muted-foreground/70 block">
-                    {item.where}
-                  </span>
-                )}
+                {item.where && <span className="block">{item.where}</span>}
               </li>
             ))}
           </ul>
@@ -448,7 +435,7 @@ function LeftoverList({ left }: { left: RunLeftovers }) {
     },
   ];
   return (
-    <div className="flex max-h-64 min-w-0 flex-col gap-2.5 overflow-y-auto">
+    <div className="flex max-h-64 min-w-0 flex-col gap-2.5 overflow-y-auto text-start">
       {groups.map((group) =>
         group.items.length ? (
           <section key={group.label} className="flex min-w-0 flex-col gap-1">
@@ -845,7 +832,7 @@ function WorkerRow({
                 {modelName(task.model) ?? task.model}
               </span>
               {(task.effort || task.tier) && (
-                <span className="text-muted-foreground/70 hidden @[440px]:inline">
+                <span className="hidden @[440px]:inline">
                   {task.effort ? EFFORT_LABELS[task.effort] : task.tier}
                 </span>
               )}
@@ -880,7 +867,7 @@ function WorkerRow({
           <Tip label={waitingFor}>
             <p
               className={cn(
-                "line-clamp-2 text-[length:calc(11px*var(--lw-font-scale,1))] break-words",
+                "in-data-run-pane:line-clamp-none line-clamp-2 text-[length:calc(11px*var(--lw-font-scale,1))] break-words",
                 task.cancelledDependency
                   ? "text-tone-amber"
                   : "text-muted-foreground",
@@ -891,7 +878,7 @@ function WorkerRow({
           </Tip>
         )}
         {task.needsInput && (
-          <p className="text-tone-amber line-clamp-2 text-[length:calc(11px*var(--lw-font-scale,1))]">
+          <p className="text-tone-amber in-data-run-pane:line-clamp-none line-clamp-2 text-[length:calc(11px*var(--lw-font-scale,1))]">
             {needsInputText(task.needsInput)}
           </p>
         )}
@@ -1061,6 +1048,101 @@ function WorkerRow({
   );
 }
 
+/** As wide as the bar at a pane's foot, when the pane is expanded. */
+const PANE_COLUMN = "mx-auto w-full max-w-[940px]";
+
+/** Each settled status's icon in a pane's foot; the others have a dot. */
+const PANE_ICONS: Partial<Record<string, IconSvgElement>> = {
+  Done: CheckmarkCircle02Icon,
+  Finished: CheckmarkCircle02Icon,
+  Failed: Alert02Icon,
+  Stopped: StopCircleIcon,
+};
+
+/**
+ * Where a run stands, for the bar at a pane's foot: its status and time, then
+ * how many of its workers are where, the ones that wait first. A narrow pane
+ * leaves out what it has no room for, from the end.
+ */
+function paneFacts({
+  run,
+  total,
+  running,
+  waiting,
+  yours,
+  review,
+}: {
+  run: OrchestrationRun;
+  total: string | null;
+  running: number;
+  waiting: number;
+  yours: number;
+  review: number;
+}): Fact[] {
+  const overall = runOverall(run);
+  const icon = PANE_ICONS[overall.label];
+  const facts: Fact[] = [
+    {
+      key: "status",
+      label: "Status",
+      icon,
+      mark: icon ? undefined : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "mx-1 size-1.5 shrink-0 rounded-full bg-current",
+            overall.live && "animate-pulse motion-reduce:animate-none",
+          )}
+        />
+      ),
+      text: overall.label,
+      // Why it paused or stopped.
+      title: run.reason ?? undefined,
+      className: cn("shrink-0 font-medium", TONE_TEXT[overall.tone]),
+    },
+  ];
+  if (total)
+    facts.push({
+      key: "took",
+      label: run.status === "active" ? "Running for" : "Ran for",
+      text: total,
+      className: cn(
+        "shrink-0 tabular-nums",
+        // Beside Stop alone it has room at any width.
+        run.status !== "active" && "hidden @[20rem]:flex",
+      ),
+    });
+  if (yours > 0)
+    facts.push({
+      key: "yours",
+      label: "Workers",
+      text: `${yours} waiting for you`,
+      className: "text-tone-amber hidden shrink-0 tabular-nums @[28rem]:flex",
+    });
+  if (waiting > 0)
+    facts.push({
+      key: "waiting",
+      label: "Workers",
+      text: `${waiting} waiting for the lead`,
+      className: "text-tone-amber hidden shrink-0 tabular-nums @[36rem]:flex",
+    });
+  if (running > 0)
+    facts.push({
+      key: "running",
+      label: "Workers",
+      text: `${running} working`,
+      className: "hidden shrink-0 tabular-nums @[42rem]:flex",
+    });
+  if (review > 0)
+    facts.push({
+      key: "review",
+      label: "Workers",
+      text: `${review} in review`,
+      className: "hidden shrink-0 tabular-nums @[48rem]:flex",
+    });
+  return facts;
+}
+
 /**
  * A run's workers (FE-87): each one's status, what it waits on, and the
  * controls the user has over the run. A worker opens its transcript,
@@ -1076,6 +1158,10 @@ function WorkerRow({
  * The workers read as a checklist in dependency waves: "Step 1" holds those
  * that wait on nothing, each later step those whose dependencies all sit in
  * the steps above. A run of one wave draws no step heading.
+ *
+ * `pane`: it is a side pane tab's whole content (FE-310), not a card in a
+ * chat. No frame and no head, as the tab has its name; where it stands and
+ * its actions are in the bar at the foot, as the other tabs have it.
  */
 export function RunPanel({
   slug,
@@ -1083,6 +1169,7 @@ export function RunPanel({
   run,
   title,
   focusKey = null,
+  pane = false,
   onRun,
 }: {
   slug: string;
@@ -1092,6 +1179,7 @@ export function RunPanel({
   title: string | null;
   /** The proposal it came from: just approved, the panel takes the focus. */
   focusKey?: string | null;
+  pane?: boolean;
   onRun: (run: OrchestrationRun) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -1337,145 +1425,215 @@ export function RunPanel({
     );
   };
 
+  // Its actions: in the card's head, or in the bar at the pane's foot.
+  const actionLook = pane ? "ghost" : "outline";
+  const runButton = live && surface && run.status === "paused" && (
+    <Tip label="Resume the run: interrupted workers continue">
+      <Button
+        size="sm"
+        variant={actionLook}
+        disabled={busy !== null}
+        onClick={() =>
+          void act(
+            "resume",
+            () => surface.resume(project, run.id),
+            "Could not resume the run.",
+          )
+        }
+        className={cn(pane && "text-foreground")}
+      >
+        <HugeiconsIcon
+          icon={PlayIcon}
+          strokeWidth={2}
+          data-icon="inline-start"
+          aria-hidden="true"
+        />
+        {busy === "resume" ? "Running…" : "Run"}
+      </Button>
+    </Tip>
+  );
+  const stopButton = live && surface && (
+    <Tip label="Stop the run for good">
+      <Button
+        size="sm"
+        variant={actionLook}
+        disabled={busy !== null}
+        onClick={() => setConfirmStop(true)}
+        aria-label="Stop run"
+        className="text-destructive hover:text-destructive"
+      >
+        <StopGlyph data-icon="inline-start" />
+        {busy === "stop" ? "Stopping…" : pane ? "Stop" : "Stop run"}
+      </Button>
+    </Tip>
+  );
+  const cleanButton = cleanable && surface && (
+    <Tip label="Remove the checkouts, branches and refs this run left">
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy !== null}
+        onClick={() => setConfirmClean(true)}
+        className={cn(pane && "text-foreground")}
+      >
+        <HugeiconsIcon
+          icon={Delete02Icon}
+          strokeWidth={2}
+          data-icon="inline-start"
+          aria-hidden="true"
+        />
+        {busy === "clean"
+          ? "Cleaning up…"
+          : pane
+            ? "Clean up"
+            : "Clean up leftovers"}
+      </Button>
+    </Tip>
+  );
+
   return (
     <article
       aria-label={`Orchestration run: ${heading}`}
+      data-run-pane={pane || undefined}
       // A soft lift off the chat, as the reference card has (FE-137).
       // The proposal card's shape: a white card on a muted shell that shows
       // only below it, as an ear for the footer.
-      className="@container bg-muted/60 border-border overflow-hidden rounded-2xl border shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-8px_rgb(0_0_0/0.12)]"
+      className={
+        pane
+          ? "@container relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+          : "@container bg-muted/60 border-border overflow-hidden rounded-2xl border shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-8px_rgb(0_0_0/0.12)]"
+      }
     >
-      <div className="bg-card border-border -m-px overflow-hidden rounded-2xl border">
+      <div
+        className={
+          pane
+            ? "min-h-0 flex-1 scroll-pb-[var(--chat-foot,0px)] overflow-y-auto pt-2 pb-[calc(var(--chat-foot,0px)+0.5rem)]"
+            : "bg-card border-border -m-px overflow-hidden rounded-2xl border"
+        }
+      >
         {/* Said aloud, never drawn: what went wrong since the last read. */}
         <p role="status" aria-live="polite" className="sr-only">
           {announcement}
         </p>
-        <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 px-4 pt-3 pb-2 @[560px]:flex-nowrap">
-          {/* Narrow: line 1 = icon, title, status pill; line 2 = counts left,
+        {pane && (
+          // Its tab has the name; the focus still lands here after a Stop.
+          <h2 ref={headingRef} tabIndex={-1} className="sr-only">
+            {heading}, {RUN_LABELS[run.status]}
+          </h2>
+        )}
+        {pane && run.drivenBy && (
+          <p
+            className={cn(
+              PANE_COLUMN,
+              "text-muted-foreground px-3 pb-2 text-xs",
+            )}
+          >
+            {run.drivenBy} drives this run. This window follows it live; pause,
+            stop or review it there.
+          </p>
+        )}
+        {!pane && (
+          <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 px-4 pt-3 pb-2 @[560px]:flex-nowrap">
+            {/* Narrow: line 1 = icon, title, status pill; line 2 = counts left,
               clock + action right. Wide: one row. */}
-          <div className="order-1 flex min-w-0 flex-1 items-center gap-2 @[560px]:flex-initial">
-            <HugeiconsIcon
-              icon={Target02Icon}
-              strokeWidth={2}
-              aria-hidden="true"
-              className="text-muted-foreground size-3.5 shrink-0"
-            />
-            <Tip label={heading}>
-              <h2
-                ref={headingRef}
-                // Not in the tab order: the focus is only moved here, from the
-                // card an approval replaced.
-                tabIndex={-1}
-                className="focus-visible:ring-ring/30 min-w-0 truncate rounded-sm text-[length:calc(14px*var(--lw-font-scale,1))] leading-5 font-medium outline-none focus-visible:ring-2"
-              >
-                {heading}
-                <span className="sr-only">, {RUN_LABELS[run.status]}</span>
-              </h2>
-            </Tip>
-          </div>
-          {(done > accepted || running > 0 || waiting > 0 || yours > 0) && (
-            <span className="text-muted-foreground order-3 flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[length:calc(12px*var(--lw-font-scale,1))] tabular-nums @[560px]:order-2 @[560px]:flex-initial @[560px]:shrink-0">
-              {done > accepted && <span>{done - accepted} in review</span>}
-              {running > 0 && <span>{running} working</span>}
-              {waiting > 0 && (
-                <span className="text-tone-amber">
-                  {waiting} waiting for the lead
-                </span>
-              )}
-              {yours > 0 && (
-                <span className="text-tone-amber">{yours} waiting for you</span>
+            <div className="order-1 flex min-w-0 flex-1 items-center gap-2 @[560px]:flex-initial">
+              <HugeiconsIcon
+                icon={Target02Icon}
+                strokeWidth={2}
+                aria-hidden="true"
+                className="text-muted-foreground size-3.5 shrink-0"
+              />
+              <Tip label={heading}>
+                <h2
+                  ref={headingRef}
+                  // Not in the tab order: the focus is only moved here, from the
+                  // card an approval replaced.
+                  tabIndex={-1}
+                  className="focus-visible:ring-ring/30 min-w-0 truncate rounded-sm text-[length:calc(14px*var(--lw-font-scale,1))] leading-5 font-medium outline-none focus-visible:ring-2"
+                >
+                  {heading}
+                  <span className="sr-only">, {RUN_LABELS[run.status]}</span>
+                </h2>
+              </Tip>
+            </div>
+            {(done > accepted || running > 0 || waiting > 0 || yours > 0) && (
+              <span className="text-muted-foreground order-3 flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[length:calc(12px*var(--lw-font-scale,1))] tabular-nums @[560px]:order-2 @[560px]:flex-initial @[560px]:shrink-0">
+                {done > accepted && <span>{done - accepted} in review</span>}
+                {running > 0 && <span>{running} working</span>}
+                {waiting > 0 && (
+                  <span className="text-tone-amber">
+                    {waiting} waiting for the lead
+                  </span>
+                )}
+                {yours > 0 && (
+                  <span className="text-tone-amber">
+                    {yours} waiting for you
+                  </span>
+                )}
+              </span>
+            )}
+            {/* Status and clock, then the one action the run allows now:
+            Run while it is paused, Stop while it runs (FE-137). */}
+            {/* The run's one status, from its tasks; why it paused or
+              stopped on hover (FE-137). */}
+            <span className="order-2 shrink-0 @[560px]:order-3 @[560px]:ml-auto">
+              {run.reason ? (
+                <Tip label={run.reason}>
+                  <span className="flex">
+                    <StatusPill
+                      tone={TONE_TEXT[overall.tone]}
+                      live={overall.live}
+                    >
+                      {overall.label}
+                    </StatusPill>
+                  </span>
+                </Tip>
+              ) : (
+                <StatusPill tone={TONE_TEXT[overall.tone]} live={overall.live}>
+                  {overall.label}
+                </StatusPill>
               )}
             </span>
-          )}
-          {/* Status and clock, then the one action the run allows now:
-            Run while it is paused, Stop while it runs (FE-137). */}
-          {/* The run's one status, from its tasks; why it paused or
-              stopped on hover (FE-137). */}
-          <span className="order-2 shrink-0 @[560px]:order-3 @[560px]:ml-auto">
-            {run.reason ? (
-              <Tip label={run.reason}>
-                <span className="flex">
-                  <StatusPill
-                    tone={TONE_TEXT[overall.tone]}
-                    live={overall.live}
-                  >
-                    {overall.label}
-                  </StatusPill>
-                </span>
-              </Tip>
-            ) : (
-              <StatusPill tone={TONE_TEXT[overall.tone]} live={overall.live}>
-                {overall.label}
-              </StatusPill>
-            )}
-          </span>
-          <span
-            aria-hidden="true"
-            className="order-2 h-0 basis-full @[560px]:hidden"
-          />
-          <ButtonGroup className="order-4 ml-auto shrink-0 @[560px]:ml-0">
-            {total && (
-              <ButtonGroupText
-                aria-hidden="true"
-                className="bg-muted text-muted-foreground h-6 px-2 font-normal tabular-nums"
-              >
-                {total}
-              </ButtonGroupText>
-            )}
-            {total && <span className="sr-only">Running time {total}</span>}
-            {run.drivenBy && (
-              <Tip
-                label={`${run.drivenBy} drives this run. This window follows it live; pause, stop or review it there.`}
-              >
-                <ButtonGroupText className="text-muted-foreground h-6 px-2 font-normal">
-                  Running in {run.drivenBy}
+            <span
+              aria-hidden="true"
+              className="order-2 h-0 basis-full @[560px]:hidden"
+            />
+            <ButtonGroup
+              className={cn(
+                "order-4 ml-auto shrink-0 @[560px]:ml-0",
+                GROUP_DIVIDER,
+              )}
+            >
+              {total && (
+                <ButtonGroupText
+                  aria-hidden="true"
+                  className="bg-muted text-muted-foreground h-6 px-2 font-normal tabular-nums"
+                >
+                  {total}
                 </ButtonGroupText>
-              </Tip>
-            )}
-            {live && surface && run.status === "paused" && (
-              <Tip label="Resume the run: interrupted workers continue">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    void act(
-                      "resume",
-                      () => surface.resume(project, run.id),
-                      "Could not resume the run.",
-                    )
-                  }
+              )}
+              {total && <span className="sr-only">Running time {total}</span>}
+              {run.drivenBy && (
+                <Tip
+                  label={`${run.drivenBy} drives this run. This window follows it live; pause, stop or review it there.`}
                 >
-                  <HugeiconsIcon
-                    icon={PlayIcon}
-                    strokeWidth={2}
-                    data-icon="inline-start"
-                    aria-hidden="true"
-                  />
-                  {busy === "resume" ? "Running…" : "Run"}
-                </Button>
-              </Tip>
-            )}
-            {live && surface && (
-              <Tip label="Stop the run for good">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy !== null}
-                  onClick={() => setConfirmStop(true)}
-                  aria-label="Stop run"
-                  className="text-destructive hover:text-destructive"
-                >
-                  <StopGlyph data-icon="inline-start" />
-                  {busy === "stop" ? "Stopping…" : "Stop run"}
-                </Button>
-              </Tip>
-            )}
-          </ButtonGroup>
-        </header>
+                  <ButtonGroupText className="text-muted-foreground h-6 px-2 font-normal">
+                    Running in {run.drivenBy}
+                  </ButtonGroupText>
+                </Tip>
+              )}
+              {runButton}
+              {stopButton}
+            </ButtonGroup>
+          </header>
+        )}
 
         {run.report && (
           <RunReportSummary
+            // Nothing above it in a tab: its rule goes under it.
+            className={cn(
+              pane && [PANE_COLUMN, "mb-1 border-t-0 border-b pt-1 pb-3"],
+            )}
             project={project}
             runId={run.id}
             report={run.report}
@@ -1483,14 +1641,17 @@ export function RunPanel({
             tasks={run.tasks}
             onJump={(task) => {
               const row = document.getElementById(`${base}-${task.id}-row`);
-              row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              row?.scrollIntoView({
+                block: "nearest",
+                behavior: scrollBehavior(),
+              });
               row?.querySelector("button")?.focus({ preventScroll: true });
             }}
           />
         )}
 
         {run.tasks.length > 0 && (
-          <div className="px-2 pb-2">
+          <div className={pane ? cn(PANE_COLUMN, "px-1") : "px-2 pb-2"}>
             {waves.map((wave, index) => {
               const stepId = `${base}-step-${index + 1}`;
               const stepped = waves.length > 1;
@@ -1540,37 +1701,56 @@ export function RunPanel({
         {error && (
           <p
             role="alert"
-            className="text-destructive border-border border-t px-3 py-2 text-[length:calc(12px*var(--lw-font-scale,1))]"
+            className={cn(
+              "text-destructive border-border border-t px-3 py-2 text-[length:calc(12px*var(--lw-font-scale,1))]",
+              pane && [PANE_COLUMN, "mt-1"],
+            )}
           >
             {error}
           </p>
         )}
       </div>
 
-      {cleanable && surface && (
-        <footer className="flex min-w-0 items-center justify-end px-4 py-2">
-          <Tip label="Remove the checkouts, branches and refs this run left">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== null}
-              onClick={() => setConfirmClean(true)}
-            >
-              <HugeiconsIcon
-                icon={Delete02Icon}
-                strokeWidth={2}
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-              {busy === "clean" ? "Cleaning up…" : "Clean up leftovers"}
-            </Button>
-          </Tip>
-        </footer>
+      {pane ? (
+        <FloatingFoot {...FOOT_BAR_PANE}>
+          <ReadOnlyBar
+            data-testid="run-meta"
+            end={
+              (runButton || stopButton || cleanButton) && (
+                <div className="-me-1.5 flex shrink-0 items-center gap-1">
+                  {runButton}
+                  {stopButton}
+                  {cleanButton}
+                </div>
+              )
+            }
+          >
+            <Facts
+              inline
+              facts={paneFacts({
+                run,
+                total,
+                running,
+                waiting,
+                yours,
+                review: done - accepted,
+              })}
+            />
+          </ReadOnlyBar>
+        </FloatingFoot>
+      ) : (
+        cleanButton && (
+          <footer className="flex min-w-0 items-center justify-end px-4 py-2">
+            {cleanButton}
+          </footer>
+        )
       )}
 
       {surface && (
         <AlertDialog open={confirmStop} onOpenChange={setConfirmStop}>
           <AlertDialogContent
+            icon={StopIcon}
+            tone="destructive"
             // Kept running: back to Stop run. Stopped: that button is gone,
             // so the title takes the focus rather than the page.
             finalFocus={() => (liveRef.current ? true : headingRef.current)}
@@ -1597,10 +1777,6 @@ export function RunPanel({
                 {run.status === "paused" ? "Keep paused" : "Keep running"}
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                // `border-0`: without it the popup shows through as a 1px
-                // ring (see account-section.tsx).
-                className="border-0"
                 disabled={busy === "stop"}
                 onClick={async () => {
                   await act(
@@ -1625,7 +1801,7 @@ export function RunPanel({
             if (!open) setDiscarding(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={GitCommitIcon} tone="destructive">
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Discard the commits of {discarding?.title ?? "this worker"}?
@@ -1641,7 +1817,6 @@ export function RunPanel({
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
                 disabled={busy !== null}
                 onClick={async () => {
                   if (!discarding) return;
@@ -1667,7 +1842,7 @@ export function RunPanel({
             if (!open) setAdopting(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={CheckmarkCircle02Icon}>
             <AlertDialogHeader>
               <AlertDialogTitle>
                 Mark {adopting?.title ?? "this worker"} done?
@@ -1717,6 +1892,8 @@ export function RunPanel({
       {surface && cleanable && (
         <AlertDialog open={confirmClean} onOpenChange={setConfirmClean}>
           <AlertDialogContent
+            icon={Delete02Icon}
+            tone="destructive"
             // Cleaned, that button is gone: the title takes the focus.
             finalFocus={() => headingRef.current}
           >
@@ -1749,9 +1926,6 @@ export function RunPanel({
                 Keep them
               </AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                // `border-0`: see the Stop dialog above.
-                className="border-0"
                 disabled={busy === "clean" || left === null}
                 onClick={async () => {
                   await act(

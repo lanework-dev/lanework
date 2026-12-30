@@ -30,9 +30,13 @@
 // logged or sent: agy holds them in its profile.
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join } from "node:path";
 import type { AssistantAskPlan } from "../../../shared/assistant";
+import {
+  BROWSER_ONE_STEP,
+  BROWSER_TOOLS_ENV,
+} from "../../../shared/browser-agent";
 import {
   CREATE_CONDUCTOR_HINT,
   SESSIONS_ENV,
@@ -100,7 +104,11 @@ import { workerGitRule } from "../orchestration/git-guard";
 import { autoAllow, engineMayAnswer, noteSubject } from "../permissions/gate";
 import { isInside, unwrapShell } from "../permissions/matcher";
 import { recordAntigravityTurn } from "../reports/rollup";
-import { appendAntigravityTurn, openAntigravityLog } from "./antigravity-log";
+import {
+  appendAntigravityTurn,
+  openAntigravityLog,
+  type TurnDiffs,
+} from "./antigravity-log";
 import {
   type AntigravityOptionsProbe,
   effortsOf,
@@ -112,6 +120,7 @@ import {
   type AgyAskedQuestion,
   type AgyToolState,
   agyAnswerText,
+  agyEdits,
   agyQuestionsOf,
   agySubject,
   agyToolCall,
@@ -142,7 +151,16 @@ import {
 } from "./mcp-args";
 import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
+import {
+  type FileEdit,
+  netFiles,
+  netPatch,
+  type RecordedEdit,
+  shownPath,
+  turnFiles,
+} from "./turn-edits";
 import type { TurnFailure, TurnOutcome } from "./usage-limits";
 
 /** What an {@link AntigravityEngine} needs from main; `spawn` is a seam. */
@@ -167,6 +185,8 @@ export interface AntigravityEngineDeps {
   localMcp?: (project: string) => Promise<string | null>;
   /** See `EngineDeps.board`. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
+  /** See `EngineDeps.rules` (PD-14). */
+  rules?: StandingRules;
   /** See `EngineDeps.outcome`. */
   outcome?: (outcome: TurnOutcome) => void;
   /** See `EngineDeps.ownConductor` (BE-16). */
@@ -193,6 +213,9 @@ const CLIENT_CAPABILITIES = {
   fs: { readTextFile: false, writeTextFile: false },
   terminal: false,
 };
+
+/** The most of one turn's diffs its log keeps, in characters (FE-284). */
+const DIFFS_MAX = 2 * 1024 * 1024;
 
 /** agy's error when it has no sign-in and no display to start one. */
 const NO_BROWSER = /^No browser is available here/;
@@ -498,8 +521,9 @@ const QUOTA_NOTICE = /^\s*⚠?\s*Individual quota reached\b/i;
 /** One Antigravity conversation's `agy acp`, and the turn it runs. */
 export class AntigravityEngine implements ConversationEngine {
   readonly agent = "antigravity" as const;
-  /** agy keeps no folder trust of Lanework's: never limited, never stale. */
+  /** agy keeps no folder trust of Lanework's: never limited. */
   readonly untrusted = false;
+  /** Started with what has changed since (BE-77): starts anew at its next turn. */
   stale = false;
   busy = false;
   /** Sent, and agy has not taken the prompt yet. */
@@ -616,6 +640,36 @@ export class AntigravityEngine implements ConversationEngine {
     );
   }
 
+  /** What the running work edited so far: the log has it once that ends. */
+  edits(): RecordedEdit[] {
+    return this.live.flatMap((turn) =>
+      turn.role === "assistant" && turn.open
+        ? this.editsIn(turn).map(({ key, edit }) => ({
+            key: `${turn.id} ${key}`,
+            at: Date.parse(turn.at) || 0,
+            edit,
+          }))
+        : [],
+    );
+  }
+
+  /**
+   * The edits agy told of `turn`'s calls, in order, each by its call: calls
+   * made at once need not end in the order they were made.
+   */
+  private editsIn(turn: AssistantTurn): { key: string; edit: FileEdit }[] {
+    return turn.blocks.flatMap((block) =>
+      block.type === "tools"
+        ? block.calls.flatMap((call) => {
+            const state = this.tools.get(call.id);
+            return (state ? agyEdits(state, this.folder) : []).map(
+              (edit, index) => ({ key: `${call.id} ${index}`, edit }),
+            );
+          })
+        : [],
+    );
+  }
+
   emit(event: Record<string, unknown> & { type: ConversationEvent["type"] }) {
     if (!this.conversation) return;
     const full = {
@@ -665,6 +719,8 @@ export class AntigravityEngine implements ConversationEngine {
       ...(own ? { conductor: own } : {}),
     };
     const env = agentEnv(cli.env, target);
+    // Its card may not list a call's steps (`cardListsSteps`).
+    if (env[BROWSER_TOOLS_ENV]) env[BROWSER_TOOLS_ENV] = BROWSER_ONE_STEP;
     // FE-155: the conductor tools only on a conductor's process.
     const asConductor = conductor && Boolean(env[SESSIONS_ENV.token]);
     // FE-172: a routine run's process lists its schedule_* tools.
@@ -717,11 +773,21 @@ export class AntigravityEngine implements ConversationEngine {
     });
     const board =
       (await this.deps.board?.(this.project).catch(() => null)) ?? null;
+    // PD-14: decided when the conversation started, the same bytes since.
+    const rules =
+      (await this.deps.rules?.textFor({
+        project: this.project,
+        agent: "antigravity",
+        conversation: this.conversation,
+        fresh: this.conversation === null,
+        reads: control !== null && Boolean(env[SESSIONS_ENV.token]),
+      })) ?? null;
     const hint = joinHints(
       asConductor ? CREATE_CONDUCTOR_HINT : null,
       board && env[SESSIONS_ENV.token] ? boardHint(board) : null,
       toolPolicyHint(this.denied),
       asRoutine ? null : askToolHint("ask_question"),
+      rules,
     );
     // An agy that ends while it starts fails the start instead: its exit
     // is only this engine's once it has started.
@@ -784,6 +850,8 @@ export class AntigravityEngine implements ConversationEngine {
           this.deps.home,
         );
         this.conversation = setup.sessionId;
+        // Only what it was really given.
+        if (rules && meta) this.deps.rules?.keep(setup.sessionId, rules);
         this.takeOptions(setup.configOptions);
         this.name(setup.sessionId);
       }
@@ -1359,9 +1427,34 @@ export class AntigravityEngine implements ConversationEngine {
   private log(turn: Turn): void {
     const id = this.conversation;
     if (!id) return;
+    const diffs = turn.role === "assistant" ? this.fileDiffs(turn) : undefined;
     this.logged = this.logged
-      .then(() => appendAntigravityTurn(id, turn, this.deps.home))
+      .then(() => appendAntigravityTurn(id, turn, this.deps.home, diffs))
       .catch(() => {});
+  }
+
+  /**
+   * Count the files `turn` edited onto it (FE-284), and answer their diffs:
+   * what agy told of them is dropped with the turn.
+   */
+  private fileDiffs(turn: AssistantTurn): TurnDiffs | undefined {
+    const edits = this.editsIn(turn).map(({ edit }) => edit);
+    if (!edits.length) return undefined;
+    turn.files = turnFiles(edits, this.folder, homedir());
+    const diffs: TurnDiffs = {};
+    let room = DIFFS_MAX;
+    for (const file of netFiles(edits)) {
+      const path = shownPath(file.path, this.folder, homedir());
+      const diff = netPatch(file, path);
+      const fits = diff.patch.length <= room;
+      if (fits) room -= diff.patch.length;
+      diffs[path] = {
+        ...diff,
+        ...(fits ? {} : { patch: "", partial: true }),
+        file: file.path,
+      };
+    }
+    return diffs;
   }
 
   /**
@@ -1591,6 +1684,10 @@ export class AntigravityEngine implements ConversationEngine {
    */
   async deliver(out: Outgoing): Promise<void> {
     const settings = checked(out.settings);
+    if (this.stale) {
+      this.stale = false;
+      await this.halt();
+    }
     this.busy = true;
     this.starting = true;
     this.stopping = false;

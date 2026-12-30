@@ -24,12 +24,13 @@ import { UpdateIsland } from "#/components/features/updater/update-island";
 import { HarnessIsland } from "#/components/shared/agents/harness-island";
 import { useSessionCycleKeys } from "#/components/shared/agents/session-nav";
 import { LocalIndicator } from "#/components/shared/auth/local-mode";
+import { IslandHost } from "#/components/shared/common/island-host";
+import { HeldSendsIsland } from "#/components/shared/mobile/held-sends-island";
 import {
   BroadcastBadge,
   WindowTitlebarHost,
 } from "#/components/shared/navigation/window-titlebar";
 import { ReportsDialog } from "#/components/shared/reports/reports-view";
-import { TerminalPanel } from "#/components/shared/terminal/embedded-terminal";
 import { Kbd } from "#/components/ui/kbd";
 import {
   ResizableHandle,
@@ -49,8 +50,8 @@ import { useBoard } from "#/stores/board";
 import { useClaudeAuthWatch } from "#/stores/claude-auth";
 import { useLayout } from "#/stores/layout";
 import { useMcpAuthWatch } from "#/stores/mcp-auth";
-import { type SidePaneTab, useSidePane } from "#/stores/side-pane";
-import { terminalShown, useTerminal } from "#/stores/terminal";
+import { useSidePane } from "#/stores/side-pane";
+import { useTerminal } from "#/stores/terminal";
 import { AgentUsageStrip } from "./agent-usage-strip";
 import { AppSidebar } from "./app-sidebar";
 import { AwaitingIsland } from "./awaiting-island";
@@ -58,15 +59,15 @@ import { BoardNoticeIsland } from "./board-notice-island";
 import { ClaudeAuthIsland } from "./claude-auth-island";
 import { CommandPalette } from "./command-palette";
 import { DictationIsland } from "./dictation-island";
-import { HeldSendsPrompt } from "./held-sends-prompt";
 import { HistoryButtons } from "./history-nav";
-import { IslandHost } from "./island-host";
 import { McpAuthIsland } from "./mcp-auth-island";
 import { NotifyIsland } from "./notify-island";
 import { ReopenTabsPrompt } from "./reopen-tabs-prompt";
-import { openSidePaneTerminal, SidePane } from "./side-pane";
+import { RunningAgentsStrip } from "./running-agents-strip";
+import { SidePane } from "./side-pane";
 import { useSidePaneKeys } from "./side-pane.keys";
 import { SidePaneSplit } from "./side-pane.split";
+import { showTerminal } from "./side-pane.terminal";
 import { UsageForecastIsland } from "./usage-forecast-island";
 
 const RAIL_DEFAULT_PX = 260;
@@ -246,7 +247,6 @@ export function AppShell() {
     if (bare) return;
     return () => setHiddenFlag(false);
   }, [bare, setHiddenFlag]);
-  const terminalRef = usePanelRef();
   // Whether Claude Code and Codex are signed in to the cloud Lanework MCP,
   // asked again on a timer and on focus; the island speaks when they are not.
   useMcpAuthWatch();
@@ -255,11 +255,11 @@ export function AppShell() {
   // whole window: the island and the rail's ping both read them.
   useAwaitingWatch();
   // The project in the URL, not the board store's `active`: on the project
-  // picker there is no project, so no terminal (neither the panel nor its
-  // bar) rather than whichever project's was open last.
+  // picker there is no project, so no side pane rather than whichever
+  // project's was open last.
   const { slug } = useParams({ strict: false }) as { slug?: string };
   const setSidePaneProject = useSidePane((state) => state.setProject);
-  const pruneSidePaneTerminals = useSidePane((state) => state.pruneTerminals);
+  const syncTerminals = useSidePane((state) => state.syncTerminals);
   useLayoutEffect(() => {
     setSidePaneProject(slug ?? null);
   }, [slug, setSidePaneProject]);
@@ -279,102 +279,33 @@ export function AppShell() {
     keyRef.current = projectKey;
     slugRef.current = slug;
   });
-  const terminalShowing = useTerminal((state) =>
-    terminalShown(state, projectKey),
-  );
   const terminalSessions = useTerminal((state) =>
     projectKey ? state.sessions[projectKey] : undefined,
   );
   const terminalSpawning = useTerminal((state) => state.spawning);
+  // Not while one starts: its own tab goes where it was asked for.
   useEffect(() => {
     if (!slug || !terminalSessions || terminalSpawning) return;
-    pruneSidePaneTerminals(
+    syncTerminals(
       slug,
-      new Set(terminalSessions.map((session) => session.id)),
+      terminalSessions.map((session) => session.id),
     );
-  }, [slug, terminalSessions, terminalSpawning, pruneSidePaneTerminals]);
-  const bottomTerminalShowing = terminalShowing;
-  const setTerminalHeight = useTerminal((state) => state.setHeight);
-  const setTerminalOpen = useTerminal((state) => state.setOpen);
+  }, [slug, terminalSessions, terminalSpawning, syncTerminals]);
   useTerminalSessions(projectKey);
 
-  // View › Open Terminal (⌘`, and ⌃`): shows and focuses an existing
-  // bottom-panel shell, or opens/restores a side-pane shell (or starts one
-  // there when none exists); New Terminal (⌃⇧`) starts one in the bottom panel.
+  // View › Open Terminal (⌘`, and ⌃`) and New Terminal (⌃⇧`), in the side
+  // pane. With no project on screen there is no pane, and neither does a thing.
   useEffect(
     () =>
       window.desktop?.terminal.onCommand((command) => {
-        if (command === "toggle") {
-          const currentSlug = slugRef.current;
-          const project = keyRef.current;
-          if (!currentSlug || !project) return;
-          const terminal = useTerminal.getState();
-          const sessions = terminal.sessions[project] ?? [];
-          const panelShell = sessions.find(
-            (session) => terminal.locations[session.id] === "panel",
-          );
-          if (panelShell) {
-            if (!terminal.open[project]) terminal.setOpen(project, true);
-            focusTerminalIn('[data-testid="bottom-terminal-panel"]');
-            return;
-          }
-          const pane = useSidePane.getState();
-          const activeTab =
-            pane.tabs.find((tab) => tab.key === pane.activeId) ?? pane.tabs[0];
-          const activeTerm =
-            activeTab?.kind === "terminal" && activeTab.slug === currentSlug
-              ? sessions.find((session) => session.id === activeTab.sessionId)
-              : undefined;
-          const tabbedTerm =
-            activeTerm ??
-            pane.tabs
-              .filter(
-                (tab): tab is Extract<SidePaneTab, { kind: "terminal" }> =>
-                  tab.kind === "terminal" && tab.slug === currentSlug,
-              )
-              .map((tab) =>
-                sessions.find((session) => session.id === tab.sessionId),
-              )
-              .find(
-                (session): session is NonNullable<typeof session> => !!session,
-              );
-          const paneShell =
-            tabbedTerm ??
-            sessions.find(
-              (session) => terminal.locations[session.id] === "pane",
-            ) ??
-            sessions.find(
-              (session) => terminal.locations[session.id] === undefined,
-            );
-          if (paneShell) {
-            terminal.setLocation(project, paneShell.id, "pane");
-            useSidePane.getState().openTerminal(currentSlug, paneShell.id);
-            focusTerminalIn('[data-testid="side-pane"]');
-            return;
-          }
-          openSidePaneTerminal(currentSlug, project, undefined, () =>
-            focusTerminalIn('[data-testid="side-pane"]'),
-          );
-          return;
-        }
-        void useTerminal.getState().newTerminal(keyRef.current);
+        const project = keyRef.current;
+        const shown = slugRef.current;
+        if (!shown || !project) return;
+        if (command === "toggle") void showTerminal(shown, project);
+        else void useTerminal.getState().start(shown, project);
       }),
     [],
   );
-
-  // NOTE:
-  // - A layout effect: a panel opened or folded after paint shows one frame
-  //   of the old size first.
-  // - `resize` to the remembered height, never `expand()`. A panel that
-  //   mounted collapsed has no size to expand back to, and `expand()` then
-  //   opens it at its 96px minimum.
-  useLayoutEffect(() => {
-    const panel = terminalRef.current;
-    if (!panel) return;
-    if (bottomTerminalShowing)
-      panel.resize(`${useTerminal.getState().height}%`);
-    else panel.collapse();
-  }, [bottomTerminalShowing, terminalRef]);
 
   // Where back, forward and the sidebar button sit, and how tall the title
   // bar is, in this page's CSS px (app.css). The window controls sit at fixed
@@ -571,61 +502,18 @@ export function AppShell() {
           )}
         />
         <ResizablePanel id="main" minSize="40%">
-          {/* The terminal is a panel of the content column, under whatever
-              route is showing: not a route of its own, and not under the
-              rail. So it survives every navigation and never covers the
-              project switcher (FE-18/D4). Hidden, it folds into the bar below
-              the group and stops no shell. */}
-          {/* The card holds the page and the terminal; the folded terminal's
-              bar sits under it, outside, as the window's status bar.
-              `overflow-hidden` clips the page and the terminal to the
-              card's corners; each still scrolls on its own. */}
+          {/* The card holds the page and the side pane, whatever route is
+              showing; the window's status bar sits under it, outside.
+              `overflow-hidden` clips both to the card's corners; each still
+              scrolls on its own. */}
           <div className="window-card mb-1.5 flex min-h-0 flex-1 flex-col gap-1">
             <div className="window-card-surface bg-background border-panel-edge flex min-h-0 flex-1 flex-col overflow-hidden border">
               <div className="min-h-0 flex-1">
-                <ResizablePanelGroup
-                  id="lanework:terminal"
-                  orientation="vertical"
-                  onLayoutChanged={(layout, { isUserInteraction }) => {
-                    if (!isUserInteraction) return;
-                    const height = layout.terminal ?? 0;
-                    // Dragged shut past its minimum: that is a hide, and the
-                    // bar takes over. Any other drag is the height to keep.
-                    if (height < 1) {
-                      if (projectKey) setTerminalOpen(projectKey, false);
-                    } else setTerminalHeight(height);
-                  }}
-                >
-                  <ResizablePanel id="content" minSize="20%">
-                    <SidePaneSplit pane={<SidePane />}>
-                      <main className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                        <Outlet />
-                      </main>
-                    </SidePaneSplit>
-                  </ResizablePanel>
-                  <ResizableHandle
-                    aria-label="Resize terminal"
-                    className={bottomTerminalShowing ? undefined : "hidden"}
-                  />
-                  <ResizablePanel
-                    id="terminal"
-                    panelRef={terminalRef}
-                    defaultSize="0%"
-                    minSize="96px"
-                    maxSize="85%"
-                    collapsible
-                    collapsedSize="0px"
-                  >
-                    {bottomTerminalShowing && projectKey && (
-                      <div
-                        data-testid="bottom-terminal-panel"
-                        className="flex h-full min-h-0 flex-col"
-                      >
-                        <TerminalPanel project={projectKey} />
-                      </div>
-                    )}
-                  </ResizablePanel>
-                </ResizablePanelGroup>
+                <SidePaneSplit pane={<SidePane />}>
+                  <main className="bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                    <Outlet />
+                  </main>
+                </SidePaneSplit>
               </div>
             </div>
             <div className="flex h-7 shrink-0 items-center justify-end gap-2 px-1">
@@ -753,8 +641,8 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
   return (
     <>
       {/* The island, fixed at the top centre over the title bar's edge and
-          the page, and what it may say: dictation, board notices, an agent
-          waiting on the person (FE-97), the Lanework MCP sign-in, `notify()`
+          the page, and what it may say: dictation, a paired phone's prompt
+          to allow (FE-281), board notices, an agent waiting on the person (FE-97), the Lanework MCP sign-in, `notify()`
           toasts, a usage forecast, a Lanework update and harness updates. Each content registers with a priority
           (`ISLAND_PRIORITY`, in that order) and the host shows the highest in
           one capsule that morphs between them. The contents draw nothing.
@@ -763,6 +651,7 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
           `no-drag` must be laid down after the title bar's drag strip, or the
           strip eats its clicks. */}
       <DictationIsland />
+      <HeldSendsIsland />
       <BoardNoticeIsland />
       <AwaitingIsland />
       <ClaudeAuthIsland />
@@ -774,45 +663,25 @@ function ShellIslands({ slug }: { slug: string | undefined }) {
       <QuickOpen slug={slug} />
       <NotifyIsland />
       <IslandHost />
-      {/* FE-239: a prompt held from a paired phone, on every page. */}
-      <HeldSendsPrompt />
       {/* FE-183: asks once at launch to reopen the agent tabs open at quit. */}
       <ReopenTabsPrompt />
     </>
   );
 }
 
-function focusTerminalIn(selector: string) {
-  const focus = () => {
-    const textarea = document.querySelector<HTMLTextAreaElement>(
-      `${selector} .xterm-helper-textarea`,
-    );
-    if (!textarea) return false;
-    textarea.focus();
-    return document.activeElement === textarea;
-  };
-  if (focus()) return;
-  // A freshly opened panel/pane mounts xterm asynchronously after a frame.
-  let tries = 0;
-  const step = () => {
-    if (focus() || ++tries >= 20) return;
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-}
-
 /**
- * The terminal bar's right end: listening ports, then the agent's usage,
- * with a hairline between them.
+ * The status bar's right end: listening ports, the agents running in every
+ * project, then the agent's usage, with a hairline between them.
  *
- * The line is drawn by the second item present, not placed between them:
- * either strip draws nothing when it has nothing to say, and a line beside
- * one strip alone would divide nothing.
+ * The line is drawn by each item after the first one present, not placed
+ * between them: a strip draws nothing when it has nothing to say, and a line
+ * beside one strip alone would divide nothing.
  */
 function BarStrips({ project }: { project: string }) {
   return (
     <div className="flex items-center gap-3 [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:top-1/2 [&>*+*]:before:-left-1.5 [&>*+*]:before:h-3.5 [&>*+*]:before:w-px [&>*+*]:before:-translate-y-1/2 [&>*+*]:before:bg-border">
       <PortsStrip project={project} />
+      <RunningAgentsStrip />
       <AgentUsageStrip project={project} />
     </div>
   );

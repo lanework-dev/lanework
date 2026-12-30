@@ -31,6 +31,10 @@
 //   build/icon-preview.icns icon (scripts/make-preview-icon.mjs). Release
 //   builds keep the electron-builder.yml values.
 //
+// - FE-280: `--dev` also builds the renderer again with Pick and its source
+//   stamp (`build.mjs --pick --renderer`), since `bun run build` makes the
+//   release's. Any other build is refused while `dist` carries the stamp.
+//
 // - INF-11: always `--publish never`. electron-builder.yml names GitHub as
 //   the update feed (for electron-updater), and electron-builder would
 //   otherwise publish to it on its own when it sees a CI tag and a token.
@@ -39,7 +43,7 @@
 //
 // Any other argument goes to electron-builder as is.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +74,18 @@ if (args.some((arg) => arg === "-p" || arg.startsWith("--publish"))) {
 }
 builderArgs.push("--publish", "never");
 
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The built renderer's files that carry Pick's source stamp. */
+function stampedFiles() {
+  const client = join(desktop, "dist/client");
+  return readdirSync(client, { recursive: true }).filter(
+    (file) =>
+      /\.(js|html)$/.test(file) &&
+      readFileSync(join(client, file), "utf8").includes("data-lw-src"),
+  );
+}
+
 if (dev && notarize) {
   console.error(
     "--dev and --notarize do not go together: a dev build is never released.",
@@ -77,11 +93,7 @@ if (dev && notarize) {
   process.exit(1);
 }
 if (dev) {
-  const pkgPath = join(
-    dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "package.json",
-  );
+  const pkgPath = join(desktop, "package.json");
   const { version } = JSON.parse(readFileSync(pkgPath, "utf8"));
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
     console.error(
@@ -107,6 +119,21 @@ if (dev) {
     "-c.mac.icon=build/icon-preview.icns",
   );
   console.log(`Dev build version ${devVersion}`);
+  const renderer = spawnSync(
+    process.execPath,
+    [join(desktop, "scripts/build.mjs"), "--pick", "--renderer"],
+    { cwd: desktop, stdio: "inherit" },
+  );
+  if (renderer.error) throw renderer.error;
+  if (renderer.status !== 0) process.exit(renderer.status ?? 1);
+} else {
+  const stamped = stampedFiles();
+  if (stamped.length) {
+    console.error(
+      `dist/client was built with Pick (${stamped.length} stamped files): run \`bun run build\` before packaging a release.`,
+    );
+    process.exit(1);
+  }
 }
 
 const env = { ...process.env };

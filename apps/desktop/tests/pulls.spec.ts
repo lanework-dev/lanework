@@ -1820,11 +1820,14 @@ test("FE50 merge disables permission, draft, conflicts, unknown and blocked stat
       await page
         .getByText("chore(deps): bump @types/node", { exact: true })
         .click();
-      await expect(
-        page
-          .getByRole("button", { name: "Merge pull request", exact: true })
-          .first(),
-      ).toBeDisabled();
+      const merge = page
+        .getByRole("button", { name: "Merge pull request", exact: true })
+        .first();
+      await expect(merge).toBeDisabled();
+      // The keyboard and a screen reader reach the reason too.
+      await expect(merge).toHaveAccessibleDescription(/\S/);
+      await merge.focus();
+      await expect(merge).toBeFocused();
       await page.reload();
     }
     expect(await prCalls(gh, "merge")).toEqual([]);
@@ -1857,6 +1860,55 @@ test("FE50 actual PR header link opens OS browser", async () => {
       )
       .toEqual([`https://github.com/${REPO}/pull/7`]);
     expect(app.windows()).toHaveLength(1);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("FE-283: a pull request's file links to its head, a deleted one to the base", async () => {
+  const { app, page, cleanup } = await open({
+    scenario: (scenario) => {
+      const files = pull7(scenario).files as Record<string, unknown>[];
+      for (const file of files)
+        if (file.path === "README.md") file.changeType = "DELETED";
+    },
+  });
+  const item = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true });
+  try {
+    await app.evaluate(({ shell }) => {
+      (globalThis as typeof globalThis & { opened: string[] }).opened = [];
+      shell.openExternal = async (url) => {
+        (globalThis as typeof globalThis & { opened: string[] }).opened.push(
+          url,
+        );
+      };
+    });
+    await gotoPulls(page);
+    await page
+      .getByText("chore(deps): bump @types/node", { exact: true })
+      .click();
+    await page.getByRole("tab", { name: /^Files changed/ }).click();
+    const panel = page.getByRole("complementary", { name: "Files changed" });
+    for (const name of ["package.json", "README.md"]) {
+      await panel.getByRole("treeitem", { name }).click({ button: "right" });
+      // Neither file is in the linked folder.
+      await expect(item("Add to .gitignore")).toBeDisabled();
+      await expect(item("Add to .git/info/exclude")).toBeDisabled();
+      await expect(item("View History")).toBeDisabled();
+      await item("Open File Permalink").click();
+      await expect(item("Open File Permalink")).toHaveCount(0);
+    }
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () => (globalThis as typeof globalThis & { opened: string[] }).opened,
+        ),
+      )
+      .toEqual([
+        `https://github.com/${REPO}/blob/${HEAD}/package.json`,
+        `https://github.com/${REPO}/blob/${BASE}/README.md`,
+      ]);
   } finally {
     await cleanup();
   }

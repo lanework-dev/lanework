@@ -27,6 +27,10 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AssistantAskPlan } from "../../../shared/assistant";
 import {
+  BROWSER_ONE_STEP,
+  BROWSER_TOOLS_ENV,
+} from "../../../shared/browser-agent";
+import {
   CREATE_CONDUCTOR_HINT,
   SESSIONS_ENV,
 } from "../../../shared/conductor-sessions";
@@ -72,6 +76,7 @@ import {
   unwrapShell,
 } from "../permissions/matcher";
 import { assistantCommandAsks } from "./assistant-gate";
+import type { ChatActivityLedger } from "./chat-activity";
 import type { ClaudeCli } from "./claude-cli";
 import type { ConversationEngine } from "./conversation-engine";
 import {
@@ -91,6 +96,7 @@ import {
 } from "./mcp-args";
 import type { ContentBlock } from "./outgoing";
 import { Held, HeldQueue, type Outgoing, sameSettings } from "./queue";
+import type { StandingRules } from "./standing-rules";
 import { cut, inputText } from "./transcript";
 import {
   maxedWindow,
@@ -104,18 +110,24 @@ import {
 interface CodexEngineDeps {
   cli: () => Promise<ClaudeCli>;
   emit: (event: ConversationEvent) => void;
+  /** See `EngineDeps.activity` (FE-299). */
+  activity?: Pick<ChatActivityLedger, "item">;
   remember: (conversation: string, settings: ComposerSettings) => void;
   spawn?: typeof spawnChild;
   /** See `EngineDeps.localMcp` (FE-121/D9). */
   localMcp?: (project: string) => Promise<string | null>;
   /** See `EngineDeps.board`. */
   board?: (project: string) => Promise<{ id: string; name: string } | null>;
+  /** See `EngineDeps.rules` (PD-14). */
+  rules?: StandingRules;
   /** Whether Codex's config has its own `lanework` table to switch off. */
   codexLanework?: () => Promise<boolean>;
   /** See `EngineDeps.codexWorkerHeaders` (BE-18). */
   codexWorkerHeaders?: () => Promise<boolean>;
   /** Whether Codex's config has `developer_instructions` of its own (BE-01). */
   codexInstructions?: () => Promise<boolean>;
+  /** See `EngineDeps.codexOwnInstructions` (PD-14). */
+  codexOwnInstructions?: () => Promise<string | null>;
   /** How long a request to the app-server is waited on. */
   requestTimeoutMs?: number;
   /** See `EngineDeps.processEnded`. */
@@ -550,6 +562,13 @@ export class CodexEngine implements ConversationEngine {
     );
   }
 
+  /** Tell main what an item does while it runs: no `turn` event does. */
+  tellItem(item: Json, done: boolean): void {
+    const { project, conversation } = this;
+    if (conversation)
+      safely(() => this.deps.activity?.item(project, conversation, item, done));
+  }
+
   emitState() {
     if (!this.conversation) return;
     const engine = this.state();
@@ -618,6 +637,8 @@ export class CodexEngine implements ConversationEngine {
       ...(own ? { conductor: own } : {}),
     };
     const env = agentEnv(cli.env, target);
+    // Its card does not list a call's steps (`cardListsSteps`).
+    if (env[BROWSER_TOOLS_ENV]) env[BROWSER_TOOLS_ENV] = BROWSER_ONE_STEP;
     // FE-155: the conductor tools only on a conductor's process.
     const asConductor = conductor && Boolean(env[SESSIONS_ENV.token]);
     // FE-172: a routine run's process lists its schedule_* tools.
@@ -697,11 +718,31 @@ export class CodexEngine implements ConversationEngine {
       toolPolicyHint(this.denied),
       asRoutine ? null : askToolHint(null),
     );
-    if (
-      hint &&
-      !((await this.deps.codexInstructions?.().catch(() => true)) ?? true)
-    )
-      overrides.push(...codexHintArgs(hint));
+    const configured =
+      (await this.deps.codexInstructions?.().catch(() => true)) ?? true;
+    // PD-14: decided when the conversation started, the same bytes since; a
+    // fork carries on its parent's.
+    const from = this.conversation ?? this.forkFrom;
+    let rules =
+      (await this.deps.rules?.textFor({
+        project: this.project,
+        agent: "codex",
+        conversation: from,
+        fresh: from === null,
+        reads: control !== null && Boolean(env[SESSIONS_ENV.token]),
+      })) ?? null;
+    // The user's own instructions stay, with the rules after them.
+    let written: string | null = null;
+    if (rules && configured)
+      try {
+        written = (await this.deps.codexOwnInstructions?.()) ?? null;
+      } catch (error) {
+        console.error("Could not add the rules to Codex's config", error);
+        rules = null;
+      }
+    const instructions = joinHints(configured ? written : hint, rules);
+    if (instructions && (rules || !configured))
+      overrides.push(...codexHintArgs(instructions));
     const child = spawn(cli.file, [...overrides, "app-server"], {
       cwd: this.folder,
       env,
@@ -815,6 +856,7 @@ export class CodexEngine implements ConversationEngine {
     if (!isAgentSessionId(id) || id === this.forkFrom)
       throw new Error("Codex did not name the conversation.");
     this.conversation = id;
+    if (rules) this.deps.rules?.keep(id, rules);
     this.name(id);
   }
 
@@ -885,12 +927,14 @@ export class CodexEngine implements ConversationEngine {
         const item = record(params.item);
         if (typeof item.id === "string") this.items.set(item.id, item);
         this.tellWrites(item);
+        this.tellItem(item, false);
         return;
       }
       case "item/completed": {
         const item = record(params.item);
         if (item.type === "agentMessage" && typeof item.text === "string")
           this.lastText = item.text;
+        this.tellItem(item, true);
         this.emit({ type: "moved" });
         return;
       }

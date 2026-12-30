@@ -6,8 +6,8 @@
 // - permission and question cards: the chat's awaiting ledger (a session a
 //   conductor manages is its conductor's, so it is left out; the Assistant
 //   chat's own asks stay in, and the page tells them by `source.conversation`);
-// - proposals awaiting approval: what the pages last sent
-//   (`notifications/attention.ts`);
+// - proposals awaiting approval: each conductor conversation's latest one,
+//   read from its transcript;
 // - chains waiting on a paid step, a check's approval or more rounds, and a
 //   conductor's `sessions.start` waiting on the user's Allow (FE-223);
 // - pull requests new to the user or asking their review;
@@ -39,7 +39,6 @@ import { assistantBridge } from "../conversation";
 import {
   dismissProposal,
   isDismissedProposal,
-  pendingProposals,
 } from "../notifications/attention";
 import {
   listNotifications,
@@ -290,8 +289,9 @@ export async function attentionOf(
   }
 
   // Proposals awaiting approval: each conductor conversation's latest ready
-  // proposal, read from its transcript (the rail's dot reads the same), and
-  // any a page reported. One the user already answered is followed by a turn
+  // proposal, read from its transcript (the rail's dot reads the same).
+  // NOTE: Not the menu bar's plans (`waiting-plans.ts`), whose rule is the
+  // dot's alone. One the user already answered is followed by a turn
   // of theirs (the approval notice, or what they said next), so it is left
   // out; one denied here stays out through `dismissProposal`.
   const now = Date.now();
@@ -299,9 +299,6 @@ export async function attentionOf(
     string,
     { id: string; conversation: string; title: string }
   >();
-  for (const proposal of pendingProposals())
-    if (proposal.project === key || proposal.project === slug)
-      proposals.set(proposal.id, proposal);
   const { leads } = await leadsMain.list(key).catch(() => ({ leads: [] }));
   for (const entry of conductorConversationsIn(key)) {
     const read = await bridge.read(key, entry.id).catch(() => null);

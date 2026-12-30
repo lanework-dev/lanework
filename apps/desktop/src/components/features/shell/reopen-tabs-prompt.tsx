@@ -1,3 +1,4 @@
+import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { useEffect } from "react";
 import type { ReopenTab } from "#/../shared/terminal";
 import { AgentMark } from "#/components/shared/agents/agent-mark";
@@ -93,7 +94,7 @@ export function ReopenTabsPrompt() {
         if (!next && !busy) void dismiss();
       }}
     >
-      <AlertDialogContent className="data-[size=default]:sm:max-w-md">
+      <AlertDialogContent icon={MessageMultiple01Icon} className="sm:max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {count === 1
@@ -122,7 +123,7 @@ export function ReopenTabsPrompt() {
                     "text-xs text-muted-foreground",
                     tab.plan === "resume" || tab.plan === "new"
                       ? "truncate"
-                      : "text-pretty text-amber-600 dark:text-amber-400",
+                      : "text-pretty text-amber-700 dark:text-amber-400",
                   )}
                 >
                   {planOf(tab)}

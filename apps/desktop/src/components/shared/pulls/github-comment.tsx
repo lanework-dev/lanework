@@ -388,7 +388,7 @@ export function GitHubComment({
           open={confirming}
           onOpenChange={(open) => !open && !deleting && setConfirming(false)}
         >
-          <AlertDialogContent>
+          <AlertDialogContent icon={Delete02Icon} tone="destructive">
             <AlertDialogHeader>
               <AlertDialogTitle>Delete this comment?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -399,10 +399,6 @@ export function GitHubComment({
             <AlertDialogFooter>
               <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                // Every destructive confirmation in this app carries this
-                // `border-0` (see `projects-section.tsx`).
-                className="border-0"
                 disabled={deleting}
                 onClick={() => {
                   const remove = actions.onDelete;

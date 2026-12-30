@@ -3,6 +3,7 @@ import {
   OnboardingStage,
   type Step,
 } from "#/components/shared/common/onboarding-stage";
+import { Spinner } from "#/components/shared/common/spinner";
 import { Button } from "#/components/ui/button";
 import { useSession } from "#/stores/session";
 import type { LockState } from "../../../../shared/policy";
@@ -68,14 +69,7 @@ export function SignIn({ lock, step }: { lock: Locked | null; step?: Step }) {
             role="status"
             className="text-muted-foreground flex items-center gap-2 text-[length:calc(13px*var(--lw-font-scale,1))]"
           >
-            {/* NOTE: `startup-loading-spinner` carries the keyframes and the
-                reduced-motion fallback (a static, darker ring) from app.css.
-                A bare `animate-spin` would spin for someone who asked the
-                system for no animation. */}
-            <span
-              aria-hidden
-              className="startup-loading-spinner border-foreground/20 border-t-foreground/75 size-3.5 rounded-full border-2"
-            />
+            <Spinner kind="scanning" className="text-foreground/75 size-3.5" />
             Signing in…
           </div>
           {/* Not full width, unlike the button it replaced: the primary action

@@ -4,15 +4,17 @@ import type { DesktopAssistantApi } from "./assistant";
 import type { DesktopAuthApi, DesktopLaneworkMcpApi } from "./auth";
 import type { DesktopAutonomyApi } from "./autonomy";
 import type { DesktopBroadcastApi } from "./broadcast";
+import type { DesktopBrowserApi } from "./browser";
 import type { DesktopConductorsApi } from "./conductor-sessions";
 import type { DesktopConnectorsApi } from "./connectors";
 import type { DesktopConversationApi } from "./conversation";
 import type { DesktopDictationApi } from "./dictation";
 import type { DesktopFsSearchApi } from "./fs-search";
-import type { DesktopGitApi } from "./git";
+import type { DesktopGitApi, DesktopShipApi } from "./git";
 import type { DesktopHandoffApi } from "./handoff";
 import type { DesktopHarnessApi } from "./harness";
 import type { DesktopInstructionsApi } from "./instructions";
+import type { DesktopLinksApi } from "./links";
 import type { DesktopMemoryApi } from "./memory";
 import type { DesktopMetricsApi } from "./metrics";
 import type { DesktopMobileApi } from "./mobile-settings";
@@ -25,10 +27,12 @@ import type {
 } from "./orchestration";
 import type { DesktopPermissionPreviewApi } from "./permission-preview";
 import type { DesktopPermissionsApi } from "./permissions";
+import type { DesktopPickApi } from "./pick";
 import type { DesktopProjectsApi } from "./projects";
 import type { DesktopReadinessApi } from "./readiness";
 import type { DesktopReportsApi } from "./reports";
 import type { DesktopRoutinesApi } from "./routines";
+import type { DesktopRulesApi } from "./rules";
 import type { DesktopStorageApi } from "./storage";
 import type { DesktopTerminalApi } from "./terminal";
 import type { DesktopUpdaterApi } from "./updater";
@@ -38,18 +42,9 @@ import type { DesktopWorktreeApi } from "./worktree";
 export const attentionChannels = {
   /** Renderer → main: the run's report was opened, so it stops counting. */
   markReportSeen: "attention:mark-report-seen",
-  /** Renderer → main: the proposals now awaiting approval, replacing the last. */
-  setProposals: "attention:set-proposals",
+  /** Renderer → main: the proposals cancelled on their cards, all of them. */
+  setCancelledPlans: "attention:set-cancelled-plans",
 } as const;
-
-/** A proposal card waiting for the user's approval, in its lead's chat. */
-export interface AttentionProposal {
-  id: string;
-  project: string;
-  /** The lead's conversation, where the card is. */
-  conversation: string;
-  title: string;
-}
 
 export interface DesktopAttentionApi {
   /**
@@ -57,8 +52,12 @@ export interface DesktopAttentionApi {
    * Call it when the user opens the run.
    */
   markReportSeen: (project: string, runId: string) => Promise<void>;
-  /** Tell main which proposals await approval; an empty list clears them. */
-  setProposals: (proposals: AttentionProposal[]) => Promise<void>;
+  /**
+   * Tell main which proposals were cancelled on their cards, by id, replacing
+   * the last list: main finds the plans that wait, but a cancel is kept in
+   * this window's storage.
+   */
+  setCancelledPlans: (ids: string[]) => Promise<void>;
 }
 
 export const channels = {
@@ -69,8 +68,15 @@ export const channels = {
   viewCommand: "app:view-command",
 } as const;
 
-/** What the View menu can ask of the window's layout. */
-export type ViewCommand = "toggle-sidebar" | "open-settings";
+/**
+ * What the View menu can ask of the window. `pick-element` (FE-280) and
+ * `measure-layout` (FE-297) are only in dev's and the Preview's menu.
+ */
+export type ViewCommand =
+  | "toggle-sidebar"
+  | "open-settings"
+  | "pick-element"
+  | "measure-layout";
 
 /**
  * Which appearance the window should follow.
@@ -138,6 +144,8 @@ export interface DesktopApi {
   auth: DesktopAuthApi;
   projects: DesktopProjectsApi;
   git: DesktopGitApi;
+  /** A branch from its changes to the merge, one press a step (FE-279). */
+  ship: DesktopShipApi;
   /** The project's local repository: changes, commits, history. */
   worktree: DesktopWorktreeApi;
   /** Search by content: a project's files (⌘⇧F) and past chats (FE-149). */
@@ -178,6 +186,8 @@ export interface DesktopApi {
   harness: DesktopHarnessApi;
   /** What Claude Code remembers about a project, read-only. */
   memory: DesktopMemoryApi;
+  /** The rules every agent is given, and the suggested ones (PD-14). */
+  rules: DesktopRulesApi;
   /** What a project's agents are told, read-only. */
   instructions: DesktopInstructionsApi;
   /** What Claude Code and Codex load in a project's folder, read-only. */
@@ -203,6 +213,12 @@ export interface DesktopApi {
   permissionPreview: DesktopPermissionPreviewApi;
   /** FE-247: Broadcast mode (render-time masking of sensitive info). */
   broadcast: DesktopBroadcastApi;
+  /** The web pages of the side panel's Browser tabs (FE-286). */
+  browser: DesktopBrowserApi;
+  /** Settings → Browser: where links open (FE-285). */
+  links: DesktopLinksApi;
+  /** Copy an element of the window, in dev and the Preview only (FE-280). */
+  pick: DesktopPickApi;
   /** The MCP servers each agent reaches, per conductor (FE-166). */
   connectors: DesktopConnectorsApi;
 }

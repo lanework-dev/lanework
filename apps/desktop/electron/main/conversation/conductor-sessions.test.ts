@@ -146,6 +146,52 @@ describe("the parser mirrors the contract", () => {
   });
 });
 
+describe("project on conversations.list and conversations.message (BE-73)", () => {
+  const list = (input: Record<string, unknown>) =>
+    parseSessionInput("conversations.list", input).input;
+  const message = (input: Record<string, unknown>) =>
+    parseSessionInput("conversations.message", { text: "Hi", ...input }).input;
+
+  test("left out, nothing changes", () => {
+    assert.deepEqual(list({}), {});
+    assert.deepEqual(message({ to: "captain" }), { to: "captain", text: "Hi" });
+  });
+
+  test("takes a listed id, never a path", () => {
+    assert.deepEqual(list({ project: "all" }), { project: "all" });
+    assert.deepEqual(message({ to: id(1), project: "p-billing" }), {
+      to: id(1),
+      text: "Hi",
+      project: "p-billing",
+    });
+    for (const project of ["/Users/me/app", "~/app", "../app", "", 3]) {
+      assert.match(
+        refusal(() => list({ project })),
+        /project must be/,
+      );
+      assert.match(
+        refusal(() => message({ to: id(1), project })),
+        /project must be/,
+      );
+    }
+  });
+
+  test("a message names one project, a listed conversation, and no start", () => {
+    assert.match(
+      refusal(() => message({ to: id(1), project: "all" })),
+      /one project's id/,
+    );
+    assert.match(
+      refusal(() => message({ to: "conductor", project: "p-billing" })),
+      /to must be a to id/,
+    );
+    assert.match(
+      refusal(() => message({ to: id(1), project: "p-billing", start: true })),
+      /start works only in your own project/,
+    );
+  });
+});
+
 describe("sessions.answer's parser", () => {
   const parse = (input: Record<string, unknown>) =>
     parseSessionInput("sessions.answer", input) as Extract<
@@ -1077,5 +1123,40 @@ describe("a session that ends its turn with background jobs running (BE-11)", ()
       ),
     );
     assert.doesNotMatch(sent[0]?.text ?? "", new RegExp(id(43)));
+  });
+});
+
+describe("files.history (BE-66)", () => {
+  test("takes one path, on one line", () => {
+    assert.deepEqual(
+      parseSessionInput("files.history", { path: "src/a.ts" }).input,
+      { path: "src/a.ts" },
+    );
+    for (const input of [{}, { path: "" }, { path: "a\nb" }, { path: 1 }])
+      assert.ok(refusal(() => parseSessionInput("files.history", input)));
+  });
+
+  test("any conversation asks, in the folder main started it in", async () => {
+    const asked: string[] = [];
+    const sessions = new ConductorSessions({
+      folderOf: async () => "/project",
+      memory: {} as never,
+      file: join(dir, "files-history.json"),
+      fileHistory: async (project: string, folder: string, path: string) => {
+        asked.push(`${project} ${folder} ${path}`);
+        if (path === "../x") throw new Error("outside");
+        return { commits: [] };
+      },
+    } as unknown as ConductorSessionsDeps);
+    const call = (path: string, folder?: string) =>
+      sessions.call(
+        { project: "p", conversation: () => null, folder },
+        { action: "files.history", input: { path } },
+        `history-${asked.length}`,
+      );
+    assert.deepEqual(await call("a.ts", "/worktree"), { commits: [] });
+    await call("a.ts");
+    assert.deepEqual(asked, ["p /worktree a.ts", "p /project a.ts"]);
+    assert.match(await refusalOf(call("../x")), /outside/);
   });
 });

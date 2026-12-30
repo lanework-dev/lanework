@@ -78,7 +78,7 @@ export function PermissionAlwaysAllow({
         void save();
       }}
     >
-      <div className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-2">
+      <div className="grid gap-2 @md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="flex flex-col gap-1 text-xs">
           <span className="text-muted-foreground">Tool</span>
           <Input
@@ -136,6 +136,8 @@ export function PermissionAlwaysAllow({
         <Button
           type="submit"
           size="sm"
+          // The card's Allow is its one filled button.
+          variant="outline"
           className="h-8 rounded-full px-5 text-[length:calc(13px*var(--lw-font-scale,1))]"
           disabled={busy || problem !== null}
         >

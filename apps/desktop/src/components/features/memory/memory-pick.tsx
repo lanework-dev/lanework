@@ -1,7 +1,9 @@
 import { Navigate } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { MEMORY_INDEX } from "#/../shared/memory";
 import { MemoryMessage } from "#/components/shared/memory/memory-message";
 import { useSettingsProject } from "#/components/shared/settings/project-picker";
+import { useListDetailState } from "#/hooks/use-list-detail";
 import { memoryEntry, useMemory } from "#/stores/memory";
 
 /**
@@ -13,8 +15,14 @@ import { memoryEntry, useMemory } from "#/stores/memory";
 export function MemoryPick() {
   const slug = useSettingsProject();
   const list = useMemory((state) => (state.slug === slug ? state.list : null));
-  if (memoryEntry(list, MEMORY_INDEX))
-    return (
+  const { narrow, picked } = useListDetailState();
+  const index = memoryEntry(list, MEMORY_INDEX) !== null;
+  useEffect(() => {
+    if (index && narrow === false) picked(MEMORY_INDEX);
+  }, [index, narrow, picked]);
+  if (index)
+    // One column at a time: the list comes first, and a pick would hide it.
+    return narrow !== false ? null : (
       <Navigate
         to="/settings/memory/$file"
         params={{ file: MEMORY_INDEX }}

@@ -1,7 +1,9 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  Delete02Icon,
   MoreHorizontalIcon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useMatchRoute, useNavigate, useParams } from "@tanstack/react-router";
@@ -195,6 +197,7 @@ export function ConductorsNav({
   const live = useConductorStatuses(project, conductors);
   const projectSessions = useAgentSessions((state) => state.byProject[project]);
   const unread = useAgentSessions((state) => state.unread);
+  const seenNow = useAgentSessions((state) => state.activeKeys);
   const setUnread = useAgentSessions((state) => state.setUnread);
   const releaseConductor = useAgentSessions((state) => state.releaseConductor);
   const openInTerminal = useOpenInTerminal(slug, project);
@@ -272,9 +275,9 @@ export function ConductorsNav({
     (isAssistantLead(lead) && onAssistantPage) ||
     (status.conversation !== null && viewing === status.conversation);
 
-  // A conductor that stops working while another screen is open keeps a
-  // still green dot until it is opened: otherwise the dot just goes out, and
-  // work left running in the background is easy to forget.
+  // A conductor that stops working while its chat is not on screen keeps a
+  // still green dot until it is: otherwise the dot just goes out, and work
+  // left running in the background is easy to forget.
   const seen = useRef<Record<string, ConductorState>>({});
   const conductorSession = (id: string, status: ConductorStatus) =>
     projectSessions?.find(
@@ -292,7 +295,7 @@ export function ConductorsNav({
       const session = conductorSession(lead.id, status);
       if (!session) continue;
       const isUnread = Boolean(unread[agentKey(session)]);
-      if (isCurrent(lead, status) || status.state !== "idle") {
+      if (seenNow.includes(agentKey(session)) || status.state !== "idle") {
         if (isUnread) setUnread(session, false, project);
       } else if ((was === "working" || was === "running") && !isUnread) {
         setUnread(session, true, project);
@@ -499,11 +502,11 @@ export function ConductorsNav({
       open={stopping !== null}
       onOpenChange={(open) => !open && setStopping(null)}
     >
-      <AlertDialogContent>
+      <AlertDialogContent icon={StopIcon} tone="destructive">
         <AlertDialogHeader>
           <AlertDialogTitle>Stop {stopping?.lead.name}?</AlertDialogTitle>
           <AlertDialogDescription render={<div />}>
-            <ul className="mb-2 flex list-disc flex-col gap-0.5 ps-4">
+            <ul className="mx-auto mb-2 flex w-fit list-disc flex-col gap-0.5 ps-4">
               {stopping &&
                 stopLines(stopping.preview).map((line) => (
                   <li key={line}>{line}</li>
@@ -515,8 +518,6 @@ export function ConductorsNav({
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it running</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
-            className="border-0"
             onClick={() => {
               const target = stopping;
               setStopping(null);
@@ -834,19 +835,22 @@ export function ConductorsNav({
           open={deleting !== null}
           onOpenChange={(open) => !open && setDeleting(null)}
         >
-          <AlertDialogContent>
+          <AlertDialogContent
+            icon={Delete02Icon}
+            tone="destructive"
+            phrase={deleting?.name ?? ""}
+          >
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
               <AlertDialogDescription>
-                It is removed from this project. Its conversations stay, under
-                Agents, and runs already started under it keep going.
+                It is removed from this project. Its conversations stay in
+                Sessions, and runs already started under it keep going. This
+                cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                variant="destructive"
-                className="border-0"
                 onClick={() => {
                   const target = deleting;
                   setDeleting(null);

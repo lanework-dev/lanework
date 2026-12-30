@@ -103,10 +103,13 @@ export function HarnessOrgBadge({
 export function HarnessAccountState({
   kind,
   account,
+  expired = false,
   className,
 }: {
   kind: HarnessAgent;
   account: HarnessAccount;
+  /** Its sign-in ran out: said in place of Ready. */
+  expired?: boolean;
   className?: string;
 }) {
   return (
@@ -118,10 +121,13 @@ export function HarnessAccountState({
     >
       <span className="flex shrink-0 items-center gap-1.5">
         <span
-          className="bg-tone-emerald size-1.5 rounded-full"
+          className={cn(
+            "size-1.5 rounded-full",
+            expired ? "bg-tone-amber" : "bg-tone-emerald",
+          )}
           aria-hidden="true"
         />
-        Ready
+        {expired ? "Sign-in expired" : "Ready"}
       </span>
       {account.plan && (
         <span data-testid={`harness-plan-${kind}`} className="shrink-0">

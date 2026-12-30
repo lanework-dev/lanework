@@ -25,6 +25,11 @@ const SAFE = [
   "memory_write",
   "models_list",
   "thread_read",
+  "file_history",
+  "rules_read",
+  "rules_suggest",
+  "browser_open",
+  "browser_look",
   "conversations_list",
   "conversation_message",
   "chain_start",
@@ -71,7 +76,7 @@ describe("the control tools a conductor runs without asking", () => {
     );
   });
 
-  test("Claude: thread_read only for a plain session, none without the control server", () => {
+  test("Claude: only the reads and messaging for a plain session, none without the control server", () => {
     const plain = engineArgs(
       session,
       DEFAULT_SETTINGS,
@@ -86,6 +91,11 @@ describe("the control tools a conductor runs without asking", () => {
       flagValue(plain, "--allowedTools"),
       [
         "thread_read",
+        "file_history",
+        "rules_read",
+        "rules_suggest",
+        "browser_open",
+        "browser_look",
         "conversations_list",
         "conversation_message",
         "run_get",
@@ -142,6 +152,19 @@ describe("the control tools a conductor runs without asking", () => {
       plain?.includes('conversation_message={approval_mode="approve"}'),
     );
     assert.equal(plain?.includes("sessions_start"), false);
+  });
+
+  // BE-77: the user confirms what an agent does on a page in an asking mode.
+  test("no agent acts on a page unasked", () => {
+    for (const conductor of [true, false])
+      assert.equal(
+        codexControlArgs("/shim", conductor)[1]?.includes("browser_act="),
+        false,
+      );
+    assert.equal(
+      CONDUCTOR_ALLOWED_TOOLS.includes("browser_act" as never),
+      false,
+    );
   });
 
   // BE-72: any Claude or Codex conversation may lead a run.

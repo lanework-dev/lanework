@@ -98,12 +98,12 @@ export function LabelPicker({
     >
       <PopoverTrigger
         disabled={disabled}
-        className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-accent-brand inline-flex h-[22px] items-center gap-1 rounded-md px-1.5 text-xs transition-colors focus-visible:ring-2 disabled:opacity-50"
+        className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-accent-brand inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs leading-5 transition-colors focus-visible:ring-2 disabled:opacity-50"
       >
         <HugeiconsIcon icon={Add01Icon} className="size-3.5" strokeWidth={2} />
         Add label
       </PopoverTrigger>
-      <PopoverContent variant="menu" align="start" sideOffset={6}>
+      <PopoverContent layout="list" align="start" sideOffset={6}>
         <Command className="w-60">
           <CommandInput
             value={query}

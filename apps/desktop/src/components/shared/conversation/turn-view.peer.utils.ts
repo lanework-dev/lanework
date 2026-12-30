@@ -55,3 +55,7 @@ export function initials(name: string): string {
     return `${words[0]?.[0] ?? ""}${last[0] ?? ""}`.toUpperCase();
   return name.slice(0, 2).toUpperCase();
 }
+
+/** A folded line of messages from elsewhere, pressed to read them. */
+export const PEER_LINE =
+  "group/peer-line focus-visible:ring-accent-brand flex w-full min-w-0 cursor-pointer items-center gap-2 text-left text-[length:calc(13px*var(--lw-font-scale,1))] leading-5 outline-none focus-visible:rounded-sm focus-visible:ring-2";

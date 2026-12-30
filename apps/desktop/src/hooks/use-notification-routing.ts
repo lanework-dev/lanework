@@ -1,11 +1,19 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useOnScreen } from "./use-on-screen";
+
+/** Where the menu bar's "N more" goes (FE-194). */
+const SCREENS = {
+  assistant: "/w/$slug/assistant",
+  inbox: "/w/$slug/inbox",
+  issues: "/w/$slug/issues",
+} as const;
 
 /**
  * The window's half of OS notifications.
  *
- * - Tells main which path is on screen, so a focused window is not told what
- *   it already shows (FE-70/D2a).
+ * - Tells main what is on screen, so a focused window is not told what it
+ *   already shows (FE-70/D2a).
  * - Goes where a clicked notification points (FE-70/D5).
  *
  * NOTE: Call it at the root, not in {@link AppShell}. Settings is outside that
@@ -14,11 +22,11 @@ import { useEffect } from "react";
  */
 export function useNotificationRouting(): void {
   const navigate = useNavigate();
-  const path = useRouterState({ select: (state) => state.location.pathname });
+  const { path, shown } = useOnScreen();
 
   useEffect(() => {
-    window.desktop?.notifications.reportLocation(path);
-  }, [path]);
+    window.desktop?.notifications.reportLocation(path, shown);
+  }, [path, shown]);
 
   useEffect(
     () =>
@@ -28,6 +36,16 @@ export function useNotificationRouting(): void {
           void navigate({
             to: "/w/$slug/agents/chat/$conversation",
             params: { slug: target.slug, conversation: target.conversation },
+          });
+        else if (target.kind === "card")
+          void navigate({
+            to: "/w/$slug/issues/$taskId",
+            params: { slug: target.slug, taskId: target.card },
+          });
+        else if (target.kind === "screen")
+          void navigate({
+            to: SCREENS[target.screen],
+            params: { slug: target.slug },
           });
         else
           void navigate({

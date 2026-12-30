@@ -11,6 +11,7 @@ import {
   type Routine,
 } from "#/../shared/routines";
 import { ErrorState } from "#/components/shared/common/error-state";
+import { Spinner } from "#/components/shared/common/spinner";
 import { ListSkeleton } from "#/components/shared/loading/skeletons";
 import { RAIL_ROW, RailHover } from "#/components/shared/navigation/rail-hover";
 import {
@@ -171,7 +172,7 @@ function Row({
           {when?.text && (
             <span
               className={cn(
-                "text-muted-foreground/80 shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums",
+                "text-muted-foreground shrink-0 text-[length:calc(11px*var(--lw-font-scale,1))] tabular-nums",
                 when.tone,
               )}
               title={when.title}
@@ -239,15 +240,19 @@ export function RoutinesList() {
             title="Refresh"
             className="hover:bg-foreground/[0.06] flex size-7 shrink-0 items-center justify-center rounded-md transition-colors"
           >
-            <HugeiconsIcon
-              icon={Refresh01Icon}
-              className={cn(
-                "text-muted-foreground size-3.5",
-                loading && "animate-spin",
-              )}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            {loading ? (
+              <Spinner
+                kind="scanning"
+                className="text-muted-foreground size-3.5"
+              />
+            ) : (
+              <HugeiconsIcon
+                icon={Refresh01Icon}
+                className="text-muted-foreground size-3.5"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            )}
           </button>
           <PauseAllButton />
           <Tooltip>

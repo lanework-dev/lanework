@@ -20,6 +20,8 @@
 //   7). No lane move, tick, edit or comment: board writes stay on the Mac.
 // - `device.revoke`: the phone unpairs itself, signed (BE-45). The socket's
 //   own device only; it closes with 4403 after the answer.
+// - `sessions.send_state`: how a held prompt ended, told to the phone that
+//   sent it (BE-74).
 import type { Capability } from "@lanework/contracts";
 
 export const SUPPORTED_CAPABILITIES: readonly Capability[] = [
@@ -35,4 +37,5 @@ export const SUPPORTED_CAPABILITIES: readonly Capability[] = [
   "assistant.wrapup",
   "board.read",
   "device.revoke",
+  "sessions.send_state",
 ];

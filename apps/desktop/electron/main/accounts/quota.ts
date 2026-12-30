@@ -7,7 +7,7 @@
 // percentages and times leave: the credential is read and used inside
 // `instanceUsage`, and nothing here logs.
 import type { HarnessInstance, InstanceQuota } from "../../../shared/accounts";
-import { instanceUsage } from "../terminal/usage";
+import { instanceUsage, SignInExpired } from "../terminal/usage";
 import { recordUsage } from "../terminal/usage-history";
 import { probeInstance } from "./instances";
 
@@ -18,6 +18,8 @@ const cache = new Map<
   string,
   { at: number; reading: Promise<InstanceQuota> }
 >();
+/** Accounts whose sign-in was started and that have not read since. */
+const signingIn = new Set<string>();
 
 /** `instance`'s quota windows, read with its own credential. */
 export function instanceQuota(
@@ -29,7 +31,18 @@ export function instanceQuota(
     const who = await probeInstance(instance).catch(() => null);
     if (!who?.signedIn)
       return { id: instance.id, signedIn: false, windows: {}, at: Date.now() };
-    const windows = await instanceUsage(instance).catch(() => ({}));
+    let windows: InstanceQuota["windows"];
+    try {
+      windows = await instanceUsage(instance);
+    } catch (failure) {
+      return {
+        id: instance.id,
+        signedIn: true,
+        windows: {},
+        failed: failure instanceof SignInExpired ? "expired" : "failed",
+        at: Date.now(),
+      };
+    }
     const at = Date.now();
     // FE-197: another account's readings feed the forecast island too, as
     // the default's do; the default records its own in `usage.ts`.
@@ -37,6 +50,18 @@ export function instanceQuota(
     return { id: instance.id, signedIn: true, windows, at };
   })();
   cache.set(instance.id, { at: Date.now(), reading });
+  void reading.then((quota) => {
+    if (quota.signedIn && !quota.failed) signingIn.delete(instance.id);
+    // The next ask reads again: a sign-in finishes in Terminal, unheard, and
+    // the row must not keep what the account read as before it. Any other
+    // failure is kept like a reading, so a service that is down (or says
+    // "too many requests") is not asked more often.
+    else if (
+      (quota.failed === "expired" || signingIn.has(instance.id)) &&
+      cache.get(instance.id)?.reading === reading
+    )
+      cache.delete(instance.id);
+  });
   return reading;
 }
 
@@ -66,6 +91,15 @@ function record(
   // reading (the fuller group of each window) does not carry.
   if (readings.length > 0 && agent !== "opencode" && agent !== "antigravity")
     recordUsage(agent, readings, at, instance.id);
+}
+
+/**
+ * `id`'s sign-in was started: drop every kept reading, and keep no failed one
+ * of it until it reads.
+ */
+export function signInStarted(id: string): void {
+  signingIn.add(id);
+  cache.clear();
 }
 
 /**

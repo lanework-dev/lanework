@@ -11,7 +11,15 @@ export interface Placed {
 
 /** Where a prompt's attachments are, by the offset of each `[name]`. */
 export interface Placement {
-  at: Map<number, { length: number; file: Placed }>;
+  at: Map<
+    number,
+    {
+      length: number;
+      file: Placed;
+      /** Which attachment it is; null for one only its mention tells of. */
+      index: number | null;
+    }
+  >;
   /** The offsets of the `@path` mentions an inline chip already shows. */
   skip: Set<number>;
   /** The attachments shown inline, by index: not shown above again. */
@@ -116,6 +124,7 @@ export function placeAttachments(
       if (named !== -1) placement.used.add(named);
       placement.at.set(at, {
         length,
+        index: named === -1 ? null : named,
         file: {
           name,
           path: mention.path,
@@ -134,6 +143,7 @@ export function placeAttachments(
     placement.used.add(index);
     placement.at.set(at, {
       length,
+      index,
       file: {
         name,
         path: file.path,

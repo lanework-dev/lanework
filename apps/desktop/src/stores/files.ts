@@ -272,8 +272,9 @@ interface FilesStore {
   /** The unsaved-changes question on screen; null when none. */
   unsaved: UnsavedRequest | null;
   /**
-   * Markdown files showing the rendered page rather than the source
-   * (FE-66/D9).
+   * Whether a Markdown file shows its rendered page or its source, where the
+   * user chose (FE-66/D9). With no choice the side panel shows the page and
+   * the Files page the source.
    */
   rendered: Record<string, boolean>;
   quickOpen: boolean;
@@ -308,6 +309,11 @@ interface FilesStore {
    * selects it, as a ⌘⇧F result does (FE-149).
    */
   openFile: (path: string, pin?: boolean, line?: number) => void;
+  /**
+   * The last file asked for, a new object each time: a view with room for one
+   * column goes from the tree to it (FE-313).
+   */
+  opened: { path: string; at: number } | null;
   /** The line the next view of `path` scrolls to, once; null when none. */
   revealAt: { path: string; line: number } | null;
   /** The view has scrolled to {@link revealAt}. */
@@ -372,7 +378,7 @@ interface FilesStore {
   resolveUnsaved: (answer: "save" | "discard" | "cancel") => Promise<void>;
   /** Whether any buffer, here or remembered, has unsaved edits. */
   hasUnsaved: () => boolean;
-  toggleRendered: (path: string) => void;
+  setRendered: (path: string, rendered: boolean) => void;
   setQuickOpen: (open: boolean) => void;
 }
 
@@ -900,6 +906,7 @@ export const useFiles = create<FilesStore>((set, get) => {
       remember();
     },
 
+    opened: null,
     revealAt: null,
     clearReveal: () => set({ revealAt: null }),
     findRequest: null,
@@ -917,6 +924,10 @@ export const useFiles = create<FilesStore>((set, get) => {
           : pending?.path === path
             ? pending
             : null,
+        // Not for that echo: nobody asked for the file again.
+        ...((pin || line || path !== get().active) && {
+          opened: { path, at: Date.now() },
+        }),
       });
       const { tabs } = get();
       const existing = tabs.find((tab) => tab.path === path);
@@ -1106,9 +1117,9 @@ export const useFiles = create<FilesStore>((set, get) => {
       Object.values(get().buffers).some((buffer) => buffer.dirty) ||
       rememberedDirty().length > 0,
 
-    toggleRendered: (path) =>
+    setRendered: (path, rendered) =>
       set((state) => ({
-        rendered: { ...state.rendered, [path]: !state.rendered[path] },
+        rendered: { ...state.rendered, [path]: rendered },
       })),
 
     setQuickOpen: (quickOpen) => set({ quickOpen }),

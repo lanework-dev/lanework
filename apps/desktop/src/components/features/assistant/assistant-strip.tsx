@@ -180,7 +180,7 @@ function StripRow({
         }
       />
       <PopoverContent
-        variant="menu"
+        layout="list"
         side="top"
         align="start"
         sideOffset={6}

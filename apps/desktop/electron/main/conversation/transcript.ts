@@ -7,7 +7,7 @@
 // `subagent-transcript.ts`.
 import type { Stats } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   type AssistantTurn,
   type Attachment,
@@ -26,11 +26,16 @@ import {
   type ToolKind,
   type ToolOutput,
   type Turn,
+  type TurnFile,
   type TurnUsage,
   type UserTurn,
 } from "../../../shared/conversation";
 import type { TeamLead } from "../../../shared/orchestration";
-import { latestReadyProposal } from "../../../shared/orchestration-proposals";
+import {
+  latestPlan,
+  type ReadyPlan,
+} from "../../../shared/orchestration-proposals";
+import { shownDenial } from "../../../shared/permission-words";
 import {
   type AgentCard,
   isAgentSessionId,
@@ -46,6 +51,8 @@ import {
 } from "../terminal/agent-sessions";
 import { claudeStepSummary } from "../terminal/step-summary";
 import { cutOffAt, turnTail } from "../transcripts/activity";
+import { type EditRecord, TurnEditLog } from "./turn-edit-log";
+import { CLAUDE_EDIT_TOOLS, claudeChanges, claudeEditPath } from "./turn-edits";
 
 /**
  * Where Claude keeps conversation `id` of `folder`.
@@ -273,6 +280,7 @@ function peerOf(
   return {
     from: read.from,
     name: read.name ?? (typeof origin.name === "string" ? origin.name : null),
+    ...(read.project ? { project: read.project } : {}),
     mode: read.mode,
     pid:
       typeof pid === "number" && Number.isInteger(pid)
@@ -369,6 +377,7 @@ function promptOf(
 interface Usage {
   /** Input tokens, cache writes included. */
   input: number;
+  cacheWrite: number;
   output: number;
   /** Input tokens read from the cache. */
   cached: number;
@@ -386,8 +395,10 @@ const num = (value: unknown): number =>
 function usageOf(message: Record<string, unknown>): Usage | null {
   const usage = record(message.usage);
   if (!Object.keys(usage).length) return null;
+  const cacheWrite = num(usage.cache_creation_input_tokens);
   return {
-    input: num(usage.input_tokens) + num(usage.cache_creation_input_tokens),
+    input: num(usage.input_tokens) + cacheWrite,
+    cacheWrite,
     output: num(usage.output_tokens),
     cached: num(usage.cache_read_input_tokens),
   };
@@ -416,10 +427,12 @@ interface Building {
 function finishUsage(building: Building): TurnUsage | null {
   if (building.usage.size === 0) return null;
   let input = 0;
+  let cacheWrite = 0;
   let output = 0;
   let cached = 0;
   for (const usage of building.usage.values()) {
     input += usage.input;
+    cacheWrite += usage.cacheWrite;
     output += usage.output;
     cached += usage.cached;
   }
@@ -435,6 +448,7 @@ function finishUsage(building: Building): TurnUsage | null {
       : 0;
   return {
     input,
+    cacheWrite,
     output,
     cached,
     cacheHitPct:
@@ -562,17 +576,30 @@ function reminderTaskId(line: Line): string | null {
  *   after it and the task id of Lanework's reminder. Every turn before it
  *   stays: the lines are read in file order, never by `parentUuid`, which a
  *   boundary does not have.
+ *
+ * @param edits Keep the files each turn edited (FE-284), counted as it
+ *   closes. An edit is its call's turn's, once: a compaction or another
+ *   session's message splits an answer in two, each with its own.
  */
-export function turnFold(folder: string): TurnFold {
+export function turnFold(folder: string, edits?: TurnEditLog): TurnFold {
   const turns: Turn[] = [];
+  /** The file edits asked for and not answered yet, by call. */
+  const editing = new Map<
+    string,
+    { tool: string; input: unknown; turn: AssistantTurn; record: EditRecord }
+  >();
   const calls = new Map<string, ToolCall>();
   // Where each result longer than the page is sent lies in the file, by call.
   const long = new Map<string, LineSpan>();
+  // Where each prompt with a pasted image lies, by turn (FE-288).
+  const pasted = new Map<string, LineSpan>();
   let building: Building | null = null;
 
   const close = () => {
     if (!building) return;
     building.turn.usage = finishUsage(building);
+    const files = edits?.close(building.turn.id);
+    if (files) building.turn.files = files;
     if (building.turn.blocks.length > 0 || building.turn.usage)
       turns.push(building.turn);
     building = null;
@@ -687,6 +714,12 @@ export function turnFold(folder: string): TurnFold {
       command = prompt.command ? turns.length : null;
       const sent = at ? Date.parse(at) : Number.NaN;
       promptAt = Number.isFinite(sent) ? sent : null;
+      if (
+        where &&
+        typeof line.uuid === "string" &&
+        prompt.attachments.some((file) => file.path === null)
+      )
+        pasted.set(line.uuid, where);
       turns.push({
         role: "user",
         id: typeof line.uuid === "string" ? line.uuid : `u-${turns.length}`,
@@ -726,6 +759,7 @@ export function turnFold(folder: string): TurnFold {
           seen
             ? {
                 input: Math.max(seen.input, usage.input),
+                cacheWrite: Math.max(seen.cacheWrite, usage.cacheWrite),
                 output: Math.max(seen.output, usage.output),
                 cached: Math.max(seen.cached, usage.cached),
               }
@@ -776,6 +810,28 @@ export function turnFold(folder: string): TurnFold {
             durationMs: null,
           };
           calls.set(call.id, call);
+          const edited =
+            edits && CLAUDE_EDIT_TOOLS.has(part.name)
+              ? claudeEditPath(part.input)
+              : null;
+          if (edited)
+            editing.set(call.id, {
+              tool: part.name,
+              input: part.input,
+              turn: turn.turn,
+              record: {
+                path: isAbsolute(edited)
+                  ? edited
+                  : resolve(
+                      typeof line.cwd === "string" ? line.cwd : folder,
+                      edited,
+                    ),
+                at: Number.isFinite(time) ? time : 0,
+                id: call.id,
+                call: where ?? null,
+                result: null,
+              },
+            });
           const last = blocks.at(-1);
           if (last?.type === "tools") last.calls.push(call);
           else blocks.push({ type: "tools", calls: [call] });
@@ -798,7 +854,10 @@ export function turnFold(folder: string): TurnFold {
               ? calls.get(part.tool_use_id)
               : undefined;
           if (!call) continue;
-          const text = resultText(part.content);
+          const text =
+            part.is_error === true
+              ? shownDenial(resultText(part.content))
+              : resultText(part.content);
           call.output = cut(text);
           if (text.length > TOOL_TEXT_MAX) {
             call.outputCut = true;
@@ -808,6 +867,20 @@ export function turnFold(folder: string): TurnFold {
           call.durationMs = spanMs(call.startedAt, at);
           if (call.kind === "agent" && isClaudeSubagentId(result.agentId))
             call.subagent = result.agentId;
+          const edit = editing.get(call.id);
+          if (!edit || !edits) continue;
+          editing.delete(call.id);
+          // One that failed or was denied changed nothing.
+          if (call.error) continue;
+          edits.add(
+            edit.turn.id,
+            { ...edit.record, result: where ?? null },
+            claudeChanges(edit.tool, edit.input, line.toolUseResult, text),
+          );
+          if (building?.turn !== edit.turn) {
+            const files = edits.files(edit.turn.id);
+            if (files) edit.turn.files = files;
+          }
         }
       if (building && at) {
         const b = building as Building;
@@ -840,6 +913,7 @@ export function turnFold(folder: string): TurnFold {
   return {
     push,
     longResult: (call) => long.get(call),
+    pastedIn: (turn) => pasted.get(turn),
     finish: () => {
       close();
       return turns;
@@ -869,6 +943,8 @@ export interface TurnFold {
    * cut ({@link ToolCall.outputCut}) and the line came with its place.
    */
   longResult: (call: string) => LineSpan | undefined;
+  /** Where the prompt that is turn `turn` lies, when it holds an image. */
+  pastedIn: (turn: string) => LineSpan | undefined;
   /** The turns, the last one closed: the fold is done with. */
   finish: () => Turn[];
   /**
@@ -917,7 +993,11 @@ interface FoldedTranscript {
   /** The turns and facts of every line folded so far. */
   fold: RowFold;
   /** The rail's last answer and what it assumed; dropped when a line is folded. */
-  answer: { working: boolean; leads: string; id: string | null } | null;
+  answer: {
+    working: boolean;
+    leads: string;
+    plan: ReadyPlan | null | undefined;
+  } | null;
   /** The panel's last facts; dropped when a line is folded. */
   facts: ConversationFacts | null;
 }
@@ -935,6 +1015,8 @@ export interface RowFacts {
 /** A {@link TurnFold} that also keeps what the same lines say of the session. */
 export interface RowFold extends TurnFold {
   facts: () => RowFacts;
+  /** The files each turn edited, and where each edit is written (FE-284). */
+  edits: TurnEditLog;
 }
 
 /**
@@ -963,7 +1045,8 @@ export interface FoldKind {
  * a line names, what a walk back from the end finds first.
  */
 function claudeRows(folder: string): RowFold {
-  const fold = turnFold(folder);
+  const edits = new TurnEditLog(folder);
+  const fold = turnFold(folder, edits);
   let working = claudeWorking([]);
   let cwd: string | null = null;
   let branch: string | null = null;
@@ -979,10 +1062,11 @@ function claudeRows(folder: string): RowFold {
       card = laneworkCard(row) ?? card;
     },
     facts: () => ({ working, cwd, branch, card }),
+    edits,
   };
 }
 
-const claude: FoldKind = {
+export const claude: FoldKind = {
   agent: "claude",
   make: claudeRows,
   working: claudeWorking,
@@ -1257,11 +1341,20 @@ async function foldWorking(
  * finds it. The other turns are the fold's own, shared: they go out over IPC
  * (copied as they are sent) or are read at once, never kept or changed.
  */
-function shownTurns(turns: readonly Turn[], working: boolean): Turn[] {
+function shownTurns(
+  turns: readonly Turn[],
+  working: boolean,
+  edits?: TurnEditLog,
+): Turn[] {
   const shown = turns.slice();
   const last = shown.at(-1);
   if (last?.role === "assistant")
-    shown[shown.length - 1] = shownLast(last, working);
+    shown[shown.length - 1] = shownLast(
+      last,
+      working,
+      // Counted only once it ended, never on each read of a running turn.
+      working ? undefined : (last.files ?? edits?.files(last.id)),
+    );
   return shown;
 }
 
@@ -1275,13 +1368,18 @@ const shownCopies = new WeakMap<Turn, { working: boolean; copy: Turn }>();
  * session's turns once and reuses the tag by identity, and a fresh copy here
  * on every read made the newest turn of every earlier session tagged again.
  */
-function shownLast(last: AssistantTurn, working: boolean): Turn {
+function shownLast(
+  last: AssistantTurn,
+  working: boolean,
+  files?: TurnFile[],
+): Turn {
   const known = shownCopies.get(last);
   if (known && known.working === working) return known.copy;
   const copy: Turn = {
     ...last,
     open: working,
     endedAt: working ? null : last.endedAt,
+    ...(files ? { files } : {}),
   };
   shownCopies.set(last, { working, copy });
   return copy;
@@ -1334,12 +1432,31 @@ export function readFolded(
       agent: kind.agent,
       cwd: facts.cwd,
       branch: facts.branch,
-      turns: shownTurns(entry.fold.peek(), working),
+      turns: shownTurns(entry.fold.peek(), working, entry.fold.edits),
       working,
       card: working ? facts.card : null,
       settings: null,
       truncated: entry.start > 0,
     };
+  });
+}
+
+/**
+ * `work` on `file`'s fold, brought up to date with the file first: for what
+ * is read beside the turns (`turn-files.ts`). Nothing else folds meanwhile.
+ *
+ * @throws When the file is gone.
+ */
+export function withFold<T>(
+  file: string,
+  folder: string,
+  max: number,
+  kind: FoldKind,
+  work: (fold: RowFold) => T,
+): Promise<T> {
+  return inTurn(file, async () => {
+    const { entry } = await refreshFold(file, folder, max, kind);
+    return work(entry.fold);
   });
 }
 
@@ -1350,6 +1467,76 @@ export function readFolded(
  * repeats it (`toolUseResult`), and a Read of a large file is long.
  */
 const RESULT_LINE_MAX = 64 * 1024 * 1024;
+
+/** The line of `file` at `where`; null when it is not one whole line. */
+async function lineAt(file: string, where: LineSpan): Promise<Line | null> {
+  const handle = await open(file, "r");
+  try {
+    const buffer = Buffer.alloc(where.length);
+    const { bytesRead } = await handle.read(buffer, 0, where.length, where.at);
+    return JSON.parse(buffer.toString("utf8", 0, bytesRead)) as Line;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The images a message may carry: what a `data:` URL is made of. */
+const SENT_IMAGES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+/**
+ * Image `index` of the prompt that is turn `turn`, as a `data:` URL: a pasted
+ * one has no path, and is only in the transcript (FE-288).
+ *
+ * As {@link readToolOutput}: the fold keeps where the prompt's line is, and
+ * that one line is read when the chat draws the picture.
+ *
+ * @param index Its place among the turn's attachments.
+ * @returns null when the turn has no such image.
+ * @throws When the conversation has no transcript.
+ */
+export async function readSentImage(
+  home: string,
+  folder: string,
+  id: string,
+  turn: string,
+  index: number,
+  max = CONVERSATION_READ_MAX,
+): Promise<string | null> {
+  const file = transcriptPath(home, folder, id);
+  return inTurn(file, async () => {
+    const { entry } = await refreshFold(file, folder, max, claude);
+    const where = entry.fold.pastedIn(turn);
+    if (!where || where.length > RESULT_LINE_MAX) return null;
+    const line = await lineAt(file, where);
+    const prompt = line && (steered(line) ?? line);
+    const content = (prompt?.message as { content?: unknown } | undefined)
+      ?.content;
+    if (!Array.isArray(content)) return null;
+    // The same parts `promptOf` makes attachments of, in the same order.
+    const part = (content as Record<string, unknown>[]).filter(
+      (entry) => entry?.type === "image" || entry?.type === "document",
+    )[index];
+    const { type, media_type: media, data } = record(part?.source);
+    if (
+      part?.type !== "image" ||
+      type !== "base64" ||
+      typeof media !== "string" ||
+      !SENT_IMAGES.has(media) ||
+      typeof data !== "string" ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+    )
+      return null;
+    return `data:${media};base64,${data}`;
+  });
+}
 
 /**
  * The whole result of tool call `call` in conversation `id`, which a read
@@ -1377,26 +1564,8 @@ export async function readToolOutput(
     const where = entry.fold.longResult(call);
     if (!where || where.length > RESULT_LINE_MAX)
       throw new Error("That tool result is not in the transcript.");
-    const handle = await open(file, "r");
-    let text: string;
-    try {
-      const buffer = Buffer.alloc(where.length);
-      const { bytesRead } = await handle.read(
-        buffer,
-        0,
-        where.length,
-        where.at,
-      );
-      text = buffer.toString("utf8", 0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-    let line: Line;
-    try {
-      line = JSON.parse(text) as Line;
-    } catch {
-      throw new Error("That tool result is not in the transcript.");
-    }
+    const line = await lineAt(file, where);
+    if (!line) throw new Error("That tool result is not in the transcript.");
     const content = (line.message as { content?: unknown } | undefined)
       ?.content;
     const part = Array.isArray(content)
@@ -1416,9 +1585,9 @@ export async function readToolOutput(
 // ─── The rail's latest proposal, from the same fold ─────────────────────────
 
 /**
- * The id of conversation `id`'s latest proposal when it waits on the user,
- * or null: what `deriveProposals` answers of the chat's turns
- * (`readConversation`), without reading the whole transcript each time.
+ * Conversation `id`'s latest proposal when it waits on the user: what
+ * `latestPlan` answers of the chat's turns (`readConversation`), without
+ * reading the whole transcript each time.
  *
  * NOTE: The chat's fold ({@link refreshFold}); the answer is kept too while
  * no line is folded, unless whether it works or `leads` changed.
@@ -1432,7 +1601,7 @@ export async function latestClaudeProposal(
   id: string,
   leads: readonly TeamLead[],
   max = CONVERSATION_READ_MAX,
-): Promise<string | null> {
+): Promise<ReadyPlan | null | undefined> {
   return latestFoldedProposal(
     transcriptPath(home, folder, id),
     folder,
@@ -1453,20 +1622,68 @@ export function latestFoldedProposal(
   leads: readonly TeamLead[],
   max: number,
   kind: FoldKind,
-): Promise<string | null> {
+): Promise<ReadyPlan | null | undefined> {
   return inTurn(file, async () => {
     const { entry, info } = await refreshFold(file, folder, max, kind);
     const working = await foldWorking(file, info, entry, kind);
     const key = JSON.stringify(leads);
     if (entry.answer?.working === working && entry.answer.leads === key)
-      return entry.answer.id;
-    const answer = latestReadyProposal(
-      shownTurns(entry.fold.peek(), working),
-      leads,
-    );
-    entry.answer = { working, leads: key, id: answer };
-    return answer;
+      return entry.answer.plan;
+    const plan = latestPlan(shownTurns(entry.fold.peek(), working), leads);
+    entry.answer = { working, leads: key, plan };
+    return plan;
   });
+}
+
+/** The most of a transcript's end {@link planAtEnd} reads. */
+const PLAN_TAIL_MAX = 8 * 1024 * 1024;
+
+/**
+ * The proposal the turn that just ended in `file` left waiting (FE-194),
+ * from its end: `latestPlan` of the last turns.
+ *
+ * NOTE: Asked after every turn of every conductor, on screen or not, so
+ * never a whole read. A fold the chat keeps is brought up to date (the new
+ * lines only); without one, or one too far behind, the last
+ * {@link PLAN_TAIL_MAX} bytes are folded for this answer alone, and nothing
+ * is kept: a conductor nobody looks at must not push a chat's fold out.
+ *
+ * @returns undefined when no proposal is in what was read.
+ * @throws When the file is gone.
+ */
+export function planAtEnd(
+  file: string,
+  folder: string,
+  leads: readonly TeamLead[],
+  kind: FoldKind,
+): Promise<ReadyPlan | null | undefined> {
+  return inTurn(file, async () => {
+    const info = await stat(file);
+    const known = folded.get(file);
+    const near =
+      known !== undefined &&
+      known.folder === folder &&
+      info.size >= known.size &&
+      info.size - known.size <= PLAN_TAIL_MAX &&
+      info.size - known.start <= known.max + known.max / 4;
+    if (near) {
+      const { entry } = await refreshFold(file, folder, known.max, kind);
+      return latestPlan(shownTurns(entry.fold.peek(), false), leads);
+    }
+    const entry = await beginFold(file, kind, folder, info, PLAN_TAIL_MAX);
+    await foldNew(file, entry, info.size);
+    return latestPlan(shownTurns(entry.fold.peek(), false), leads);
+  });
+}
+
+/** {@link planAtEnd} of Claude conversation `id`. */
+export function claudePlanAtEnd(
+  home: string,
+  folder: string,
+  id: string,
+  leads: readonly TeamLead[],
+): Promise<ReadyPlan | null | undefined> {
+  return planAtEnd(transcriptPath(home, folder, id), folder, leads, claude);
 }
 
 // ─── The panel's small facts, from the same fold ────────────────────────────

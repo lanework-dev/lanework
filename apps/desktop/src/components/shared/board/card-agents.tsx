@@ -13,7 +13,7 @@ import {
   describe,
   describeAgents,
 } from "#/components/shared/board/card-agents.utils";
-import { OrbitSpinner } from "#/components/shared/common/orbit-spinner";
+import { Spinner } from "#/components/shared/common/spinner";
 import { TerminalKindIcon } from "#/components/shared/terminal/terminal-kind-icon";
 import {
   Tooltip,
@@ -104,23 +104,16 @@ function agentKey(agent: CardAgent): string {
     : `cloud:${agent.row.userId}:${agent.row.agent}`;
 }
 
-/** The spinner, with a still dot in its place for reduced motion. */
+/**
+ * The spinner at the rail's size (`working-mark.tsx`), so it fits the status
+ * icon's 14px slot.
+ */
 function WorkingMark() {
-  return (
-    <>
-      {/* The rail's size (`working-mark.tsx`), so it fills the status
-          icon's 14px slot instead of standing taller than it. */}
-      <OrbitSpinner className="text-foreground size-3 gap-px motion-reduce:hidden" />
-      <span
-        aria-hidden="true"
-        className="bg-tone-emerald hidden size-1.5 rounded-full motion-reduce:block"
-      />
-    </>
-  );
+  return <Spinner className="text-foreground size-3" />;
 }
 
 /**
- * A card's status icon, or the rail's orbit spinner in its place while an
+ * A card's status icon, or the rail's spinner in its place while an
  * agent works on it.
  *
  * No extra column, the way a working row on the rail trades its agent icon

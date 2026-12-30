@@ -5,7 +5,10 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "#/components/ui/resizable";
+import { PageContext } from "#/hooks/use-covered";
+import { cn } from "#/lib/utils";
 import { useSidePane } from "#/stores/side-pane";
+import { useShrinkSidePane } from "./side-pane.keys";
 
 /** As in app.css, and as the chat's own ease beside a docked panel. */
 const GLIDE_MS = 280;
@@ -21,6 +24,8 @@ const MIN_PX = 280;
  *   the panel has shut.
  * - `--side-w` pins it at its full width meanwhile: it slides in from the edge
  *   instead of wrapping again at each frame.
+ * - Expanded, it lies over the page, which keeps its width, its scroll and its
+ *   state under it. Nothing in the panel mounts again.
  */
 export function SidePaneSplit({
   pane,
@@ -30,6 +35,8 @@ export function SidePaneSplit({
   children: ReactNode;
 }) {
   const open = useSidePane((state) => state.open);
+  const expanded = useSidePane((state) => state.expanded);
+  useShrinkSidePane(expanded);
   const setWidth = useSidePane((state) => state.setWidth);
   const togglePane = useSidePane((state) => state.togglePane);
   const panelRef = usePanelRef();
@@ -79,6 +86,8 @@ export function SidePaneSplit({
     <ResizablePanelGroup
       id="lanework:content-split"
       orientation="horizontal"
+      className="relative"
+      data-side-expanded={expanded || undefined}
       onLayoutChanged={(layout, { isUserInteraction }) => {
         if (!isUserInteraction) return;
         const size = layout["side-pane"];
@@ -89,12 +98,21 @@ export function SidePaneSplit({
       }}
     >
       <ResizablePanel id="outlet" minSize="30%">
-        {children}
+        <div
+          inert={expanded}
+          // Isolated: nothing raised in the page shows over the panel.
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            expanded && "isolate",
+          )}
+        >
+          <PageContext.Provider value={true}>{children}</PageContext.Provider>
+        </div>
       </ResizablePanel>
       <ResizableHandle
         aria-label="Resize side panel"
         data-testid="side-pane-handle"
-        className={present ? undefined : "hidden"}
+        className={present && !expanded ? undefined : "hidden"}
       />
       <ResizablePanel
         id="side-pane"
@@ -109,7 +127,10 @@ export function SidePaneSplit({
         {present && (
           <div
             inert={!open}
-            className="side-pane-slot flex min-h-0 w-full flex-1 flex-col"
+            className={cn(
+              "side-pane-slot flex min-h-0 w-full flex-1 flex-col",
+              expanded && "absolute inset-0",
+            )}
           >
             {pane}
           </div>

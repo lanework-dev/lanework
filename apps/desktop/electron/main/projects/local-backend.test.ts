@@ -77,6 +77,33 @@ describe("local backend", () => {
     assert.equal(row.path, "/tmp/project");
   });
 
+  test("waiting reads the review and active lanes, checklists for the active", () => {
+    const target = board();
+    const make = (title: string, columnKey: string) => {
+      const made = target.create({ title, categoryKey: "backend", columnKey });
+      assert.equal(made.kind, "ok");
+      return made.kind === "ok" ? made.card : assert.fail("not created");
+    };
+    make("Not started", "todo");
+    make("To look at", "review");
+    const working = make("Being built", "processing");
+    target.setChecklist(
+      working.id,
+      [{ key: "D1", section: "decisions", text: "Pick a store" }],
+      working.revision,
+    );
+    const { columns, cards } = target.waiting();
+    assert.ok(columns.some((column) => column.role === "review"));
+    assert.deepEqual(cards.map((card) => card.title).sort(), [
+      "Being built",
+      "To look at",
+    ]);
+    assert.equal(
+      cards.find((card) => card.id === working.id)?.checklist?.length,
+      1,
+    );
+  });
+
   test("create, edit, move, tick, replace checklist, delete — all local", () => {
     const target = board();
     const created = target.create({

@@ -22,6 +22,9 @@ export function StageBox({
   const tally = stagedTally(files);
   return (
     <Checkbox
+      // Its wider press area ends inside the row: past it, the list scrolls
+      // sideways.
+      className="after:-right-1.5"
       aria-label={tally === "full" ? `Unstage ${label}` : `Stage ${label}`}
       checked={tally === "full"}
       indeterminate={tally === "partial"}

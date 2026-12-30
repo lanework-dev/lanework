@@ -1,9 +1,11 @@
 // The run panel's checklist parts: its tasks in dependency waves, and each
 // task's status as one small square glyph, as a sub-issue list draws them.
-import { EllipsisIcon, Loading03Icon } from "@hugeicons/core-free-icons";
+
+import { EllipsisIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import type { OrchestrationTask } from "#/../shared/orchestration";
+import { Spinner } from "#/components/shared/common/spinner";
 import { shownStatus, TONE_TEXT } from "#/lib/orchestration-status";
 import { cn } from "#/lib/utils";
 
@@ -95,25 +97,17 @@ const LOCK = (
 const WORKING = TONE_TEXT.sky;
 
 /**
- * A worker at it: a soft blue disc, ringed like the other marks, with a
- * small spinner turning at its centre. Two bars read as a pause button, so
- * they are left to Stopping and Interrupted. Still with reduced motion.
+ * A worker at it: the spinner alone, as inside a disc its dots would be too
+ * small to tell apart. Two bars read as a pause button, so they are left to
+ * Stopping and Interrupted.
  */
 function Working({ size = "size-4" }: { size?: string }) {
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "grid shrink-0 place-items-center rounded-full bg-current/10 ring-1 ring-current/30",
-        size,
-        WORKING,
-      )}
+      className={cn("grid shrink-0 place-items-center", size, WORKING)}
     >
-      <HugeiconsIcon
-        icon={Loading03Icon}
-        className="size-[46%] animate-spin motion-reduce:animate-none"
-        strokeWidth={2.2}
-      />
+      <Spinner className="size-[85%]" />
     </span>
   );
 }
@@ -152,8 +146,7 @@ const MUTED = "text-muted-foreground/70";
  * - Review (the worker finished): a green ring with an ellipsis. Done (the
  *   lead reviewed and accepted it):
  *   a green fill with a white tick.
- * - Working: a soft blue ringed disc with a spinner at its centre (still with
- *   reduced motion). Stopping: a rose outline with two bars.
+ * - Working: the spinner, in blue. Stopping: a rose outline with two bars.
  * - Waiting on the lead: an amber outline with a question mark.
  * - Queued, or waiting on a dependency: its number in a ringed circle (an
  *   empty muted outline without one); waiting for

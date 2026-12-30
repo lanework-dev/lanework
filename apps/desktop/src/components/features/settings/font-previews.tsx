@@ -51,10 +51,10 @@ export function ContentFontPreview() {
 
 type Tone = "host" | "path" | "branch" | "dirty" | "dim" | "green" | "plain";
 const TONE: Record<Tone, string> = {
-  host: "font-bold text-emerald-600 dark:text-emerald-400",
+  host: "font-bold text-emerald-800 dark:text-emerald-400",
   path: "text-sky-700 dark:text-sky-300",
   branch: "text-emerald-700 dark:text-emerald-300",
-  dirty: "text-rose-600 dark:text-rose-400",
+  dirty: "text-rose-700 dark:text-rose-400",
   dim: "text-muted-foreground",
   green: "text-emerald-700 dark:text-emerald-300",
   plain: "",

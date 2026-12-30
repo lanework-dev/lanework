@@ -147,9 +147,7 @@ export function RequestChangesDialog() {
             <Button type="submit" size="lg" disabled={!typed || sending}>
               {sending ? "Sending…" : "Request changes"}
               {!sending && (
-                <Kbd className="ml-1 bg-transparent text-current opacity-70">
-                  ↩
-                </Kbd>
+                <Kbd className="ml-1 bg-transparent text-current">↩</Kbd>
               )}
             </Button>
           </DialogFooter>
